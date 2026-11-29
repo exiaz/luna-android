@@ -1,0 +1,346 @@
+package com.luna.android.service
+
+import androidx.compose.runtime.Immutable
+import com.luna.android.engine.DownloadProgress
+import com.luna.android.engine.DownloadRecord
+import com.luna.android.engine.DownloadStore
+import com.luna.android.engine.EngineStatus
+import com.luna.android.engine.SegDownloadEngine
+import com.luna.android.engine.TokenBucketRateLimiter
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Immutable
+data class TrackedDownload(
+    val id: String,
+    val url: String,
+    val fileName: String,
+    val partFilePath: String,
+    val finalFilePath: String,
+    val totalBytes: Long,
+    val downloadedBytes: Long,
+    val speedBytesPerSec: Long,
+    val activeSegments: Int,
+    val segmentCount: Int,
+    val status: EngineStatus,
+    val errorMessage: String? = null,
+    val pausedByWifiConstraint: Boolean = false,
+)
+
+@Immutable
+data class QueueSnapshot(
+    val items: List<TrackedDownload> = emptyList(),
+    val activeCount: Int = 0,
+    val queuedCount: Int = 0,
+    val pausedCount: Int = 0,
+    val totalSpeedBytesPerSec: Long = 0L,
+    val totalSegments: Int = 0,
+    val isIdle: Boolean = true,
+)
+
+class DownloadQueueController(
+    private val engine: SegDownloadEngine,
+    private val store: DownloadStore,
+    private val scope: CoroutineScope,
+    private val maxParallel: Int = 3,
+    private val rateLimiter: TokenBucketRateLimiter? = null,
+) {
+    private data class Request(val directory: File, val fileName: String?, val maxSegments: Int)
+    private class Entry(var item: TrackedDownload, var request: Request?)
+
+    private val lock = Any()
+    private val entries = linkedMapOf<String, Entry>()
+    private val jobs = mutableMapOf<String, Job>()
+    private val cancelling = mutableSetOf<String>()
+    private var deletionVersion = 0L
+    private var lastProgressNs: Long? = null
+    private val snapshots = MutableStateFlow(QueueSnapshot())
+    val state: StateFlow<QueueSnapshot> = snapshots.asStateFlow()
+
+    init {
+        require(maxParallel > 0)
+    }
+
+    suspend fun restoreFromStore() {
+        while (true) {
+            val version = synchronized(lock) { deletionVersion }
+            val records = store.observeDownloads().first()
+            synchronized(lock) {
+                if (version == deletionVersion) {
+                    for (record in records.asReversed()) {
+                        if (record.id in entries || record.id in cancelling) continue
+                        val item = record.toTracked()
+                        // A restored record has no running job to resume its transfer.
+                        val restored = if (item.status.isActive() || item.status == EngineStatus.QUEUED) {
+                            item.copy(status = EngineStatus.PAUSED)
+                        } else {
+                            item
+                        }
+                        entries[record.id] = Entry(restored, null)
+                    }
+                    publish()
+                    return
+                }
+            }
+        }
+    }
+
+    fun enqueue(url: String, destinationDir: File, fileName: String? = null, maxSegments: Int = 8): String =
+        synchronized(lock) {
+            val id = UUID.randomUUID().toString()
+            val item = TrackedDownload(id, url, fileName.orEmpty(), "", "", -1L, 0L, 0L, 0, 0, EngineStatus.QUEUED)
+            entries[id] = Entry(item, Request(destinationDir, fileName, maxSegments))
+            publish()
+            dispatch()
+            id
+        }
+
+    fun pause(id: String) = pauseMatching(forWifi = false) { it.id == id }
+
+    fun resume(id: String, destinationDir: File) = resumeMatching(destinationDir) { it.id == id }
+
+    fun cancel(id: String) {
+        synchronized(lock) {
+            val entry = entries.remove(id) ?: return
+            cancelling.add(id)
+            val job = jobs[id]
+            job?.cancel()
+            publish()
+            scope.launch(Dispatchers.IO) {
+                try {
+                    // The engine checkpoints after cancellation. Delete only after it stops writing.
+                    job?.join()
+                    val path = store.getDownload(id)?.partFilePath ?: entry.item.partFilePath
+                    if (path.isNotEmpty()) Files.deleteIfExists(File(path).toPath())
+                    store.deleteDownload(id)
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (failure: Exception) {
+                    synchronized(lock) {
+                        entry.item = entry.item.stopped(EngineStatus.FAILED, failure.message)
+                        entries[id] = entry
+                        publish()
+                    }
+                } finally {
+                    synchronized(lock) {
+                        cancelling.remove(id)
+                        deletionVersion++
+                    }
+                }
+            }
+        }
+    }
+
+    fun pauseAll() = pauseMatching(forWifi = false) { true }
+
+    fun pauseAllForWifi() = pauseMatching(forWifi = true) { true }
+
+    fun resumeAll(destinationDir: File) = resumeMatching(destinationDir) { true }
+
+    fun resumeWifiPaused(destinationDir: File) =
+        resumeMatching(destinationDir) { it.pausedByWifiConstraint }
+
+    fun refreshLink(id: String, newUrl: String, destinationDir: File) {
+        val trimmed = newUrl.trim()
+        if (trimmed.isEmpty()) return
+        synchronized(lock) {
+            val entry = entries[id] ?: return
+            val status = entry.item.status
+            if (status != EngineStatus.LINK_EXPIRED &&
+                status != EngineStatus.FAILED &&
+                status != EngineStatus.PAUSED
+            ) {
+                return
+            }
+            entry.request = entry.request?.copy(directory = destinationDir)
+                ?: Request(destinationDir, entry.item.fileName.ifBlank { null }, entry.item.segmentCount.takeIf { it > 0 } ?: 8)
+            entry.item = entry.item.copy(
+                url = trimmed,
+                status = EngineStatus.QUEUED,
+                errorMessage = null,
+                pausedByWifiConstraint = false,
+            )
+            publish()
+            dispatch()
+        }
+    }
+
+    fun setSpeedLimitBytesPerSec(bytesPerSec: Long) {
+        rateLimiter?.setLimitBytesPerSec(bytesPerSec)
+    }
+
+    fun hasWifiPausedItems(): Boolean = state.value.items.any { it.pausedByWifiConstraint }
+
+    private fun pauseMatching(forWifi: Boolean, matches: (TrackedDownload) -> Boolean) {
+        synchronized(lock) {
+            val paused = entries.values.filter { (it.item.status.isActive() || it.item.status == EngineStatus.QUEUED) && matches(it.item) }
+            for (entry in paused) {
+                entry.item = entry.item.stopped(EngineStatus.PAUSED).copy(pausedByWifiConstraint = forWifi)
+            }
+            publish()
+            for (entry in paused) jobs[entry.item.id]?.cancel()
+        }
+    }
+
+    private fun resumeMatching(directory: File, matches: (TrackedDownload) -> Boolean) {
+        synchronized(lock) {
+            for (entry in entries.values) {
+                val item = entry.item
+                if (item.status != EngineStatus.PAUSED || !matches(item)) continue
+                entry.request = entry.request?.copy(directory = directory)
+                    ?: Request(directory, item.fileName.ifBlank { null }, item.segmentCount.takeIf { it > 0 } ?: 8)
+                entry.item = item.stopped(EngineStatus.QUEUED).copy(pausedByWifiConstraint = false)
+            }
+            publish()
+            dispatch()
+        }
+    }
+
+    private fun dispatch() {
+        while (jobs.size < maxParallel && scope.isActive) {
+            val entry = entries.values.firstOrNull { it.item.status == EngineStatus.QUEUED && it.item.id !in jobs }
+                ?: return
+            val request = checkNotNull(entry.request)
+            val id = entry.item.id
+            val url = entry.item.url
+            entry.item = entry.item.copy(status = EngineStatus.PROBING)
+            val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { download(entry, id, url, request) }
+            jobs[id] = job
+            publish()
+            job.invokeOnCompletion {
+                synchronized(lock) {
+                    jobs.remove(id)
+                    if (entries[id] === entry && entry.item.status.isActive()) {
+                        entry.item = entry.item.stopped(EngineStatus.PAUSED)
+                        publish()
+                    }
+                    dispatch()
+                }
+            }
+            job.start()
+        }
+    }
+
+    private suspend fun download(entry: Entry, id: String, url: String, request: Request) {
+        try {
+            val result = coroutineScope {
+                val plan = launch {
+                    val record = store.observeDownloads().first { records ->
+                        records.any { it.id == id && it.status == EngineStatus.DOWNLOADING }
+                    }.first { it.id == id }
+                    synchronized(lock) {
+                        if (entries[id] === entry && entry.item.status.isActive()) {
+                            val item = entry.item
+                            entry.item = item.withPlan(record).copy(status = EngineStatus.DOWNLOADING)
+                            publish()
+                        }
+                    }
+                }
+                try {
+                    engine.download(id, url, request.directory, request.fileName, request.maxSegments) {
+                        progress(entry, it)
+                    }
+                } finally {
+                    plan.cancel()
+                }
+            }
+            finish(entry, id, result, result.status, result.errorMessage)
+        } catch (failure: CancellationException) {
+            withContext(NonCancellable) {
+                finish(entry, id, store.getDownload(id), EngineStatus.PAUSED)
+            }
+            throw failure
+        } catch (failure: Exception) {
+            finish(entry, id, store.getDownload(id), EngineStatus.FAILED, failure.message)
+        }
+    }
+
+    private fun finish(
+        entry: Entry,
+        id: String,
+        record: DownloadRecord?,
+        status: EngineStatus,
+        errorMessage: String? = null,
+    ) {
+        synchronized(lock) {
+            if (entries[id] !== entry) return
+            val item = entry.item
+            entry.item = when {
+                record?.status == EngineStatus.COMPLETED -> record.toTracked()
+                item.status == EngineStatus.QUEUED || item.status == EngineStatus.PAUSED ->
+                    if (record == null) item else item.withPlan(record).copy(downloadedBytes = record.downloadedBytes)
+                else -> (record?.toTracked() ?: item).stopped(status, errorMessage)
+            }
+            publish()
+        }
+    }
+
+    private fun progress(entry: Entry, progress: DownloadProgress) {
+        if (progress.status != EngineStatus.DOWNLOADING) return
+        synchronized(lock) {
+            val item = entry.item
+            if (entries[item.id] !== entry || !item.status.isActive()) return
+            entry.item = item.copy(
+                totalBytes = progress.totalBytes,
+                downloadedBytes = progress.downloadedBytes,
+                speedBytesPerSec = progress.speedBytesPerSec,
+                activeSegments = progress.activeSegments,
+                status = progress.status,
+            )
+            val now = System.nanoTime()
+            val previous = lastProgressNs
+            if (item.status != progress.status || previous == null || now - previous >= 250_000_000L) {
+                lastProgressNs = now
+                publish()
+            }
+        }
+    }
+
+    private fun publish() {
+        val items = entries.values.map { it.item }
+        val active = items.filter { it.status.isActive() }
+        val queued = items.count { it.status == EngineStatus.QUEUED }
+        snapshots.value = QueueSnapshot(
+            items = items,
+            activeCount = active.size,
+            queuedCount = queued,
+            pausedCount = items.count { it.status == EngineStatus.PAUSED },
+            totalSpeedBytesPerSec = active.sumOf { it.speedBytesPerSec },
+            totalSegments = active.sumOf { it.activeSegments },
+            isIdle = active.isEmpty() && queued == 0,
+        )
+    }
+
+    private fun EngineStatus.isActive() = this == EngineStatus.PROBING || this == EngineStatus.DOWNLOADING
+
+    private fun TrackedDownload.stopped(status: EngineStatus, errorMessage: String? = null) =
+        copy(status = status, speedBytesPerSec = 0L, activeSegments = 0, errorMessage = errorMessage)
+
+    private fun TrackedDownload.withPlan(record: DownloadRecord) = copy(
+        fileName = record.fileName,
+        partFilePath = record.partFilePath,
+        finalFilePath = record.finalFilePath,
+        totalBytes = record.totalBytes,
+        segmentCount = record.segmentCount,
+    )
+
+    private fun DownloadRecord.toTracked() = TrackedDownload(
+        id, url, fileName, partFilePath, finalFilePath, totalBytes, downloadedBytes,
+        0L, 0, segmentCount, status, errorMessage,
+    )
+}

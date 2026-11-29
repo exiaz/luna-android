@@ -1,0 +1,184 @@
+package com.luna.android.service
+
+import com.luna.android.engine.EngineStatus
+import com.luna.android.engine.InMemoryDownloadStore
+import com.luna.android.engine.SegDownloadEngine
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DownloadQueueControllerTest {
+
+    @Test
+    fun enqueueTwoDownloadsCompletesAndBecomesIdle() = withController { fixture ->
+        val payloadA = ByteArray(128 * 1024) { (it % 251).toByte() }
+        val payloadB = ByteArray(96 * 1024) { ((it * 3) % 241).toByte() }
+        fixture.serve(mapOf("/a.bin" to payloadA, "/b.bin" to payloadB))
+
+        val idA = fixture.controller.enqueue(fixture.server.url("/a.bin").toString(), fixture.dir, "a.bin")
+        val idB = fixture.controller.enqueue(fixture.server.url("/b.bin").toString(), fixture.dir, "b.bin")
+
+        withTimeout(10_000L) {
+            fixture.controller.state.first { snap ->
+                snap.isIdle &&
+                    snap.items.any { it.id == idA && it.status == EngineStatus.COMPLETED } &&
+                    snap.items.any { it.id == idB && it.status == EngineStatus.COMPLETED }
+            }
+        }
+
+        assertArrayEquals(payloadA, File(fixture.dir, "a.bin").readBytes())
+        assertArrayEquals(payloadB, File(fixture.dir, "b.bin").readBytes())
+        assertTrue(fixture.controller.state.value.isIdle)
+    }
+
+    @Test
+    fun cancelDeletesPartFileAndRemovesFromStoreAndState() = withController { fixture ->
+        val payload = ByteArray(64 * 1024) { 7 }
+        val bodyGate = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        fixture.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "HEAD") {
+                    return MockResponse()
+                        .setHeader("Accept-Ranges", "bytes")
+                        .setHeader("Content-Length", payload.size)
+                }
+                started.countDown()
+                bodyGate.await(5, TimeUnit.SECONDS)
+                return MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Range", "bytes 0-${payload.lastIndex}/${payload.size}")
+                    .setBody(Buffer().write(payload))
+            }
+        }
+
+        val id = fixture.controller.enqueue(fixture.server.url("/hold.bin").toString(), fixture.dir, "hold.bin", maxSegments = 1)
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        Thread.sleep(100)
+
+        fixture.controller.cancel(id)
+        bodyGate.countDown()
+
+        withTimeout(10_000L) {
+            fixture.controller.state.first { snap -> snap.items.none { it.id == id } && snap.isIdle }
+        }
+        Thread.sleep(150)
+        assertNull(fixture.store.getDownload(id))
+        assertFalse(File(fixture.dir, "hold.bin.lpart").exists())
+    }
+
+    @Test
+    fun pauseAllForWifiAndResumeWifiPausedCompletesDownload() = withController { fixture ->
+        val payload = ByteArray(64 * 1024) { 11 }
+        val gate = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val hold = java.util.concurrent.atomic.AtomicBoolean(true)
+
+        fixture.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "HEAD") {
+                    return MockResponse()
+                        .setHeader("Accept-Ranges", "bytes")
+                        .setHeader("Content-Length", payload.size)
+                }
+                if (hold.get()) {
+                    started.countDown()
+                    gate.await(5, TimeUnit.SECONDS)
+                }
+                return MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Range", "bytes 0-${payload.lastIndex}/${payload.size}")
+                    .setBody(Buffer().write(payload))
+            }
+        }
+
+        val id = fixture.controller.enqueue(fixture.server.url("/wifi.bin").toString(), fixture.dir, "wifi.bin", maxSegments = 1)
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+
+        fixture.controller.pauseAllForWifi()
+        assertTrue(fixture.controller.hasWifiPausedItems())
+        gate.countDown()
+
+        withTimeout(10_000L) {
+            fixture.controller.state.first { snap ->
+                snap.items.any { it.id == id && it.status == EngineStatus.PAUSED && it.pausedByWifiConstraint }
+            }
+        }
+
+        hold.set(false)
+        fixture.controller.resumeWifiPaused(fixture.dir)
+        assertFalse(fixture.controller.hasWifiPausedItems())
+
+        withTimeout(10_000L) {
+            fixture.controller.state.first { snap ->
+                snap.isIdle && snap.items.any { it.id == id && it.status == EngineStatus.COMPLETED }
+            }
+        }
+        assertArrayEquals(payload, File(fixture.dir, "wifi.bin").readBytes())
+    }
+
+    private fun withController(block: suspend (Fixture) -> Unit) {
+        val dir = Files.createTempDirectory("luna-ctrl-test").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            MockWebServer().use { server ->
+                server.start()
+                runBlocking {
+                    block(Fixture(dir, server, scope))
+                }
+            }
+        } finally {
+            scope.cancel()
+            dir.deleteRecursively()
+        }
+    }
+
+    private class Fixture(
+        val dir: File,
+        val server: MockWebServer,
+        scope: CoroutineScope,
+    ) {
+        val store = InMemoryDownloadStore()
+        val engine = SegDownloadEngine(OkHttpClient(), store)
+        val controller = DownloadQueueController(engine, store, scope, maxParallel = 3)
+
+        fun serve(files: Map<String, ByteArray>) {
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val data = files[request.path] ?: return MockResponse().setResponseCode(404)
+                    if (request.method == "HEAD") {
+                        return MockResponse()
+                            .setHeader("Accept-Ranges", "bytes")
+                            .setHeader("Content-Length", data.size)
+                    }
+                    val range = request.getHeader("Range") ?: return MockResponse().setBody(Buffer().write(data))
+                    val (start, end) = range.removePrefix("bytes=").split('-').map(String::toInt)
+                    return MockResponse()
+                        .setResponseCode(206)
+                        .setHeader("Content-Range", "bytes $start-$end/${data.size}")
+                        .setBody(Buffer().write(data, start, end - start + 1))
+                }
+            }
+        }
+    }
+}
