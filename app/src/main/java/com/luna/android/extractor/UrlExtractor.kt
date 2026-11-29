@@ -45,4 +45,32 @@ object UrlExtractor {
             else -> SocialPlatform.DIRECT
         }
     }
+
+    fun isGrabbableSocialUrl(url: String): Boolean {
+        val platform = classifyPlatform(url)
+        if (platform == SocialPlatform.DIRECT) return true
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val segments = uri.path
+            ?.split('/')
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+        if (segments.isEmpty()) return false
+        val first = segments.first().lowercase(Locale.ROOT)
+        return when (platform) {
+            SocialPlatform.INSTAGRAM -> first !in NON_GRABBABLE_IG_ROOTS
+            SocialPlatform.X -> first !in NON_GRABBABLE_X_ROOTS
+            SocialPlatform.TIKTOK -> first !in NON_GRABBABLE_TIKTOK_ROOTS
+            else -> true
+        }
+    }
+
+    private val NON_GRABBABLE_IG_ROOTS = setOf(
+        "explore", "direct", "accounts", "reels", "about", "legal", "developer", "directory", "nametag",
+    )
+    private val NON_GRABBABLE_X_ROOTS = setOf(
+        "home", "explore", "notifications", "messages", "search", "settings", "compose", "i",
+    )
+    private val NON_GRABBABLE_TIKTOK_ROOTS = setOf(
+        "foryou", "following", "explore", "live", "messages", "upload", "search",
+    )
 }

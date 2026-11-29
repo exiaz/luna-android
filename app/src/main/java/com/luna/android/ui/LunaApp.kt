@@ -1,8 +1,12 @@
 package com.luna.android.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -13,6 +17,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,7 +26,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.luna.android.AppContainer
 import com.luna.android.engine.EngineStatus
@@ -52,8 +62,54 @@ fun LunaApp(
 ) {
     val colors = LunaTheme.colors
     val context = LocalContext.current
-    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasNotificationPermission by remember { mutableStateOf(checkNotificationPermission(context)) }
+    var askedNotificationOnce by remember { mutableStateOf(false) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasNotificationPermission = granted || checkNotificationPermission(context)
+    }
     var liveFilter by remember { mutableStateOf(QueueFilter.ALL) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = checkNotificationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(appContainer) {
+        if (appContainer != null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasNotificationPermission
+        ) {
+            askedNotificationOnce = true
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkNotificationPermission(context)) {
+            hasNotificationPermission = true
+            return
+        }
+        val activity = context as? Activity
+        val shouldOpenSettings = askedNotificationOnce &&
+            activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+        if (shouldOpenSettings) {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+            context.startActivity(intent)
+        } else {
+            askedNotificationOnce = true
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val uiState = if (appContainer == null) {
         stateHolder.uiState
@@ -63,6 +119,7 @@ fun LunaApp(
         val wifiOnly by appContainer.wifiOnly.collectAsStateWithLifecycle()
         val dynamicIslandOverlay by appContainer.dynamicIslandOverlay.collectAsStateWithLifecycle()
         val backgroundClipboardMonitor by appContainer.backgroundClipboardMonitor.collectAsStateWithLifecycle()
+        val photoFormat by appContainer.photoFormat.collectAsStateWithLifecycle()
         stateHolder.uiState.copy(
             items = snapshot.items.map { it.toUiItem() },
             selectedFilter = liveFilter,
@@ -70,6 +127,7 @@ fun LunaApp(
             wifiOnly = wifiOnly,
             dynamicIslandOverlay = dynamicIslandOverlay,
             backgroundClipboardMonitor = backgroundClipboardMonitor,
+            photoFormat = photoFormat,
         )
     }
 
@@ -99,6 +157,20 @@ fun LunaApp(
         } else if (stateHolder.addUrl(url)) {
             selectedTab = LunaTab.LIVE
             showInfo("Ditambahkan ke antrean (M0 UI preview)")
+        }
+    }
+
+    fun enqueueFromSniffer(url: String, fileName: String) {
+        if (appContainer != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            DownloadForegroundService.enqueue(context, url, fileName)
+        } else {
+            stateHolder.addUrl(url)
         }
     }
 
@@ -199,6 +271,12 @@ fun LunaApp(
 
                 LunaTab.SETTINGS -> SettingsScreen(
                     uiState = uiState,
+                    hasNotificationPermission = hasNotificationPermission,
+                    onRequestNotificationPermission = ::requestNotificationPermission,
+                    onSelectPhotoFormat = { format ->
+                        if (appContainer == null) stateHolder.setPhotoFormat(format)
+                        else appContainer.setPhotoFormat(format)
+                    },
                     onToggleWifiOnly = {
                         if (appContainer == null) stateHolder.toggleWifiOnly()
                         else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
@@ -218,6 +296,11 @@ fun LunaApp(
 
     if (showAddUrlDialog) {
         AddUrlDialog(
+            photoFormat = uiState.photoFormat,
+            onSelectPhotoFormat = { format ->
+                if (appContainer == null) stateHolder.setPhotoFormat(format)
+                else appContainer.setPhotoFormat(format)
+            },
             onDismiss = { showAddUrlDialog = false },
             onAddUrl = ::startUrlDownload,
         )
@@ -225,13 +308,31 @@ fun LunaApp(
 
     if (showSnifferDialog) {
         WebViewSnifferDialog(
-            onDismiss = { showSnifferDialog = false },
-            onDownloadDetected = { mediaUrl ->
+            photoFormat = uiState.photoFormat,
+            onSelectPhotoFormat = { format ->
+                if (appContainer == null) stateHolder.setPhotoFormat(format)
+                else appContainer.setPhotoFormat(format)
+            },
+            onExtractPublicUrl = { publicUrl ->
                 showSnifferDialog = false
-                startUrlDownload(mediaUrl)
+                startUrlDownload(publicUrl)
+            },
+            onDismiss = { showSnifferDialog = false },
+            onDownloadDetected = { mediaUrl, fileName ->
+                enqueueFromSniffer(mediaUrl, fileName)
+            },
+            onOpenQueue = {
+                showSnifferDialog = false
+                selectedTab = LunaTab.LIVE
             },
         )
     }
+}
+
+private fun checkNotificationPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
 }
 
 private fun TrackedDownload.toUiItem(): DownloadItem {

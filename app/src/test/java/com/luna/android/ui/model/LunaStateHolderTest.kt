@@ -1,5 +1,6 @@
 package com.luna.android.ui.model
 
+import com.luna.android.storage.PhotoDownloadFormat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -60,5 +61,13 @@ class LunaStateHolderTest {
         holder.setFilter(QueueFilter.PAUSED)
         assertEquals(1, holder.uiState.filteredItems.size)
         assertEquals(DownloadStatus.PAUSED, holder.uiState.filteredItems.first().status)
+    }
+
+    @Test
+    fun setPhotoFormat_updatesUiStatePhotoFormat() {
+        val holder = LunaStateHolder()
+        assertEquals(PhotoDownloadFormat.JPG, holder.uiState.photoFormat)
+        holder.setPhotoFormat(PhotoDownloadFormat.PNG)
+        assertEquals(PhotoDownloadFormat.PNG, holder.uiState.photoFormat)
     }
 }

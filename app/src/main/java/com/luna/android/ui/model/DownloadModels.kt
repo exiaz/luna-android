@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.luna.android.storage.PhotoDownloadFormat
 import java.net.URI
 import java.util.Locale
 
@@ -60,6 +61,7 @@ data class LunaUiState(
     val wifiOnly: Boolean = true,
     val dynamicIslandOverlay: Boolean = false,
     val backgroundClipboardMonitor: Boolean = false,
+    val photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.JPG,
 ) {
     val activeItems: List<DownloadItem>
         get() = items.filter { it.status == DownloadStatus.DOWNLOADING }
@@ -212,6 +214,10 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
 
     fun toggleBackgroundClipboard() {
         uiState = uiState.copy(backgroundClipboardMonitor = !uiState.backgroundClipboardMonitor)
+    }
+
+    fun setPhotoFormat(format: PhotoDownloadFormat) {
+        uiState = uiState.copy(photoFormat = format)
     }
 
     private fun restoredSpeed(category: MediaCategory): Long = when (category) {

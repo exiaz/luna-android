@@ -59,6 +59,7 @@ class DownloadQueueController(
     private val scope: CoroutineScope,
     private val maxParallel: Int = 3,
     private val rateLimiter: TokenBucketRateLimiter? = null,
+    private val onDownloadCompleted: (suspend (DownloadRecord) -> DownloadRecord)? = null,
 ) {
     private data class Request(val directory: File, val fileName: String?, val maxSegments: Int)
     private class Entry(var item: TrackedDownload, var request: Request?)
@@ -259,7 +260,13 @@ class DownloadQueueController(
                     plan.cancel()
                 }
             }
-            finish(entry, id, result, result.status, result.errorMessage)
+            val completionHook = onDownloadCompleted
+            val finalized = if (result.status == EngineStatus.COMPLETED && completionHook != null) {
+                runCatching { completionHook.invoke(result) }.getOrDefault(result)
+            } else {
+                result
+            }
+            finish(entry, id, finalized, finalized.status, finalized.errorMessage)
         } catch (failure: CancellationException) {
             withContext(NonCancellable) {
                 finish(entry, id, store.getDownload(id), EngineStatus.PAUSED)

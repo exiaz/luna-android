@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.luna.android.storage.PhotoDownloadFormat
 import com.luna.android.ui.model.DownloadStatus
 import com.luna.android.ui.model.LunaTab
 import com.luna.android.ui.model.formatSpeedMb
@@ -346,6 +347,8 @@ private fun NavTabItem(
 
 @Composable
 fun AddUrlDialog(
+    photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.JPG,
+    onSelectPhotoFormat: (PhotoDownloadFormat) -> Unit = {},
     onDismiss: () -> Unit,
     onAddUrl: (String) -> Unit,
 ) {
@@ -416,6 +419,46 @@ fun AddUrlDialog(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text("Paste from Clipboard", color = colors.text, fontSize = 12.sp)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Photo:",
+                            style = LunaTypography.Meta,
+                            color = colors.muted,
+                        )
+                        PhotoDownloadFormat.entries.forEach { format ->
+                            val selected = photoFormat == format
+                            Box(
+                                modifier = Modifier
+                                    .clip(LunaShapes.Chip)
+                                    .background(if (selected) colors.accent else colors.tile)
+                                    .then(
+                                        if (!selected) Modifier.border(1.dp, colors.line, LunaShapes.Chip) else Modifier
+                                    )
+                                    .clickable { onSelectPhotoFormat(format) }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = format.label,
+                                    style = LunaTypography.Chip,
+                                    color = if (selected) colors.onAccent else colors.text,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Video: MP4",
+                        style = LunaTypography.Meta,
+                        color = colors.muted,
+                    )
                 }
             }
         },
