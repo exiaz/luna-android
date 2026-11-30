@@ -52,6 +52,7 @@ import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.components.LunaProgressBar
 import com.luna.android.ui.model.DownloadStatus
 import com.luna.android.ui.model.LunaUiState
+import com.luna.android.ui.model.externalProgressLabel
 import com.luna.android.ui.model.formatBytes
 import com.luna.android.ui.model.formatSpeedMb
 import com.luna.android.ui.theme.LunaShapes
@@ -453,7 +454,11 @@ fun HomeScreen(
                             "Paused"
                         }
                         Text(
-                            text = "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)} · $speedOrState",
+                            text = if (item.isExternal && item.status == DownloadStatus.DOWNLOADING) {
+                                item.externalProgressLabel()
+                            } else {
+                                "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)} · $speedOrState"
+                            },
                             style = LunaTypography.Meta,
                             color = colors.muted,
                             maxLines = 1,
@@ -472,7 +477,11 @@ fun HomeScreen(
                                     .padding(horizontal = 14.dp, vertical = 7.dp),
                             ) {
                                 Text(
-                                    text = if (item.status == DownloadStatus.DOWNLOADING) "Pause" else "Resume",
+                                    text = when {
+                                        item.status != DownloadStatus.DOWNLOADING -> "Resume"
+                                        item.isExternal -> "Cancel"
+                                        else -> "Pause"
+                                    },
                                     style = LunaTypography.Chip,
                                     color = colors.onAccent,
                                 )

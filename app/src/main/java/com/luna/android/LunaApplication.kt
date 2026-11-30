@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import android.os.Environment
 import android.webkit.CookieManager
+import com.luna.android.advanced.AdvancedEngine
+import com.luna.android.advanced.AdvancedEngineProvider
 import com.luna.android.data.db.LunaDatabase
 import com.luna.android.engine.RoomDownloadStore
 import com.luna.android.engine.SegDownloadEngine
@@ -105,6 +107,8 @@ class AppContainer(context: Context) {
     val store: RoomDownloadStore = RoomDownloadStore(database.downloadDao())
     val rateLimiter: TokenBucketRateLimiter = TokenBucketRateLimiter()
     val engine: SegDownloadEngine = SegDownloadEngine(okHttpClient, store, rateLimiter = rateLimiter)
+    val advancedEngine: AdvancedEngine = AdvancedEngineProvider.create(context)
+    val advancedEngineEnabled: MutableStateFlow<Boolean> = MutableStateFlow(prefs.getBoolean("advanced_engine", false))
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val networkMonitor: NetworkMonitor = NetworkMonitor(context)
     val extractorClient: OkHttpClient = OkHttpClient.Builder()
@@ -138,28 +142,18 @@ class AppContainer(context: Context) {
         maxParallel = 3,
         rateLimiter = rateLimiter,
         onDownloadCompleted = { record ->
-            val source = File(record.finalFilePath)
-            val processed = try {
-                mediaPostProcessor.process(source, photoFormat.value)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-            // On failure keep the original path, never one that may not exist.
-            val latest = processed?.takeIf { it.exists() } ?: source
+            var latest = File(record.finalFilePath)
+            val folder = finalizeExternalFile(latest, record.url) { latest = it }
             if (!latest.exists()) {
                 record
             } else {
-                val published = runCatching { mediaPublisher.publish(latest, folderSettings.value, record.url) }
-                    .getOrNull()
                 val updated = record.copy(
                     fileName = latest.name,
                     finalFilePath = latest.absolutePath,
                     downloadedBytes = latest.length(),
                     totalBytes = latest.length(),
                     updatedAtMs = System.currentTimeMillis(),
-                    publishedFolder = published?.relativeFolder ?: "App storage",
+                    publishedFolder = folder,
                 )
                 try {
                     store.complete(updated)
@@ -176,6 +170,9 @@ class AppContainer(context: Context) {
         appScope.launch {
             dynamicIslandOverlay.drop(1).collect { prefs.edit().putBoolean("island_overlay", it).apply() }
         }
+        appScope.launch {
+            advancedEngineEnabled.collect { prefs.edit().putBoolean("advanced_engine", it).apply() }
+        }
         // Keystore and CookieManager work stays off the main thread and cannot crash startup.
         appScope.launch {
             val signedIn = runCatching {
@@ -183,6 +180,25 @@ class AppContainer(context: Context) {
             }.getOrDefault(false)
             instagramSignedIn.value = signedIn
         }
+    }
+
+    suspend fun finalizeExternalFile(
+        file: File,
+        sourceUrl: String,
+        onFinalFile: (File) -> Unit = {},
+    ): String {
+        val processed = try {
+            mediaPostProcessor.process(file, photoFormat.value)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val latest = processed?.takeIf { it.exists() } ?: file
+        onFinalFile(latest)
+        if (!latest.exists()) return "App storage"
+        val published = runCatching { mediaPublisher.publish(latest, folderSettings.value, sourceUrl) }.getOrNull()
+        return published?.relativeFolder ?: "App storage"
     }
 
     /** Returns true when a valid session was found and stored. */

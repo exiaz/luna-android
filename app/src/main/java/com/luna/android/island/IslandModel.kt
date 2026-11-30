@@ -4,6 +4,7 @@ import com.luna.android.engine.EngineStatus
 import com.luna.android.service.QueueSnapshot
 import com.luna.android.service.TrackedDownload
 import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class IslandMode { HIDDEN, ACTIVE, COMPLETE }
 
@@ -34,6 +35,28 @@ fun islandStateFrom(snapshot: QueueSnapshot, completed: TrackedDownload?): Islan
         val active = snapshot.items.filter {
             it.status == EngineStatus.PROBING || it.status == EngineStatus.DOWNLOADING
         }
+        val title = if (snapshot.activeCount == 1) {
+            active.firstOrNull()?.fileName.orEmpty().ifBlank { "Downloading" }
+        } else {
+            "${snapshot.activeCount} downloads"
+        }
+        if (active.isNotEmpty() && active.all { it.externalProgress != null }) {
+            val progress = active.mapNotNull { it.externalProgress }.average().toFloat()
+            val eta = active.maxOf { it.externalEtaSeconds }
+            val subtitle = buildString {
+                append("${(progress * 100f).roundToInt()}%")
+                if (eta > 0L) {
+                    append(String.format(Locale.US, " · %d:%02d left", eta / 60L, eta % 60L))
+                }
+            }
+            return IslandState(
+                mode = IslandMode.ACTIVE,
+                title = title,
+                subtitle = subtitle,
+                progress = progress,
+                activeCount = snapshot.activeCount,
+            )
+        }
         val total = active.sumOf { it.totalBytes.coerceAtLeast(0L).toDouble() }
         val downloaded = active.sumOf { it.downloadedBytes.toDouble() }
         val progress = if (total > 0.0) downloaded.coerceIn(0.0, total) / total else 0.0
@@ -49,11 +72,7 @@ fun islandStateFrom(snapshot: QueueSnapshot, completed: TrackedDownload?): Islan
         }
         return IslandState(
             mode = IslandMode.ACTIVE,
-            title = if (snapshot.activeCount == 1) {
-                active.firstOrNull()?.fileName.orEmpty().ifBlank { "Downloading" }
-            } else {
-                "${snapshot.activeCount} downloads"
-            },
+            title = title,
             subtitle = subtitle,
             progress = progress.toFloat(),
             speedLabel = speedLabel,

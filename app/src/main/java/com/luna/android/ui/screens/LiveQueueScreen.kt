@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -49,6 +50,7 @@ import com.luna.android.ui.model.DownloadStatus
 import com.luna.android.ui.model.LunaUiState
 import com.luna.android.ui.model.MediaCategory
 import com.luna.android.ui.model.QueueFilter
+import com.luna.android.ui.model.externalProgressLabel
 import com.luna.android.ui.model.formatBytes
 import com.luna.android.ui.model.formatSpeedMb
 import com.luna.android.ui.theme.LunaIcons
@@ -232,8 +234,11 @@ private fun DownloadRowCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     val subtitle = when (item.status) {
-                        DownloadStatus.DOWNLOADING ->
+                        DownloadStatus.DOWNLOADING -> if (item.isExternal) {
+                            item.externalProgressLabel()
+                        } else {
                             "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)} · ${formatSpeedMb(item.speedBytesPerSec)} MB/s · ${item.etaLabel} · ${item.segments} segments"
+                        }
                         DownloadStatus.PAUSED ->
                             "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
                         DownloadStatus.COMPLETED ->
@@ -263,7 +268,7 @@ private fun DownloadRowCard(
                 contentAlignment = Alignment.Center,
             ) {
                 val actionIcon = when (item.status) {
-                    DownloadStatus.DOWNLOADING -> LunaIcons.Pause
+                    DownloadStatus.DOWNLOADING -> if (item.isExternal) Icons.Rounded.Close else LunaIcons.Pause
                     DownloadStatus.COMPLETED -> LunaIcons.OpenInNew
                     else -> Icons.Rounded.PlayArrow
                 }
@@ -271,7 +276,7 @@ private fun DownloadRowCard(
                 Icon(
                     imageVector = actionIcon,
                     contentDescription = when (item.status) {
-                        DownloadStatus.DOWNLOADING -> "Pause"
+                        DownloadStatus.DOWNLOADING -> if (item.isExternal) "Cancel" else "Pause"
                         DownloadStatus.COMPLETED -> "Open"
                         DownloadStatus.FAILED -> "Retry"
                         DownloadStatus.PAUSED -> "Resume"

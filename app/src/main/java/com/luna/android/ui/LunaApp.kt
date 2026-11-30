@@ -45,6 +45,7 @@ import com.luna.android.storage.FolderSettings
 import android.net.Uri
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
+import com.luna.android.advanced.shouldUseAdvanced
 import com.luna.android.appearance.AppIcon
 import com.luna.android.appearance.AppIconSwitcher
 import com.luna.android.island.IslandOverlayProvider
@@ -185,6 +186,20 @@ fun LunaApp(
         }
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> photoUri = uri }
+    val engineEnabled = if (appContainer == null) false else {
+        val enabled by appContainer.advancedEngineEnabled.collectAsStateWithLifecycle()
+        enabled
+    }
+    var engineVersion by remember { mutableStateOf<String?>(null) }
+    var engineUpdateStatus by remember { mutableStateOf<String?>(null) }
+    var engineUpdating by remember { mutableStateOf(false) }
+    LaunchedEffect(engineEnabled) {
+        val engine = appContainer?.advancedEngine ?: return@LaunchedEffect
+        if (engineEnabled && engine.isSupported) {
+            engine.prepare()
+            engineVersion = engine.versionLabel()
+        }
+    }
     val instagramSignedIn = if (appContainer == null) false else {
         val signedIn by appContainer.instagramSignedIn.collectAsStateWithLifecycle()
         signedIn
@@ -239,7 +254,12 @@ fun LunaApp(
             ) {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            if (FlavorCapabilities.supportsSocialCapture &&
+            if (appContainer.advancedEngineEnabled.value && appContainer.advancedEngine.isSupported &&
+                shouldUseAdvanced(url)
+            ) {
+                DownloadForegroundService.enqueue(context, url)
+                selectedTab = LunaTab.LIVE
+            } else if (FlavorCapabilities.supportsSocialCapture &&
                 UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT
             ) {
                 showInfo("Fetching HD media...")
@@ -413,6 +433,25 @@ fun LunaApp(
                         appContainer?.signOutInstagram()
                         showInfo("Signed out of Instagram")
                     },
+                    engineSupported = appContainer?.advancedEngine?.isSupported == true,
+                    engineEnabled = engineEnabled,
+                    engineVersion = engineVersion,
+                    engineUpdateStatus = engineUpdateStatus,
+                    engineUpdating = engineUpdating,
+                    onToggleEngine = {
+                        appContainer?.let { it.advancedEngineEnabled.value = !it.advancedEngineEnabled.value }
+                    },
+                    onUpdateEngine = {
+                        val engine = appContainer?.advancedEngine
+                        if (engine != null && !engineUpdating) {
+                            engineUpdating = true
+                            scope.launch {
+                                engineUpdateStatus = engine.updateEngine().fold({ it }, { "Update failed" })
+                                engineVersion = engine.versionLabel()
+                                engineUpdating = false
+                            }
+                        }
+                    },
                     onToggleWifiOnly = {
                         if (appContainer == null) stateHolder.toggleWifiOnly()
                         else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
@@ -536,6 +575,7 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
     }
     val lower = name.lowercase(Locale.ROOT)
     val category = when {
+        externalProgress != null -> MediaCategory.VIDEO
         lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".mov") ->
             MediaCategory.VIDEO
         lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") ->
@@ -550,11 +590,18 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
         EngineStatus.COMPLETED -> DownloadStatus.COMPLETED
         EngineStatus.LINK_EXPIRED, EngineStatus.FAILED -> DownloadStatus.FAILED
     }
-    val progress = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+    val isExternal = externalProgress != null
+    val progress = externalProgress
+        ?: if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
     val eta = when {
         uiStatus == DownloadStatus.PAUSED -> "Paused"
         uiStatus == DownloadStatus.COMPLETED -> "Done"
         uiStatus == DownloadStatus.FAILED -> errorMessage ?: "Failed"
+        isExternal -> if (externalEtaSeconds > 0L) {
+            String.format(Locale.US, "%d:%02d", externalEtaSeconds / 60L, externalEtaSeconds % 60L)
+        } else {
+            "--:--"
+        }
         speedBytesPerSec > 0L && totalBytes > downloadedBytes -> {
             val secs = (totalBytes - downloadedBytes) / speedBytesPerSec
             String.format(Locale.US, "%02d:%02d", secs / 60, secs % 60)
@@ -573,12 +620,13 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
         category = category,
         status = uiStatus,
         downloadedBytes = downloadedBytes,
-        totalBytes = totalBytes.coerceAtLeast(0L),
-        speedBytesPerSec = speedBytesPerSec,
+        totalBytes = if (isExternal) totalBytes else totalBytes.coerceAtLeast(0L),
+        speedBytesPerSec = if (isExternal) 0L else speedBytesPerSec,
         etaLabel = eta,
         segments = segmentCount.coerceAtLeast(1),
         progress = progress,
         savedFolder = folder,
         localFilePath = finalFilePath.takeIf { it.isNotBlank() },
+        isExternal = isExternal,
     )
 }

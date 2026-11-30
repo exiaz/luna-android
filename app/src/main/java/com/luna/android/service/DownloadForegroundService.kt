@@ -17,6 +17,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.luna.android.LunaApplication
 import com.luna.android.MainActivity
+import com.luna.android.advanced.shouldUseAdvanced
 import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
@@ -27,18 +28,24 @@ import com.luna.android.island.IslandOverlay
 import com.luna.android.island.IslandOverlayProvider
 import com.luna.android.island.islandStateFrom
 import com.luna.android.ui.model.formatSpeedMb
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class DownloadForegroundService : Service() {
     private val appContainer get() = (application as LunaApplication).container
@@ -118,7 +125,10 @@ class DownloadForegroundService : Service() {
         }
         scope.launch {
             combine(appContainer.networkMonitor.isUnmeteredWifi, appContainer.wifiOnly, controller.state) { wifi, wifiOnly, snapshot ->
-                !wifi && wifiOnly && snapshot.activeCount > 0
+                !wifi && wifiOnly && snapshot.items.any {
+                    it.externalProgress == null &&
+                        (it.status == EngineStatus.DOWNLOADING || it.status == EngineStatus.PROBING)
+                }
             }.distinctUntilChanged().collect { shouldPause ->
                 if (shouldPause) {
                     controller.pauseAllForWifi()
@@ -144,59 +154,116 @@ class DownloadForegroundService : Service() {
         when (intent.action) {
             ACTION_ENQUEUE -> intent.getStringExtra(EXTRA_URL)?.let { rawUrl ->
                 val explicitFileName = intent.getStringExtra(EXTRA_FILE_NAME)?.takeIf { it.isNotBlank() }
-                if (FlavorCapabilities.supportsSocialCapture &&
-                    UrlExtractor.classifyPlatform(rawUrl) != SocialPlatform.DIRECT
+                if (appContainer.advancedEngineEnabled.value && appContainer.advancedEngine.isSupported &&
+                    shouldUseAdvanced(rawUrl)
                 ) {
-                    sawActiveWork = true
-                    pendingExtractions.incrementAndGet()
-                    safeNotify(NOTIFICATION_ID, buildNotification())
-                    scope.launch(Dispatchers.IO) {
-                        try {
-                            val extracted = try {
-                                appContainer.socialExtractor.extract(rawUrl)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                emptyList()
-                            }
-                            if (extracted.isEmpty()) {
-                                val isGrabbable = UrlExtractor.isGrabbableSocialUrl(rawUrl)
-                                postAlertNotification(
-                                    id = rawUrl.hashCode(),
-                                    title = if (isGrabbable) "Couldn't get public media" else "Open the post first",
-                                    message = if (isGrabbable) {
-                                        "Make sure the link or account is public, or use the media detector in WebView."
-                                    } else {
-                                        "Home page links have no media. Open a post, Reel, or profile and try again."
-                                    },
-                                )
-                            } else {
-                                extracted.forEach { media ->
-                                    controller.enqueue(media.url, destination, media.fileName)
-                                }
-                            }
-                        } finally {
-                            pendingExtractions.decrementAndGet()
-                            scope.launch(Dispatchers.Main.immediate) {
-                                checkStopIfIdle()
-                            }
-                        }
-                    }
+                    enqueueAdvanced(rawUrl, explicitFileName, destination)
                 } else {
-                    controller.enqueue(rawUrl, destination, explicitFileName)
+                    enqueueStandard(rawUrl, explicitFileName, destination)
                 }
             }
-            ACTION_PAUSE -> intent.getStringExtra(EXTRA_ID)?.let(controller::pause)
+            // yt-dlp tasks cannot pause, so the queue's action button cancels them instead.
+            ACTION_PAUSE -> intent.getStringExtra(EXTRA_ID)?.let {
+                if (controller.isExternal(it)) cancelDownload(it) else controller.pause(it)
+            }
             ACTION_RESUME -> intent.getStringExtra(EXTRA_ID)?.let { controller.resume(it, destination) }
-            ACTION_CANCEL -> intent.getStringExtra(EXTRA_ID)?.let(controller::cancel)
+            ACTION_CANCEL -> intent.getStringExtra(EXTRA_ID)?.let(::cancelDownload)
             ACTION_PAUSE_ALL -> controller.pauseAll()
             ACTION_RESUME_ALL -> controller.resumeAll(destination)
-            ACTION_CANCEL_ALL -> controller.state.value.items.forEach { controller.cancel(it.id) }
+            ACTION_CANCEL_ALL -> controller.state.value.items.forEach { cancelDownload(it.id) }
             ACTION_RESUME_WIFI_PAUSED -> controller.resumeWifiPaused(destination)
         }
         checkStopIfIdle()
         val hasWork = !controller.state.value.isIdle || pendingExtractions.get() > 0
         return if (hasWork) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun enqueueAdvanced(rawUrl: String, explicitFileName: String?, destination: File) {
+        sawActiveWork = true
+        pendingExtractions.incrementAndGet()
+        val host = rawUrl.toHttpUrlOrNull()?.host?.removePrefix("www.")
+        val id = controller.startExternal(rawUrl, host?.let { "$it video" } ?: "Video")
+        scope.launch(Dispatchers.IO) {
+            try {
+                if (!controller.isExternal(id)) return@launch
+                val result = try {
+                    appContainer.advancedEngine.download(rawUrl, id, destination) { percent, eta ->
+                        controller.updateExternal(id, percent, eta)
+                    }.getOrThrow()
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    null
+                }
+                if (result != null && result.file.isFile) {
+                    if (!controller.isExternal(id)) return@launch
+                    var finalFile = result.file
+                    val folder = appContainer.finalizeExternalFile(result.file, rawUrl) { finalFile = it }
+                    controller.completeExternal(id, finalFile, folder)
+                } else {
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!controller.isExternal(id)) return@withContext
+                        controller.removeExternal(id)
+                        enqueueStandard(rawUrl, explicitFileName, destination)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                controller.removeExternal(id)
+                throw cancelled
+            } finally {
+                pendingExtractions.decrementAndGet()
+                scope.launch(Dispatchers.Main.immediate) { checkStopIfIdle() }
+            }
+        }
+    }
+
+    private fun enqueueStandard(rawUrl: String, explicitFileName: String?, destination: File) {
+        if (FlavorCapabilities.supportsSocialCapture &&
+            UrlExtractor.classifyPlatform(rawUrl) != SocialPlatform.DIRECT
+        ) {
+            sawActiveWork = true
+            pendingExtractions.incrementAndGet()
+            safeNotify(NOTIFICATION_ID, buildNotification())
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val extracted = try {
+                        appContainer.socialExtractor.extract(rawUrl)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    if (extracted.isEmpty()) {
+                        val isGrabbable = UrlExtractor.isGrabbableSocialUrl(rawUrl)
+                        postAlertNotification(
+                            id = rawUrl.hashCode(),
+                            title = if (isGrabbable) "Couldn't get public media" else "Open the post first",
+                            message = if (isGrabbable) {
+                                "Make sure the link or account is public, or use the media detector in WebView."
+                            } else {
+                                "Home page links have no media. Open a post, Reel, or profile and try again."
+                            },
+                        )
+                    } else {
+                        extracted.forEach { media ->
+                            controller.enqueue(media.url, destination, media.fileName)
+                        }
+                    }
+                } finally {
+                    pendingExtractions.decrementAndGet()
+                    scope.launch(Dispatchers.Main.immediate) {
+                        checkStopIfIdle()
+                    }
+                }
+            }
+        } else {
+            controller.enqueue(rawUrl, destination, explicitFileName)
+        }
+    }
+
+    private fun cancelDownload(id: String) {
+        val external = controller.isExternal(id)
+        controller.cancel(id)
+        if (external) appContainer.advancedEngine.cancel(id)
     }
 
     override fun onDestroy() {
@@ -246,7 +313,7 @@ class DownloadForegroundService : Service() {
                         controller.state.value.items.forEach { item ->
                             when (item.status) {
                                 EngineStatus.PROBING, EngineStatus.DOWNLOADING,
-                                EngineStatus.QUEUED, EngineStatus.PAUSED -> controller.cancel(item.id)
+                                EngineStatus.QUEUED, EngineStatus.PAUSED -> cancelDownload(item.id)
                                 else -> Unit
                             }
                         }
@@ -301,12 +368,20 @@ class DownloadForegroundService : Service() {
         val sizedActive = activeItems.filter { it.totalBytes > 0L }
         val total = sizedActive.sumOf { it.totalBytes }
         val downloaded = sizedActive.sumOf { it.downloadedBytes }
-        val hasDeterminate = total > 0L && snapshot.activeCount > 0
-        val percent = if (hasDeterminate) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
+        val hasByteProgress = total > 0L && snapshot.activeCount > 0
+        val externalProgress = if (activeItems.isNotEmpty() && activeItems.size == snapshot.activeCount &&
+            activeItems.all { it.externalProgress != null }
+        ) activeItems.mapNotNull { it.externalProgress }.average() else null
+        val hasDeterminate = hasByteProgress || externalProgress != null
+        val percent = when {
+            hasByteProgress -> ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+            externalProgress != null -> (externalProgress * 100).roundToInt()
+            else -> 0
+        }
         val text = when {
             extracting -> "Getting media without signing in..."
             isPausedOnly -> "Tap Resume all"
-            hasDeterminate -> String.format(
+            hasByteProgress -> String.format(
                 java.util.Locale.US,
                 "%.1f / %.1f MB · %s MB/s",
                 downloaded / (1024.0 * 1024.0),

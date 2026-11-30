@@ -41,6 +41,8 @@ data class TrackedDownload(
     val errorMessage: String? = null,
     val pausedByWifiConstraint: Boolean = false,
     val publishedFolder: String? = null,
+    val externalEtaSeconds: Long = 0L,
+    val externalProgress: Float? = null,
 )
 
 @Immutable
@@ -63,7 +65,9 @@ class DownloadQueueController(
     private val onDownloadCompleted: (suspend (DownloadRecord) -> DownloadRecord)? = null,
 ) {
     private data class Request(val directory: File, val fileName: String?, val maxSegments: Int)
-    private class Entry(var item: TrackedDownload, var request: Request?)
+    private class Entry(var item: TrackedDownload, var request: Request?) {
+        var externalCompletion: Job? = null
+    }
 
     private val lock = Any()
     private val entries = linkedMapOf<String, Entry>()
@@ -112,6 +116,82 @@ class DownloadQueueController(
             id
         }
 
+    fun startExternal(url: String, label: String): String = synchronized(lock) {
+        val id = UUID.randomUUID().toString()
+        val item = TrackedDownload(
+            id, url, label, "", "", -1L, 0L, 0L, 0, 0, EngineStatus.DOWNLOADING,
+            externalProgress = 0f,
+        )
+        entries[id] = Entry(item, null)
+        publish()
+        id
+    }
+
+    fun updateExternal(id: String, percent: Float, etaSeconds: Long) {
+        synchronized(lock) {
+            val entry = entries[id] ?: return
+            if (entry.item.externalProgress == null || entry.item.status != EngineStatus.DOWNLOADING) return
+            entry.item = entry.item.copy(
+                externalProgress = if (percent.isNaN()) 0f else (percent / 100f).coerceIn(0f, 1f),
+                externalEtaSeconds = etaSeconds.coerceAtLeast(0L),
+            )
+            publish()
+        }
+    }
+
+    fun completeExternal(id: String, file: File, publishedFolder: String?) {
+        synchronized(lock) {
+            val entry = entries[id] ?: return
+            val item = entry.item
+            if (item.externalProgress == null || item.status != EngineStatus.DOWNLOADING ||
+                entry.externalCompletion != null
+            ) return
+            entry.externalCompletion = scope.launch(Dispatchers.IO) {
+                try {
+                    val bytes = file.length()
+                    val now = System.currentTimeMillis()
+                    val record = DownloadRecord(
+                        id, item.url, file.name, "", file.absolutePath, bytes, bytes, false, 0,
+                        null, null, EngineStatus.COMPLETED, null, now, now, publishedFolder,
+                    )
+                    store.savePlan(record, emptyList())
+                    store.complete(record)
+                    synchronized(lock) {
+                        if (entries[id] === entry) {
+                            entry.item = record.toTracked().copy(externalProgress = 1f)
+                            publish()
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    failExternal(id, failure.message ?: "Couldn't save download")
+                }
+            }
+        }
+    }
+
+    fun failExternal(id: String, message: String) {
+        synchronized(lock) {
+            val entry = entries[id] ?: return
+            if (entry.item.externalProgress == null || entry.item.status != EngineStatus.DOWNLOADING) return
+            entry.item = entry.item.stopped(EngineStatus.FAILED, message).copy(externalEtaSeconds = 0L)
+            publish()
+        }
+    }
+
+    fun removeExternal(id: String) {
+        synchronized(lock) {
+            if (entries[id]?.item?.externalProgress == null) return
+            entries.remove(id)
+            publish()
+        }
+    }
+
+    fun isExternal(id: String): Boolean = synchronized(lock) {
+        entries[id]?.item?.externalProgress != null
+    }
+
     fun pause(id: String) = pauseMatching(forWifi = false) { it.id == id }
 
     fun resume(id: String, destinationDir: File) =
@@ -120,6 +200,10 @@ class DownloadQueueController(
     fun cancel(id: String) {
         synchronized(lock) {
             val entry = entries.remove(id) ?: return
+            if (entry.item.externalProgress != null && entry.externalCompletion == null) {
+                publish()
+                return
+            }
             cancelling.add(id)
             val job = jobs[id]
             job?.cancel()
@@ -127,9 +211,13 @@ class DownloadQueueController(
             scope.launch(Dispatchers.IO) {
                 try {
                     // The engine checkpoints after cancellation. Delete only after it stops writing.
-                    job?.join()
-                    val path = store.getDownload(id)?.partFilePath ?: entry.item.partFilePath
-                    if (path.isNotEmpty()) Files.deleteIfExists(File(path).toPath())
+                    if (entry.item.externalProgress != null) {
+                        entry.externalCompletion?.join()
+                    } else {
+                        job?.join()
+                        val path = store.getDownload(id)?.partFilePath ?: entry.item.partFilePath
+                        if (path.isNotEmpty()) Files.deleteIfExists(File(path).toPath())
+                    }
                     store.deleteDownload(id)
                 } catch (failure: CancellationException) {
                     throw failure
@@ -164,6 +252,7 @@ class DownloadQueueController(
         synchronized(lock) {
             val entry = entries[id] ?: return
             val status = entry.item.status
+            if (entry.item.externalProgress != null) return
             if (status != EngineStatus.LINK_EXPIRED &&
                 status != EngineStatus.FAILED &&
                 status != EngineStatus.PAUSED
@@ -191,7 +280,10 @@ class DownloadQueueController(
 
     private fun pauseMatching(forWifi: Boolean, matches: (TrackedDownload) -> Boolean) {
         synchronized(lock) {
-            val paused = entries.values.filter { (it.item.status.isActive() || it.item.status == EngineStatus.QUEUED) && matches(it.item) }
+            val paused = entries.values.filter {
+                it.item.externalProgress == null &&
+                    (it.item.status.isActive() || it.item.status == EngineStatus.QUEUED) && matches(it.item)
+            }
             for (entry in paused) {
                 entry.item = entry.item.stopped(EngineStatus.PAUSED).copy(pausedByWifiConstraint = forWifi)
             }
@@ -210,7 +302,7 @@ class DownloadQueueController(
                 val item = entry.item
                 val resumable = item.status == EngineStatus.PAUSED ||
                     (includeTerminal && (item.status == EngineStatus.FAILED || item.status == EngineStatus.LINK_EXPIRED))
-                if (!resumable || !matches(item)) continue
+                if (item.externalProgress != null || !resumable || !matches(item)) continue
                 entry.request = entry.request?.copy(directory = directory)
                     ?: Request(directory, item.fileName.ifBlank { null }, item.segmentCount.takeIf { it > 0 } ?: 8)
                 entry.item = item.stopped(EngineStatus.QUEUED).copy(pausedByWifiConstraint = false)
@@ -222,7 +314,9 @@ class DownloadQueueController(
 
     private fun dispatch() {
         while (jobs.size < maxParallel && scope.isActive) {
-            val entry = entries.values.firstOrNull { it.item.status == EngineStatus.QUEUED && it.item.id !in jobs }
+            val entry = entries.values.firstOrNull {
+                it.request != null && it.item.status == EngineStatus.QUEUED && it.item.id !in jobs
+            }
                 ?: return
             val request = checkNotNull(entry.request)
             val id = entry.item.id

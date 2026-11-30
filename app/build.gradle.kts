@@ -43,6 +43,8 @@ android {
             versionNameSuffix = "-sideload"
             buildConfigField("Boolean", "IS_SIDELOAD", "true")
             resValue("string", "app_name", "Luna")
+            // yt-dlp ships Python + ffmpeg per ABI; keep real phones (arm64) and the x86_64 emulator only.
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
         create("play") {
             dimension = "distribution"
@@ -96,6 +98,11 @@ android {
         jvmTarget = "17"
     }
 
+    packaging {
+        // youtubedl-android needs its native libraries extracted to disk.
+        jniLibs { useLegacyPackaging = true }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -118,6 +125,9 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.work.runtime.ktx)
     ksp(libs.androidx.room.compiler)
+    // Advanced engine: sideload flavor only (the play build stays free of yt-dlp).
+    "sideloadImplementation"(libs.youtubedl.library)
+    "sideloadImplementation"(libs.youtubedl.ffmpeg)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)

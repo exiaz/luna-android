@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import com.luna.android.storage.PhotoDownloadFormat
 import java.net.URI
 import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class MediaCategory {
     VIDEO,
@@ -51,7 +52,13 @@ data class DownloadItem(
     val progress: Float,
     val savedFolder: String,
     val localFilePath: String? = null,
+    val isExternal: Boolean = false,
 )
+
+internal fun DownloadItem.externalProgressLabel(): String = buildString {
+    append("${(progress * 100f).roundToInt()}%")
+    if (etaLabel != "--:--") append(" · $etaLabel left")
+}
 
 @Immutable
 data class LunaUiState(

@@ -1,0 +1,124 @@
+package com.luna.android.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import com.luna.android.ui.components.LunaCard
+import com.luna.android.ui.theme.LunaTheme
+import com.luna.android.ui.theme.LunaTypography
+
+/**
+ * Advanced engine (yt-dlp) settings. Shown only on builds that ship the engine;
+ * the Play build shows a short "not in this build" note instead.
+ */
+@Composable
+fun EngineCard(
+    supported: Boolean,
+    enabled: Boolean,
+    version: String?,
+    updateStatus: String?,
+    updating: Boolean,
+    onToggle: () -> Unit,
+    onUpdate: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LunaTheme.colors
+    LunaCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+        Text(text = "Download engine", style = LunaTypography.CardTitle, color = colors.accent)
+        Spacer(Modifier.height(10.dp))
+        if (!supported) {
+            Text(text = "Not in the Play build", style = LunaTypography.CardTitle, color = colors.text)
+            Text(
+                text = "yt-dlp is only available in the sideload APK.",
+                style = LunaTypography.Meta,
+                color = colors.muted,
+            )
+            return@LunaCard
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(text = "yt-dlp engine", style = LunaTypography.CardTitle, color = colors.text)
+                Text(
+                    text = "Best quality for YouTube, TikTok, X, Instagram and more",
+                    style = LunaTypography.Meta,
+                    color = colors.muted,
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = { onToggle() },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = colors.onAccent,
+                    checkedTrackColor = colors.accent,
+                    uncheckedThumbColor = colors.muted,
+                    uncheckedTrackColor = colors.tile,
+                    uncheckedBorderColor = colors.line,
+                ),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(text = "yt-dlp", style = LunaTypography.CardTitle, color = colors.text)
+                Text(
+                    text = listOfNotNull(version?.let { "Version ${it.removePrefix("yt-dlp").trim()}" }, updateStatus)
+                        .joinToString(" · ")
+                        .ifEmpty { "Loads on first use" },
+                    style = LunaTypography.Meta,
+                    color = colors.muted,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .background(colors.tile)
+                    .border(1.dp, colors.line, CircleShape)
+                    .clickable(enabled = !updating, role = Role.Button, onClick = onUpdate)
+                    .padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (updating) "Updating…" else "Update",
+                    style = LunaTypography.Chip,
+                    color = colors.text,
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Adds about 35–45 MB. Loaded on demand; nothing runs while idle.",
+            style = LunaTypography.Meta,
+            color = colors.muted,
+        )
+        Text(text = "Format: bv*+ba/b, merged to MP4", style = LunaTypography.Meta, color = colors.faint)
+    }
+}

@@ -63,6 +63,13 @@ fun SettingsScreen(
     instagramSignedIn: Boolean = false,
     onSignInInstagram: () -> Unit = {},
     onSignOutInstagram: () -> Unit = {},
+    engineSupported: Boolean = false,
+    engineEnabled: Boolean = false,
+    engineVersion: String? = null,
+    engineUpdateStatus: String? = null,
+    engineUpdating: Boolean = false,
+    onToggleEngine: () -> Unit = {},
+    onUpdateEngine: () -> Unit = {},
     onToggleWifiOnly: () -> Unit,
     onToggleDynamicIsland: () -> Unit,
     onToggleBackgroundClipboard: () -> Unit,
@@ -132,6 +139,16 @@ fun SettingsScreen(
             instagramSignedIn = instagramSignedIn,
             onSignIn = onSignInInstagram,
             onSignOut = onSignOutInstagram,
+        )
+
+        EngineCard(
+            supported = engineSupported,
+            enabled = engineEnabled,
+            version = engineVersion,
+            updateStatus = engineUpdateStatus,
+            updating = engineUpdating,
+            onToggle = onToggleEngine,
+            onUpdate = onUpdateEngine,
         )
 
         // Engine & Storage Card
