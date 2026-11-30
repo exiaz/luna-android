@@ -12,13 +12,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +35,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.luna.android.flavor.FlavorCapabilities
+import com.luna.android.storage.FolderSettings
+import com.luna.android.storage.MediaKind
 import com.luna.android.storage.PhotoDownloadFormat
 import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.model.LunaUiState
@@ -40,6 +50,8 @@ fun SettingsScreen(
     hasNotificationPermission: Boolean = true,
     onRequestNotificationPermission: () -> Unit = {},
     onSelectPhotoFormat: (PhotoDownloadFormat) -> Unit = {},
+    folders: FolderSettings = FolderSettings(),
+    onChangeFolders: (FolderSettings) -> Unit = {},
     onToggleWifiOnly: () -> Unit,
     onToggleDynamicIsland: () -> Unit,
     onToggleBackgroundClipboard: () -> Unit,
@@ -47,6 +59,18 @@ fun SettingsScreen(
 ) {
     val colors = LunaTheme.colors
     val flavorLabel = FlavorCapabilities.distributionLabel
+    var editing by remember { mutableStateOf<MediaKind?>(null) }
+    editing?.let { kind ->
+        FolderDialog(
+            kind = kind,
+            current = folders.pathFor(kind),
+            onDismiss = { editing = null },
+            onSave = { root, sub ->
+                onChangeFolders(folders.with(kind, root, sub))
+                editing = null
+            },
+        )
+    }
 
     Column(
         modifier = modifier
@@ -95,7 +119,15 @@ fun SettingsScreen(
                 color = colors.accent,
             )
             Spacer(Modifier.height(10.dp))
-            SettingInfoRow(label = "Folder bawaan", value = "Downloads/Luna")
+            MediaKind.entries.forEach { kind ->
+                FolderRow(kind = kind, path = folders.pathFor(kind), onChange = { editing = kind })
+            }
+            SettingSwitchRow(
+                title = "Platform subfolders",
+                subtitle = "e.g. Movies/Luna/Instagram",
+                checked = folders.platformSubfolders,
+                onCheckedChange = { onChangeFolders(folders.copy(platformSubfolders = !folders.platformSubfolders)) },
+            )
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -290,4 +322,75 @@ private fun SettingSwitchRow(
             ),
         )
     }
+}
+
+@Composable
+private fun FolderRow(kind: MediaKind, path: String, onChange: () -> Unit) {
+    val colors = LunaTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(text = kind.label, style = LunaTypography.CardTitle, color = colors.text)
+            Text(text = path, style = LunaTypography.Meta, color = colors.muted)
+        }
+        Text(text = "Change", style = LunaTypography.Chip, color = colors.accent)
+    }
+}
+
+@Composable
+private fun FolderDialog(
+    kind: MediaKind,
+    current: String,
+    onDismiss: () -> Unit,
+    onSave: (root: String, subfolder: String) -> Unit,
+) {
+    val colors = LunaTheme.colors
+    val currentRoot = current.substringBefore('/')
+    var root by remember { mutableStateOf(currentRoot) }
+    var sub by remember { mutableStateOf(current.substringAfter('/', "")) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.card,
+        title = { Text("${kind.label} folder", style = LunaTypography.CardTitle, color = colors.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    kind.allowedRoots.forEach { option ->
+                        val selected = option == root
+                        Box(
+                            modifier = Modifier
+                                .clip(LunaShapes.Chip)
+                                .background(if (selected) colors.accent else colors.tile)
+                                .clickable { root = option }
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = option,
+                                style = LunaTypography.Chip,
+                                color = if (selected) colors.onAccent else colors.text,
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = sub,
+                    onValueChange = { sub = it },
+                    singleLine = true,
+                    label = { Text("Subfolder") },
+                )
+                val preview = FolderSettings().with(kind, root, sub).pathFor(kind)
+                Text(text = preview, style = LunaTypography.Meta, color = colors.muted)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(root, sub) }) { Text("Save", color = colors.accent) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
+    )
 }

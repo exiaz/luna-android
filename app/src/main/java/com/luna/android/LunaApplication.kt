@@ -11,6 +11,7 @@ import com.luna.android.engine.TokenBucketRateLimiter
 import com.luna.android.extractor.Tier1SocialExtractor
 import com.luna.android.service.DownloadQueueController
 import com.luna.android.service.NetworkMonitor
+import com.luna.android.storage.FolderSettings
 import com.luna.android.storage.MediaPostProcessor
 import com.luna.android.storage.MediaStoragePublisher
 import com.luna.android.storage.PhotoDownloadFormat
@@ -90,6 +91,9 @@ class AppContainer(context: Context) {
     val photoFormat: MutableStateFlow<PhotoDownloadFormat> = MutableStateFlow(
         PhotoDownloadFormat.fromName(prefs.getString("photo_format", null)),
     )
+    val folderSettings: MutableStateFlow<FolderSettings> = MutableStateFlow(
+        FolderSettings.decode(prefs.getString("folder_settings", null)),
+    )
     val downloadDir: File = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
 
     val controller: DownloadQueueController = DownloadQueueController(
@@ -112,7 +116,7 @@ class AppContainer(context: Context) {
             if (!latest.exists()) {
                 record
             } else {
-                runCatching { mediaPublisher.publish(latest) }
+                runCatching { mediaPublisher.publish(latest, folderSettings.value, record.url) }
                 val updated = record.copy(
                     fileName = latest.name,
                     finalFilePath = latest.absolutePath,
@@ -130,6 +134,11 @@ class AppContainer(context: Context) {
             }
         },
     )
+
+    fun setFolderSettings(settings: FolderSettings) {
+        folderSettings.value = settings
+        prefs.edit().putString("folder_settings", settings.encode()).apply()
+    }
 
     fun setPhotoFormat(format: PhotoDownloadFormat) {
         photoFormat.value = format

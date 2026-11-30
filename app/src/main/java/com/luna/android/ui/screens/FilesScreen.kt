@@ -115,7 +115,7 @@ fun FilesScreen(
                 }
                 Column {
                     Text(
-                        text = "Downloads/Luna · Pictures/Luna",
+                        text = "Folder Luna",
                         style = LunaTypography.CardTitle,
                         color = colors.text,
                     )

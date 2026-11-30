@@ -178,12 +178,12 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
             lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".tar.gz") -> Triple(
                 MediaCategory.ARCHIVE,
                 "Luna_Archive_${nextId}.zip",
-                "Downloads/Luna",
+                "Download/Luna",
             )
             else -> Triple(
                 MediaCategory.FILE,
                 "Luna_Download_${nextId}.bin",
-                "Downloads/Luna",
+                "Download/Luna",
             )
         }
 
@@ -288,7 +288,7 @@ fun defaultSampleItems(): List<DownloadItem> = listOf(
         etaLabel = "Dijeda",
         segments = 8,
         progress = 0.19f,
-        savedFolder = "Downloads/Luna",
+        savedFolder = "Download/Luna",
     ),
     DownloadItem(
         id = "sample-4",

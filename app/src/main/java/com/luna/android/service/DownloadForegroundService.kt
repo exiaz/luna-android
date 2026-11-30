@@ -247,7 +247,7 @@ class DownloadForegroundService : Service() {
 
     private fun postTerminalNotification(item: TrackedDownload) {
         val isDone = item.status == EngineStatus.COMPLETED
-        val folder = appContainer.mediaPublisher.classifyFolder(item.fileName)
+        val folder = appContainer.folderSettings.value.resolve(item.fileName, item.url)
         val title = if (isDone) "Unduhan selesai" else "Unduhan gagal"
         val message = if (isDone) {
             "${item.fileName.ifBlank { "File" }} · $folder"

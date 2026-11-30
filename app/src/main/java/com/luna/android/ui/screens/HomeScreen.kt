@@ -222,7 +222,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (freeBytes >= 0) "Downloads/Luna · ${formatBytes(freeBytes)} tersisa" else "Downloads/Luna",
+                    text = if (freeBytes >= 0) "${formatBytes(freeBytes)} tersisa" else "Penyimpanan",
                     style = LunaTypography.Meta,
                     color = colors.muted,
                 )

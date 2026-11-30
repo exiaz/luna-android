@@ -41,6 +41,7 @@ import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.ExtractedMedia
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
+import com.luna.android.storage.FolderSettings
 import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.service.DownloadForegroundService
 import com.luna.android.service.TrackedDownload
@@ -131,8 +132,9 @@ fun LunaApp(
         val dynamicIslandOverlay by appContainer.dynamicIslandOverlay.collectAsStateWithLifecycle()
         val backgroundClipboardMonitor by appContainer.backgroundClipboardMonitor.collectAsStateWithLifecycle()
         val photoFormat by appContainer.photoFormat.collectAsStateWithLifecycle()
+        val folders by appContainer.folderSettings.collectAsStateWithLifecycle()
         stateHolder.uiState.copy(
-            items = remember(snapshot.items) { snapshot.items.map { it.toUiItem() } },
+            items = remember(snapshot.items, folders) { snapshot.items.map { it.toUiItem(folders) } },
             selectedFilter = liveFilter,
             speedLimitEnabled = speedLimitEnabled,
             wifiOnly = wifiOnly,
@@ -140,6 +142,11 @@ fun LunaApp(
             backgroundClipboardMonitor = backgroundClipboardMonitor,
             photoFormat = photoFormat,
         )
+    }
+
+    val folderSettings = if (appContainer == null) FolderSettings() else {
+        val current by appContainer.folderSettings.collectAsStateWithLifecycle()
+        current
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(LunaTab.HOME) }
@@ -342,6 +349,8 @@ fun LunaApp(
                         if (appContainer == null) stateHolder.setPhotoFormat(format)
                         else appContainer.setPhotoFormat(format)
                     },
+                    folders = folderSettings,
+                    onChangeFolders = { appContainer?.setFolderSettings(it) },
                     onToggleWifiOnly = {
                         if (appContainer == null) stateHolder.toggleWifiOnly()
                         else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
@@ -418,7 +427,7 @@ private fun checkNotificationPermission(context: Context): Boolean {
         PackageManager.PERMISSION_GRANTED
 }
 
-private fun TrackedDownload.toUiItem(): DownloadItem {
+private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
     val name = fileName.ifBlank {
         runCatching { URI(url).path.trimEnd('/').substringAfterLast('/') }
             .getOrNull()
@@ -452,11 +461,7 @@ private fun TrackedDownload.toUiItem(): DownloadItem {
         }
         else -> "--:--"
     }
-    val folder = when (category) {
-        MediaCategory.VIDEO -> "Movies/Luna"
-        MediaCategory.PHOTO -> "Pictures/Luna"
-        else -> "Downloads/Luna"
-    }
+    val folder = folders.resolve(name, url)
     return DownloadItem(
         id = id,
         name = name,

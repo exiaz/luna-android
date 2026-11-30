@@ -4,7 +4,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
@@ -20,29 +19,27 @@ data class PublishedMedia(
 
 class MediaStoragePublisher(private val context: Context) {
 
-    fun classifyFolder(fileName: String): String {
-        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        return when (ext) {
-            in VIDEO_EXTS -> "Movies/Luna"
-            in PHOTO_EXTS -> "Pictures/Luna"
-            else -> "Downloads/Luna"
-        }
-    }
-
     fun mimeTypeFor(fileName: String): String {
         val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             ?: when (ext) {
                 in VIDEO_EXTS -> "video/mp4"
                 in PHOTO_EXTS -> "image/jpeg"
+                in AUDIO_EXTS -> "audio/mp4"
                 else -> "application/octet-stream"
             }
     }
 
-    fun publish(sourceFile: File, customTreeUri: Uri? = null): PublishedMedia {
+    fun publish(
+        sourceFile: File,
+        folders: FolderSettings = FolderSettings(),
+        sourceUrl: String? = null,
+        customTreeUri: Uri? = null,
+    ): PublishedMedia {
         val fileName = sourceFile.name
         val mime = mimeTypeFor(fileName)
-        val relativeFolder = classifyFolder(fileName)
+        val kind = MediaKind.of(fileName)
+        val relativeFolder = folders.resolve(fileName, sourceUrl)
 
         if (customTreeUri != null) {
             var created: Uri? = null
@@ -66,17 +63,17 @@ class MediaStoragePublisher(private val context: Context) {
             return PublishedMedia(Uri.fromFile(sourceFile), relativeFolder, mime)
         }
 
-        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        val (collection, baseDir) = when (ext) {
-            in VIDEO_EXTS -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_MOVIES
-            in PHOTO_EXTS -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_PICTURES
-            else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_DOWNLOADS
+        val collection = when (kind) {
+            MediaKind.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            MediaKind.PHOTO -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            MediaKind.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            MediaKind.FILE -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
         }
 
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$baseDir/Luna")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativeFolder)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
 
@@ -103,5 +100,6 @@ class MediaStoragePublisher(private val context: Context) {
     private companion object {
         val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp")
         val PHOTO_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "avif")
+        val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav")
     }
 }
