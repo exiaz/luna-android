@@ -44,7 +44,11 @@ import com.luna.android.extractor.UrlExtractor
 import com.luna.android.storage.FolderSettings
 import android.net.Uri
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import com.luna.android.appearance.AppIcon
 import com.luna.android.appearance.AppIconSwitcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.luna.android.appearance.CustomLogo
 import com.luna.android.ui.components.InstagramLoginDialog
 import com.luna.android.ui.components.PhotoIconDialog
@@ -160,9 +164,20 @@ fun LunaApp(
     var showAddUrlDialog by rememberSaveable { mutableStateOf(false) }
     var showInstagramLogin by rememberSaveable { mutableStateOf(false) }
     var photoUri by rememberSaveable { mutableStateOf<Uri?>(null) }
-    var currentIcon by remember { mutableStateOf(AppIconSwitcher.current(context)) }
+    var currentIcon by remember { mutableStateOf(AppIcon.LILAC) }
     var iconNeedsRestart by rememberSaveable { mutableStateOf(false) }
-    var customLogo by remember { mutableStateOf(CustomLogo.load(context)?.asImageBitmap()) }
+    var customLogo by remember { mutableStateOf<ImageBitmap?>(null) }
+    // Package-manager IPC and PNG decoding stay off the first composition.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            val icon = AppIconSwitcher.current(context)
+            val logo = CustomLogo.load(context)?.asImageBitmap()
+            icon to logo
+        }.let { (icon, logo) ->
+            currentIcon = icon
+            customLogo = logo
+        }
+    }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> photoUri = uri }
     val instagramSignedIn = if (appContainer == null) false else {
         val signedIn by appContainer.instagramSignedIn.collectAsStateWithLifecycle()
@@ -529,7 +544,11 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
         }
         else -> "--:--"
     }
-    val folder = folders.resolve(name, url)
+    val folder = if (status == EngineStatus.COMPLETED) {
+        publishedFolder ?: folders.resolve(name, url)
+    } else {
+        folders.resolve(name, url)
+    }
     return DownloadItem(
         id = id,
         name = name,

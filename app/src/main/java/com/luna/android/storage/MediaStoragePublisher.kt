@@ -53,15 +53,14 @@ class MediaStoragePublisher(private val context: Context) {
                 out.use { stream ->
                     sourceFile.inputStream().use { input -> input.copyTo(stream) }
                 }
-                PublishedMedia(targetUri, "Custom SAF", mime)
+                PublishedMedia(targetUri, "Custom folder", mime)
             }.getOrNull()
             if (publishedSaf != null) return publishedSaf
             created?.let { runCatching { DocumentsContract.deleteDocument(context.contentResolver, it) } }
         }
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return PublishedMedia(Uri.fromFile(sourceFile), relativeFolder, mime)
-        }
+        val appStorage = PublishedMedia(Uri.fromFile(sourceFile), "App storage", mime)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return appStorage
 
         val collection = when (kind) {
             MediaKind.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -78,8 +77,8 @@ class MediaStoragePublisher(private val context: Context) {
         }
 
         val resolver = context.contentResolver
-        val itemUri = resolver.insert(collection, values)
-            ?: return PublishedMedia(Uri.fromFile(sourceFile), relativeFolder, mime)
+        val itemUri = runCatching { resolver.insert(collection, values) }.getOrNull()
+            ?: return appStorage
 
         return try {
             val out = resolver.openOutputStream(itemUri)
@@ -89,11 +88,13 @@ class MediaStoragePublisher(private val context: Context) {
             }
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(itemUri, values, null, null)
+            if (resolver.update(itemUri, values, null, null) == 0) {
+                throw IOException("Cannot finalize MediaStore item")
+            }
             PublishedMedia(itemUri, relativeFolder, mime)
         } catch (t: Throwable) {
             runCatching { resolver.delete(itemUri, null, null) }
-            PublishedMedia(Uri.fromFile(sourceFile), relativeFolder, mime)
+            appStorage
         }
     }
 

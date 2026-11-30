@@ -40,6 +40,7 @@ data class TrackedDownload(
     val status: EngineStatus,
     val errorMessage: String? = null,
     val pausedByWifiConstraint: Boolean = false,
+    val publishedFolder: String? = null,
 )
 
 @Immutable
@@ -362,5 +363,6 @@ class DownloadQueueController(
     private fun DownloadRecord.toTracked() = TrackedDownload(
         id, url, fileName, partFilePath, finalFilePath, totalBytes, downloadedBytes,
         0L, 0, segmentCount, status, errorMessage,
+        publishedFolder = publishedFolder,
     )
 }

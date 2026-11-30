@@ -150,13 +150,15 @@ class AppContainer(context: Context) {
             if (!latest.exists()) {
                 record
             } else {
-                runCatching { mediaPublisher.publish(latest, folderSettings.value, record.url) }
+                val published = runCatching { mediaPublisher.publish(latest, folderSettings.value, record.url) }
+                    .getOrNull()
                 val updated = record.copy(
                     fileName = latest.name,
                     finalFilePath = latest.absolutePath,
                     downloadedBytes = latest.length(),
                     totalBytes = latest.length(),
                     updatedAtMs = System.currentTimeMillis(),
+                    publishedFolder = published?.relativeFolder ?: "App storage",
                 )
                 try {
                     store.complete(updated)

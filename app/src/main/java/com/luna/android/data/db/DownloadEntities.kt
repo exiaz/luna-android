@@ -22,6 +22,7 @@ data class DownloadEntity(
     val errorMessage: String?,
     val createdAtMs: Long,
     val updatedAtMs: Long,
+    val publishedFolder: String? = null,
 )
 
 @Entity(

@@ -13,6 +13,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +31,7 @@ import com.luna.android.appearance.CustomLogo
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -47,12 +49,22 @@ fun PhotoIconDialog(
     val context = LocalContext.current
     val colors = LunaTheme.colors
     val source by produceState<Bitmap?>(initialValue = null, uri) {
-        value = withContext(Dispatchers.IO) { CustomLogo.decodeFromUri(context, uri) }
+        value = withContext(Dispatchers.IO) { CustomLogo.decodeFromUri(context, uri, maxSide = 768) }
     }
     var zoom by remember { mutableFloatStateOf(1f) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val bitmap = source
+    val previewZoom = zoom
+    var previewBitmap by remember(bitmap) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(bitmap, previewZoom) {
+        if (bitmap == null) return@LaunchedEffect
+        delay(40)
+        previewBitmap = withContext(Dispatchers.Default) {
+            CustomLogo.cropToSquare(bitmap, previewZoom, 256)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -63,15 +75,17 @@ fun PhotoIconDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (bitmap == null) {
+                val preview = previewBitmap
+                if (preview == null) {
                     Text("Loading…", style = LunaTypography.Meta, color = colors.muted)
                 } else {
-                    val preview = remember(bitmap, zoom) { CustomLogo.cropToSquare(bitmap, zoom, 256).asImageBitmap() }
                     Image(
-                        bitmap = preview,
+                        bitmap = preview.asImageBitmap(),
                         contentDescription = "Icon preview",
                         modifier = Modifier.size(160.dp).clip(CircleShape),
                     )
+                }
+                if (bitmap != null) {
                     Slider(
                         value = zoom,
                         onValueChange = { zoom = it },

@@ -1,6 +1,7 @@
 package com.luna.android.ui.components
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
@@ -21,7 +22,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -39,6 +43,7 @@ private const val INSTAGRAM_ORIGIN = "https://www.instagram.com"
 fun InstagramLoginDialog(onSignedIn: () -> Unit, onDismiss: () -> Unit) {
     val colors = LunaTheme.colors
     val latestOnSignedIn by rememberUpdatedState(onSignedIn)
+    var notice by remember { mutableStateOf<String?>(null) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -71,6 +76,7 @@ fun InstagramLoginDialog(onSignedIn: () -> Unit, onDismiss: () -> Unit) {
                 Text("Your password is never stored.", style = LunaTypography.Meta, color = colors.muted)
                 Text("Nothing leaves your device.", style = LunaTypography.Meta, color = colors.muted)
                 Text("Use a spare account.", style = LunaTypography.Meta, color = colors.warn)
+                notice?.let { Text(it, style = LunaTypography.Meta, color = colors.warn) }
             }
             AndroidView(
                 modifier = Modifier.fillMaxWidth().weight(1f),
@@ -96,17 +102,24 @@ fun InstagramLoginDialog(onSignedIn: () -> Unit, onDismiss: () -> Unit) {
                                 request: WebResourceRequest?,
                             ): Boolean {
                                 if (request?.isForMainFrame != true) return false
-                                val host = request.url.host.orEmpty()
-                                return request.url.scheme != "https" ||
-                                    (host != "instagram.com" && !host.endsWith(".instagram.com"))
+                                if (isAllowedPage(request.url)) return false
+                                notice = "Only instagram.com pages can be opened here."
+                                return true
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
+                                if (url != null && isAllowedPage(Uri.parse(url))) notice = null
                                 notifyIfSignedIn()
                             }
 
                             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                 notifyIfSignedIn()
+                            }
+
+                            private fun isAllowedPage(url: Uri): Boolean {
+                                val host = url.host.orEmpty()
+                                return url.scheme == "https" &&
+                                    (host == "instagram.com" || host.endsWith(".instagram.com"))
                             }
 
                             private fun notifyIfSignedIn() {

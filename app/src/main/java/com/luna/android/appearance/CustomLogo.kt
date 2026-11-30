@@ -22,7 +22,9 @@ object CustomLogo {
         val left = (source.width - side) / 2
         val top = (source.height - side) / 2
         val cropped = Bitmap.createBitmap(source, left, top, side, side)
-        return Bitmap.createScaledBitmap(cropped, size, size, true)
+        val scaled = Bitmap.createScaledBitmap(cropped, size, size, true)
+        if (cropped !== source && cropped !== scaled) cropped.recycle()
+        return scaled
     }
 
     @Synchronized
@@ -72,7 +74,9 @@ object CustomLogo {
         val scale = maxSide.toDouble() / decodedSide
         val width = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
         val height = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
-        Bitmap.createScaledBitmap(bitmap, width, height, true)
+        val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
+        if (scaled !== bitmap) bitmap.recycle()
+        scaled
     }.getOrNull()
 
     fun requestPinnedShortcut(context: Context, logo: Bitmap): Boolean = runCatching {
