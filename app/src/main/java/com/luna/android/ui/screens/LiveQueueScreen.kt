@@ -163,6 +163,7 @@ fun LiveQueueScreen(
             onToggleSpeedLimit = onToggleSpeedLimit,
             onTogglePauseAll = onTogglePauseAll,
             onAddUrl = onOpenAddUrl,
+            pausedCount = uiState.pausedCount,
         )
     }
 }

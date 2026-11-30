@@ -136,6 +136,11 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
 }
 
+// Release APKs target real phones only: drop the x86_64 emulator libraries (about half of the yt-dlp payload).
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    variant.packaging.jniLibs.excludes.addAll("**/x86_64/**", "**/x86/**", "**/armeabi-v7a/**")
+}
+
 // Every assemble<Variant> also drops a named APK in <root>/dist/<variant>/ for easy access.
 androidComponents.onVariants { variant ->
     val cap = variant.name.replaceFirstChar { it.uppercase() }

@@ -177,6 +177,7 @@ fun LiveControlBar(
     onTogglePauseAll: () -> Unit,
     onAddUrl: () -> Unit,
     modifier: Modifier = Modifier,
+    pausedCount: Int = 1,
 ) {
     val colors = LunaTheme.colors
     val hasActive = activeCount > 0
@@ -207,11 +208,14 @@ fun LiveControlBar(
                 active = false,
                 onClick = onToggleSpeedLimit,
             )
-            ControlChipButton(
-                label = if (hasActive) "Pause All" else "Resume All",
-                active = true,
-                onClick = onTogglePauseAll,
-            )
+            // Nothing to pause or resume: hide the button instead of offering a no-op.
+            if (hasActive || pausedCount > 0) {
+                ControlChipButton(
+                    label = if (hasActive) "Pause All" else "Resume All",
+                    active = true,
+                    onClick = onTogglePauseAll,
+                )
+            }
             ControlChipButton(
                 label = "Add",
                 active = false,
