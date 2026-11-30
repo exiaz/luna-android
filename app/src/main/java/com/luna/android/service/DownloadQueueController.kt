@@ -113,7 +113,8 @@ class DownloadQueueController(
 
     fun pause(id: String) = pauseMatching(forWifi = false) { it.id == id }
 
-    fun resume(id: String, destinationDir: File) = resumeMatching(destinationDir) { it.id == id }
+    fun resume(id: String, destinationDir: File) =
+        resumeMatching(destinationDir, includeTerminal = true) { it.id == id }
 
     fun cancel(id: String) {
         synchronized(lock) {
@@ -198,11 +199,17 @@ class DownloadQueueController(
         }
     }
 
-    private fun resumeMatching(directory: File, matches: (TrackedDownload) -> Boolean) {
+    private fun resumeMatching(
+        directory: File,
+        includeTerminal: Boolean = false,
+        matches: (TrackedDownload) -> Boolean,
+    ) {
         synchronized(lock) {
             for (entry in entries.values) {
                 val item = entry.item
-                if (item.status != EngineStatus.PAUSED || !matches(item)) continue
+                val resumable = item.status == EngineStatus.PAUSED ||
+                    (includeTerminal && (item.status == EngineStatus.FAILED || item.status == EngineStatus.LINK_EXPIRED))
+                if (!resumable || !matches(item)) continue
                 entry.request = entry.request?.copy(directory = directory)
                     ?: Request(directory, item.fileName.ifBlank { null }, item.segmentCount.takeIf { it > 0 } ?: 8)
                 entry.item = item.stopped(EngineStatus.QUEUED).copy(pausedByWifiConstraint = false)
@@ -262,7 +269,13 @@ class DownloadQueueController(
             }
             val completionHook = onDownloadCompleted
             val finalized = if (result.status == EngineStatus.COMPLETED && completionHook != null) {
-                runCatching { completionHook.invoke(result) }.getOrDefault(result)
+                try {
+                    completionHook.invoke(result)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    result
+                }
             } else {
                 result
             }

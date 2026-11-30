@@ -23,6 +23,7 @@ import com.luna.android.extractor.UrlExtractor
 import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.ui.model.formatSpeedMb
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +42,7 @@ class DownloadForegroundService : Service() {
     private val notifiedTerminalIds = mutableSetOf<String>()
     private var seededInitialTerminal = false
     private var sawActiveWork = false
+    private var latestStartId = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -53,6 +55,13 @@ class DownloadForegroundService : Service() {
             )
         }
         scope.launch {
+            // Seed terminal ids only after the store is restored, so old items do not re-notify.
+            try {
+                controller.restoreFromStore()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
             controller.state.collect { snapshot ->
                 if (!seededInitialTerminal) {
                     seededInitialTerminal = true
@@ -97,11 +106,19 @@ class DownloadForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         ServiceCompat.startForeground(
             this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
         )
         val destination = appContainer.downloadDir
-        when (intent?.action) {
+        if (intent == null) {
+            scope.launch {
+                controller.restoreFromStore()
+                checkStopIfIdle()
+            }
+            return START_STICKY
+        }
+        when (intent.action) {
             ACTION_ENQUEUE -> intent.getStringExtra(EXTRA_URL)?.let { rawUrl ->
                 val explicitFileName = intent.getStringExtra(EXTRA_FILE_NAME)?.takeIf { it.isNotBlank() }
                 if (FlavorCapabilities.supportsSocialCapture &&
@@ -112,8 +129,13 @@ class DownloadForegroundService : Service() {
                     safeNotify(NOTIFICATION_ID, buildNotification())
                     scope.launch(Dispatchers.IO) {
                         try {
-                            val extracted = runCatching { appContainer.socialExtractor.extract(rawUrl) }
-                                .getOrDefault(emptyList())
+                            val extracted = try {
+                                appContainer.socialExtractor.extract(rawUrl)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
                             if (extracted.isEmpty()) {
                                 val isGrabbable = UrlExtractor.isGrabbableSocialUrl(rawUrl)
                                 postAlertNotification(
@@ -150,7 +172,8 @@ class DownloadForegroundService : Service() {
             ACTION_RESUME_WIFI_PAUSED -> controller.resumeWifiPaused(destination)
         }
         checkStopIfIdle()
-        return START_NOT_STICKY
+        val hasWork = !controller.state.value.isIdle || pendingExtractions.get() > 0
+        return if (hasWork) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -169,29 +192,42 @@ class DownloadForegroundService : Service() {
         sawActiveWork = false
         throttler.reset()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopSelf(latestStartId)
     }
 
     private fun buildNotification(): Notification {
         val snapshot = controller.state.value
         val extracting = pendingExtractions.get() > 0 && snapshot.activeCount == 0
-        val title = if (extracting) {
-            "Luna · Mengekstrak media publik..."
-        } else {
-            "Luna · ${snapshot.activeCount} unduhan aktif"
+        val activeItems = snapshot.items.filter { it.status == EngineStatus.DOWNLOADING }
+        val isPausedOnly = !extracting && snapshot.activeCount == 0 && snapshot.pausedCount > 0
+        val title = when {
+            extracting -> "Luna · Mengekstrak media publik..."
+            isPausedOnly -> "Luna · ${snapshot.pausedCount} unduhan dijeda"
+            snapshot.activeCount == 1 -> {
+                val singleName = activeItems.firstOrNull()?.fileName?.takeIf { it.isNotBlank() } ?: "Mengunduh"
+                "Luna · $singleName"
+            }
+            else -> "Luna · ${snapshot.activeCount} unduhan aktif"
         }
-        val activeItems = snapshot.items.filter { it.status == EngineStatus.DOWNLOADING && it.totalBytes > 0L }
-        val total = activeItems.sumOf { it.totalBytes }
-        val downloaded = activeItems.sumOf { it.downloadedBytes }
+        val sizedActive = activeItems.filter { it.totalBytes > 0L }
+        val total = sizedActive.sumOf { it.totalBytes }
+        val downloaded = sizedActive.sumOf { it.downloadedBytes }
         val hasDeterminate = total > 0L && snapshot.activeCount > 0
         val percent = if (hasDeterminate) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
-        val text = if (extracting) {
-            "Mengambil media tanpa login..."
-        } else {
-            "${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s"
+        val text = when {
+            extracting -> "Mengambil media tanpa login..."
+            isPausedOnly -> "Ketuk Resume All untuk melanjutkan"
+            hasDeterminate -> String.format(
+                java.util.Locale.US,
+                "%.1f / %.1f MB · %s MB/s",
+                downloaded / (1024.0 * 1024.0),
+                total / (1024.0 * 1024.0),
+                formatSpeedMb(snapshot.totalSpeedBytesPerSec),
+            )
+            else -> "${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s"
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(text)
@@ -199,9 +235,14 @@ class DownloadForegroundService : Service() {
             .setProgress(if (hasDeterminate) 100 else 0, percent, !hasDeterminate && (snapshot.activeCount > 0 || extracting))
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .addAction(android.R.drawable.ic_media_pause, "Pause All", notificationAction(ACTION_PAUSE_ALL, 1))
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel All", notificationAction(ACTION_CANCEL_ALL, 2))
-            .build()
+
+        if (isPausedOnly) {
+            builder.addAction(android.R.drawable.ic_media_play, "Resume All", notificationAction(ACTION_RESUME_ALL, 3))
+        } else {
+            builder.addAction(android.R.drawable.ic_media_pause, "Pause All", notificationAction(ACTION_PAUSE_ALL, 1))
+        }
+        builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel All", notificationAction(ACTION_CANCEL_ALL, 2))
+        return builder.build()
     }
 
     private fun postTerminalNotification(item: TrackedDownload) {
@@ -214,14 +255,26 @@ class DownloadForegroundService : Service() {
             item.errorMessage ?: item.fileName.ifBlank { "Terjadi kesalahan" }
         }
         val icon = if (isDone) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error
-        val notification = NotificationCompat.Builder(this, DONE_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, DONE_CHANNEL_ID)
             .setSmallIcon(icon)
             .setContentTitle(title)
             .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setContentIntent(openAppIntent())
             .setAutoCancel(true)
-            .build()
-        safeNotify(item.id.hashCode(), notification)
+        if (!isDone) {
+            val retryIntent = Intent(this, DownloadForegroundService::class.java)
+                .setAction(ACTION_RESUME)
+                .putExtra(EXTRA_ID, item.id)
+            val retryPending = PendingIntent.getService(
+                this,
+                item.id.hashCode(),
+                retryIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(android.R.drawable.ic_menu_rotate, "Coba Lagi", retryPending)
+        }
+        safeNotify(item.id.hashCode(), builder.build())
     }
 
     private fun postAlertNotification(id: Int, title: String, message: String) {

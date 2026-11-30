@@ -19,10 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
-import androidx.compose.material.icons.rounded.Movie
+import com.luna.android.ui.theme.LunaIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.luna.android.ui.components.LunaCard
+import com.luna.android.ui.components.LunaEmptyState
 import com.luna.android.ui.components.LunaStatusPill
 import com.luna.android.ui.model.DownloadItem
 import com.luna.android.ui.model.LunaUiState
@@ -54,6 +52,7 @@ import com.luna.android.ui.theme.LunaTypography
 fun FilesScreen(
     uiState: LunaUiState,
     onOpenItem: (DownloadItem) -> Unit,
+    onOpenAddUrl: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
@@ -76,16 +75,16 @@ fun FilesScreen(
         ) {
             Text(
                 text = buildAnnotatedString {
-                    append("Saved ")
+                    append("Berkas ")
                     withStyle(SpanStyle(color = colors.accent)) {
-                        append("files")
+                        append("tersimpan")
                     }
                 },
                 style = LunaTypography.PageTitle,
                 color = colors.text,
             )
             Text(
-                text = "${uiState.completedItems.size} items",
+                text = "${uiState.completedItems.size} berkas",
                 style = LunaTypography.Meta,
                 color = colors.muted,
             )
@@ -108,7 +107,7 @@ fun FilesScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
+                        imageVector = LunaIcons.FolderOpen,
                         contentDescription = null,
                         tint = colors.accent,
                         modifier = Modifier.size(18.dp),
@@ -121,7 +120,7 @@ fun FilesScreen(
                         color = colors.text,
                     )
                     Text(
-                        text = "Scoped Storage (MediaStore + SAF)",
+                        text = "Folder penyimpanan Luna",
                         style = LunaTypography.Meta,
                         color = colors.muted,
                     )
@@ -136,29 +135,24 @@ fun FilesScreen(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CategoryFilterChip("All", selectedCategory == null) { selectedCategory = null }
+            CategoryFilterChip("Semua", selectedCategory == null) { selectedCategory = null }
             CategoryFilterChip("Video", selectedCategory == MediaCategory.VIDEO) {
                 selectedCategory = MediaCategory.VIDEO
             }
-            CategoryFilterChip("Photo", selectedCategory == MediaCategory.PHOTO) {
+            CategoryFilterChip("Foto", selectedCategory == MediaCategory.PHOTO) {
                 selectedCategory = MediaCategory.PHOTO
             }
-            CategoryFilterChip("Files", selectedCategory == MediaCategory.FILE) {
+            CategoryFilterChip("Berkas", selectedCategory == MediaCategory.FILE) {
                 selectedCategory = MediaCategory.FILE
             }
         }
 
         if (completed.isEmpty()) {
-            LunaCard(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(20.dp),
-            ) {
-                Text(
-                    text = "No completed files in this category yet.",
-                    style = LunaTypography.Body,
-                    color = colors.muted,
-                )
-            }
+            LunaEmptyState(
+                text = "Belum ada berkas selesai di kategori ini.",
+                ctaLabel = "Tambah unduhan",
+                onCta = onOpenAddUrl,
+            )
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
@@ -179,9 +173,9 @@ fun FilesScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             val icon = when (item.category) {
-                                MediaCategory.VIDEO -> Icons.Rounded.Movie
-                                MediaCategory.PHOTO -> Icons.Rounded.Image
-        else -> Icons.AutoMirrored.Rounded.InsertDriveFile
+                                MediaCategory.VIDEO -> LunaIcons.Movie
+                                MediaCategory.PHOTO -> LunaIcons.Image
+        else -> LunaIcons.InsertDriveFile
                             }
                             Box(
                                 modifier = Modifier

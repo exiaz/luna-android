@@ -15,6 +15,8 @@ import com.luna.android.storage.MediaPostProcessor
 import com.luna.android.storage.MediaStoragePublisher
 import com.luna.android.storage.PhotoDownloadFormat
 import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,18 +29,41 @@ class AppContainer(context: Context) {
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor { chain ->
             val request = chain.request()
-            if (request.header("User-Agent") != null) {
-                chain.proceed(request)
-            } else {
-                chain.proceed(
-                    request.newBuilder()
-                        .header(
-                            "User-Agent",
-                            "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-                        )
-                        .build(),
+            val builder = request.newBuilder()
+            if (request.header("User-Agent") == null) {
+                builder.header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
                 )
             }
+            val host = request.url.host.lowercase()
+            if (request.header("Referer") == null) {
+                when {
+                    host.contains("fbcdn.net") || host.contains("cdninstagram.com") || host.contains("instagram.com") ->
+                        builder.header("Referer", "https://www.instagram.com/")
+                    host.contains("twimg.com") ->
+                        builder.header("Referer", "https://x.com/")
+                    host.contains("tiktokcdn.com") ->
+                        builder.header("Referer", "https://www.tiktok.com/")
+                }
+            }
+            if (request.header("Cookie") == null && (
+                    host.contains("instagram.com") ||
+                        host.contains("fbcdn.net") ||
+                        host.contains("cdninstagram.com") ||
+                        host.contains("tiktok.com") ||
+                        host.contains("x.com") ||
+                        host.contains("twitter.com")
+                    )
+            ) {
+                val cookie = runCatching { CookieManager.getInstance().getCookie(request.url.toString()) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                if (cookie != null) {
+                    builder.header("Cookie", cookie)
+                }
+            }
+            chain.proceed(builder.build())
         }
         .build()
     val database: LunaDatabase = LunaDatabase.getInstance(context)
@@ -47,8 +72,13 @@ class AppContainer(context: Context) {
     val engine: SegDownloadEngine = SegDownloadEngine(okHttpClient, store, rateLimiter = rateLimiter)
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val networkMonitor: NetworkMonitor = NetworkMonitor(context)
+    val extractorClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
     val socialExtractor: Tier1SocialExtractor = Tier1SocialExtractor(
-        client = okHttpClient,
+        client = extractorClient,
         cookieProvider = { url -> runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull() },
     )
     val mediaPublisher: MediaStoragePublisher = MediaStoragePublisher(context)
@@ -70,17 +100,34 @@ class AppContainer(context: Context) {
         rateLimiter = rateLimiter,
         onDownloadCompleted = { record ->
             val source = File(record.finalFilePath)
-            val processed = mediaPostProcessor.process(source, photoFormat.value)
-            runCatching { mediaPublisher.publish(processed) }
-            val updated = record.copy(
-                fileName = processed.name,
-                finalFilePath = processed.absolutePath,
-                downloadedBytes = processed.length(),
-                totalBytes = processed.length(),
-                updatedAtMs = System.currentTimeMillis(),
-            )
-            store.complete(updated)
-            updated
+            val processed = try {
+                mediaPostProcessor.process(source, photoFormat.value)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            // On failure keep the original path, never one that may not exist.
+            val latest = processed?.takeIf { it.exists() } ?: source
+            if (!latest.exists()) {
+                record
+            } else {
+                runCatching { mediaPublisher.publish(latest) }
+                val updated = record.copy(
+                    fileName = latest.name,
+                    finalFilePath = latest.absolutePath,
+                    downloadedBytes = latest.length(),
+                    totalBytes = latest.length(),
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                try {
+                    store.complete(updated)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                }
+                updated
+            }
         },
     )
 

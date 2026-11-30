@@ -44,6 +44,7 @@ interface DownloadStore {
     suspend fun getDownload(id: String): DownloadRecord?
     suspend fun getSegments(downloadId: String): List<SegmentRecord>
     suspend fun savePlan(download: DownloadRecord, segments: List<SegmentRecord>)
+    suspend fun upsertSegments(segments: List<SegmentRecord>)
     suspend fun updateSegmentProgress(segment: SegmentRecord)
     suspend fun updateStatus(download: DownloadRecord)
     suspend fun complete(download: DownloadRecord)
@@ -81,6 +82,20 @@ class RoomDownloadStore(private val dao: DownloadDao) : DownloadStore {
         dao.updateSegmentProgress(
             segment.downloadId, segment.segmentIndex, segment.currentOffset, segment.completed,
         )
+    }
+
+    override suspend fun upsertSegments(segments: List<SegmentRecord>) {
+        if (segments.isEmpty()) return
+        dao.upsertSegments(segments.map {
+            DownloadSegmentEntity(
+                downloadId = it.downloadId,
+                segmentIndex = it.segmentIndex,
+                startByte = it.startByte,
+                endByte = it.endByte,
+                currentOffset = it.currentOffset,
+                completed = it.completed,
+            )
+        })
     }
 
     override suspend fun updateStatus(download: DownloadRecord) {
@@ -144,6 +159,20 @@ class InMemoryDownloadStore : DownloadStore {
                 entry.copy(segments = entry.segments.map {
                     if (it.segmentIndex == segment.segmentIndex) segment else it
                 })
+            }
+        }
+    }
+
+    override suspend fun upsertSegments(segments: List<SegmentRecord>) {
+        if (segments.isEmpty()) return
+        synchronized(lock) {
+            val downloadId = segments.first().downloadId
+            downloads.computeIfPresent(downloadId) { _, entry ->
+                val byIndex = entry.segments.associateBy { it.segmentIndex }.toMutableMap()
+                for (seg in segments) {
+                    byIndex[seg.segmentIndex] = seg
+                }
+                entry.copy(segments = byIndex.values.sortedBy { it.segmentIndex })
             }
         }
     }

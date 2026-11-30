@@ -15,7 +15,12 @@ class WifiResumeWorker(appContext: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result {
         val app = applicationContext as LunaApplication
         if (app.container.controller.hasWifiPausedItems()) {
-            DownloadForegroundService.resumeWifiPaused(applicationContext)
+            try {
+                DownloadForegroundService.resumeWifiPaused(applicationContext)
+            } catch (_: IllegalStateException) {
+                // Includes ForegroundServiceStartNotAllowedException: resume in-process instead.
+                app.container.controller.resumeWifiPaused(app.container.downloadDir)
+            }
         }
         return Result.success()
     }

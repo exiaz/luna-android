@@ -21,11 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import com.luna.android.ui.theme.LunaIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,6 +34,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -84,6 +84,30 @@ fun LunaCard(
 }
 
 @Composable
+fun LunaEmptyState(
+    text: String,
+    ctaLabel: String,
+    onCta: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LunaTheme.colors
+    LunaCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
+        Text(text = text, style = LunaTypography.Body, color = colors.muted)
+        Spacer(Modifier.height(12.dp))
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(LunaShapes.Inner)
+                .background(colors.accent)
+                .clickable(role = Role.Button, onClick = onCta)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+        ) {
+            Text(text = ctaLabel, style = LunaTypography.Chip, color = colors.onAccent)
+        }
+    }
+}
+
+@Composable
 fun LunaProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
@@ -116,10 +140,10 @@ fun LunaStatusPill(
 ) {
     val colors = LunaTheme.colors
     val (label, fg, bg) = when (status) {
-        DownloadStatus.DOWNLOADING -> Triple("Running", colors.accent, colors.accentSoft)
-        DownloadStatus.PAUSED -> Triple("Paused", colors.warn, colors.warnBg)
-        DownloadStatus.COMPLETED -> Triple("Done", colors.ok, colors.okBg)
-        DownloadStatus.FAILED -> Triple("Failed", colors.err, colors.errBg)
+        DownloadStatus.DOWNLOADING -> Triple("Berjalan", colors.accent, colors.accentSoft)
+        DownloadStatus.PAUSED -> Triple("Dijeda", colors.warn, colors.warnBg)
+        DownloadStatus.COMPLETED -> Triple("Selesai", colors.ok, colors.okBg)
+        DownloadStatus.FAILED -> Triple("Gagal", colors.err, colors.errBg)
     }
     Box(
         modifier = modifier
@@ -167,7 +191,7 @@ fun LiveControlBar(
                 color = colors.accent,
             )
             Text(
-                text = "$activeCount active · $totalSegments segs",
+                text = "$activeCount aktif · $totalSegments segmen",
                 style = LunaTypography.Meta,
                 color = colors.muted,
                 maxLines = 1,
@@ -180,17 +204,17 @@ fun LiveControlBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ControlChipButton(
-                label = if (speedLimitEnabled) "Limit: $speedLimitLabel" else "Limit: Off",
+                label = if (speedLimitEnabled) "Batas: $speedLimitLabel" else "Batas: Mati",
                 active = false,
                 onClick = onToggleSpeedLimit,
             )
             ControlChipButton(
-                label = if (hasActive) "Pause All" else "Resume All",
+                label = if (hasActive) "Jeda Semua" else "Lanjutkan Semua",
                 active = true,
                 onClick = onTogglePauseAll,
             )
             ControlChipButton(
-                label = "+",
+                label = "Tambah",
                 active = false,
                 onClick = onAddUrl,
             )
@@ -209,6 +233,7 @@ private fun ControlChipButton(
     val fg = if (active) colors.onAccent else colors.text
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .height(30.dp)
             .clip(LunaShapes.Inner)
             .background(bg)
@@ -264,14 +289,14 @@ fun LunaBottomNav(
             )
             NavTabItem(
                 label = LunaTab.LIVE.label,
-        icon = Icons.AutoMirrored.Rounded.ShowChart,
+        icon = LunaIcons.ShowChart,
                 selected = selectedTab == LunaTab.LIVE,
                 badgeCount = activeCount,
                 onClick = { onSelectTab(LunaTab.LIVE) },
             )
             NavTabItem(
                 label = LunaTab.FILES.label,
-                icon = Icons.Rounded.Folder,
+                icon = LunaIcons.Folder,
                 selected = selectedTab == LunaTab.FILES,
                 badgeCount = 0,
                 onClick = { onSelectTab(LunaTab.FILES) },
@@ -369,14 +394,14 @@ fun AddUrlDialog(
         shape = LunaShapes.Card,
         title = {
             Text(
-                text = "New Download",
+                text = "Unduhan Baru",
                 style = LunaTypography.PageTitle.copy(fontSize = 18.sp),
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Paste a direct file URL or social link (Instagram, TikTok, X).",
+                    text = "Tempel tautan berkas langsung atau tautan sosial (Instagram, TikTok, X).",
                     style = LunaTypography.Body,
                     color = colors.muted,
                 )
@@ -412,13 +437,13 @@ fun AddUrlDialog(
                     border = BorderStroke(1.dp, colors.line),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ContentPaste,
+                        imageVector = LunaIcons.ContentPaste,
                         contentDescription = null,
                         tint = colors.accent,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Paste from Clipboard", color = colors.text, fontSize = 12.sp)
+                    Text("Tempel dari papan klip", color = colors.text, fontSize = 12.sp)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -430,7 +455,7 @@ fun AddUrlDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Photo:",
+                            text = "Foto:",
                             style = LunaTypography.Meta,
                             color = colors.muted,
                         )
@@ -479,12 +504,12 @@ fun AddUrlDialog(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Download", fontWeight = FontWeight.SemiBold)
+                Text("Unduh", fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = colors.muted)
+                Text("Batal", color = colors.muted)
             }
         },
     )

@@ -25,3 +25,6 @@ Folder ini menyimpan referensi layout dari pemilik proyek serta mockup HTML/CSS 
 - **Corner Radius (Soft Rounded Rectangles):**
   - Card: `20dp` | Tile: `14dp` | Control/Button: `12dp` | Inner: `10dp` | Status Pill: `8dp`
 - **Angka:** Wajib `tnum` (tabular figures) untuk kecepatan, ukuran file, dan ETA.
+
+## v4 UX audit (2026-11-30)
+- [ux-audit-v4-mockup.html](ux-audit-v4-mockup.html): Beranda dengan kolom tempel nyata, onboarding 3 langkah, Antrean (gagal+Coba lagi+Urungkan), empty state, dialog konfirmasi. Semua teks Indonesia, target sentuh >=48dp.

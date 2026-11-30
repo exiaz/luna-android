@@ -24,12 +24,13 @@ class TokenBucketRateLimiter(
     fun getLimitBytesPerSec(): Long = limitBytesPerSec.get()
 
     suspend fun acquire(bytes: Int) {
-        if (bytes <= 0) return
-        while (true) {
+        var remaining = bytes
+        while (remaining > 0) {
             val limit = limitBytesPerSec.get()
             if (limit <= 0L) return
 
-            val waitMs: Long = synchronized(lock) {
+            var waitMs = 0L
+            synchronized(lock) {
                 val currentLimit = limitBytesPerSec.get()
                 if (currentLimit <= 0L) return
                 val now = nowNs()
@@ -41,17 +42,17 @@ class TokenBucketRateLimiter(
                     )
                     lastRefillNs = now
                 }
-                if (availableTokens >= bytes) {
-                    availableTokens -= bytes
-                    0L
+                val chunk = minOf(remaining.toLong(), currentLimit).toInt().coerceAtLeast(1)
+                if (availableTokens >= chunk) {
+                    availableTokens -= chunk
+                    remaining -= chunk
                 } else {
-                    val deficit = bytes - availableTokens
+                    val deficit = chunk - availableTokens
                     availableTokens = 0.0
-                    ((deficit / currentLimit) * 1000.0).toLong().coerceAtLeast(1L)
+                    waitMs = ((deficit / currentLimit) * 1000.0).toLong().coerceAtLeast(1L)
                 }
             }
-            if (waitMs <= 0L) return
-            delay(waitMs)
+            if (waitMs > 0L) delay(waitMs)
         }
     }
 }

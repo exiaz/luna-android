@@ -20,13 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import com.luna.android.ui.theme.LunaIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.luna.android.ui.components.LiveControlBar
 import com.luna.android.ui.components.LunaCard
+import com.luna.android.ui.components.LunaEmptyState
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
 import com.luna.android.ui.components.LunaProgressBar
 import com.luna.android.ui.components.LunaStatusPill
 import com.luna.android.ui.model.DownloadItem
@@ -84,16 +83,16 @@ fun LiveQueueScreen(
         ) {
             Text(
                 text = buildAnnotatedString {
-                    append("Live ")
+                    append("Antrean ")
                     withStyle(SpanStyle(color = colors.accent)) {
-                        append("queue")
+                        append("langsung")
                     }
                 },
                 style = LunaTypography.PageTitle,
                 color = colors.text,
             )
             Text(
-                text = "${uiState.activeCount} active · ${uiState.pausedCount} paused",
+                text = "${uiState.activeCount} aktif · ${uiState.pausedCount} dijeda",
                 style = LunaTypography.Meta,
                 color = colors.muted,
             )
@@ -124,7 +123,8 @@ fun LiveQueueScreen(
                             if (selected) Color(0x2EFFFFFF) else colors.line,
                             LunaShapes.Control,
                         )
-                        .clickable { onSelectFilter(filter) }
+                        .minimumInteractiveComponentSize()
+                        .clickable(role = Role.Tab) { onSelectFilter(filter) }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 ) {
                     Text(
@@ -137,7 +137,15 @@ fun LiveQueueScreen(
         }
 
         // Download List
-        LazyColumn(
+        if (uiState.filteredItems.isEmpty()) {
+            Box(modifier = Modifier.weight(1f)) {
+                LunaEmptyState(
+                    text = "Belum ada unduhan di sini. Tempel tautan untuk mulai mengunduh.",
+                    ctaLabel = "Tempel tautan",
+                    onCta = onOpenAddUrl,
+                )
+            }
+        } else LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -189,9 +197,9 @@ private fun DownloadRowCard(
     val typeIcon = when {
         item.status == DownloadStatus.COMPLETED -> Icons.Rounded.Check
         item.category == MediaCategory.VIDEO -> Icons.Rounded.PlayArrow
-        item.category == MediaCategory.PHOTO -> Icons.Rounded.Image
-        item.category == MediaCategory.ARCHIVE -> Icons.Rounded.Archive
-        else -> Icons.Rounded.Description
+        item.category == MediaCategory.PHOTO -> LunaIcons.Image
+        item.category == MediaCategory.ARCHIVE -> LunaIcons.Archive
+        else -> LunaIcons.Description
     }
 
     LunaCard(
@@ -234,13 +242,13 @@ private fun DownloadRowCard(
                 ) {
                     val subtitle = when (item.status) {
                         DownloadStatus.DOWNLOADING ->
-                            "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)} · ${formatSpeedMb(item.speedBytesPerSec)} MB/s · ${item.etaLabel} · ${item.segments} segs"
+                            "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)} · ${formatSpeedMb(item.speedBytesPerSec)} MB/s · ${item.etaLabel} · ${item.segments} segmen"
                         DownloadStatus.PAUSED ->
                             "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
                         DownloadStatus.COMPLETED ->
                             "${formatBytes(item.totalBytes)} · ${item.savedFolder}"
                         DownloadStatus.FAILED ->
-                            "Failed · ${item.sourceLabel}"
+                            "Gagal · ${item.etaLabel.ifBlank { item.sourceLabel }}"
                     }
                     Text(
                         text = subtitle,
@@ -258,25 +266,45 @@ private fun DownloadRowCard(
 
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(32.dp)
                     .clip(LunaShapes.Inner)
                     .background(colors.tile)
                     .border(1.dp, colors.line, LunaShapes.Inner)
-                    .clickable(onClick = onActionClick),
+                    .clickable(role = Role.Button, onClick = onActionClick),
                 contentAlignment = Alignment.Center,
             ) {
                 val actionIcon = when (item.status) {
-                    DownloadStatus.DOWNLOADING -> Icons.Rounded.Pause
-        DownloadStatus.COMPLETED -> Icons.AutoMirrored.Rounded.OpenInNew
+                    DownloadStatus.DOWNLOADING -> LunaIcons.Pause
+        DownloadStatus.COMPLETED -> LunaIcons.OpenInNew
                     else -> Icons.Rounded.PlayArrow
                 }
                 val actionTint = if (item.status == DownloadStatus.PAUSED) colors.accent else colors.text
                 Icon(
                     imageVector = actionIcon,
-                    contentDescription = "Toggle download",
+                    contentDescription = when (item.status) {
+                        DownloadStatus.DOWNLOADING -> "Jeda"
+                        DownloadStatus.COMPLETED -> "Buka"
+                        DownloadStatus.FAILED -> "Coba lagi"
+                        DownloadStatus.PAUSED -> "Lanjutkan"
+                    },
                     tint = actionTint,
                     modifier = Modifier.size(15.dp),
                 )
+            }
+        }
+
+        if (item.status == DownloadStatus.FAILED) {
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(LunaShapes.Inner)
+                    .background(colors.accent)
+                    .clickable(role = Role.Button, onClick = onActionClick)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Text(text = "Coba lagi", style = LunaTypography.Chip, color = colors.onAccent)
             }
         }
 

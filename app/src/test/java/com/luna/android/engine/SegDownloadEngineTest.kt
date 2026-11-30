@@ -1,8 +1,10 @@
 package com.luna.android.engine
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -14,6 +16,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class SegDownloadEngineTest {
@@ -77,6 +80,197 @@ class SegDownloadEngineTest {
         assertTrue(fixture.getRequests.isEmpty())
     }
 
+    @Test
+    fun marksLinkExpiredWhenTotalSizeChangesOnResume() = withDownload { fixture ->
+        val payload = payload(300 * 1024)
+        fixture.serve(payload.copyOf(payload.size + 1024))
+        fixture.savePaused(payload, 117 * 1024)
+
+        val expired = fixture.engine.download("id", fixture.url, fixture.directory)
+
+        assertEquals(EngineStatus.LINK_EXPIRED, expired.status)
+        assertTrue(fixture.getRequests.isEmpty())
+    }
+
+    @Test
+    fun nonRangedRetryRestartsFromZeroWithoutCorruption() = withDownload { fixture ->
+        val payload = payload(300 * 1024)
+        val fullGets = AtomicInteger(0)
+        fixture.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val response = MockResponse().setHeader("Accept-Ranges", "none")
+                if (request.method == "HEAD") return response.setHeader("Content-Length", payload.size)
+                if (request.getHeader("Range") != null) return response.setBody(Buffer().write(payload))
+                return if (fullGets.incrementAndGet() == 1) {
+                    response.setHeader("Content-Length", payload.size)
+                        .setBody(Buffer().write(payload, 0, 150 * 1024)) // cut after a checkpoint
+                } else {
+                    response.setBody(Buffer().write(payload))
+                }
+            }
+        }
+        val engine = SegDownloadEngine(OkHttpClient(), fixture.store, bufferSizeBytes = 64 * 1024, retryBaseDelayMs = 10L)
+
+        val record = engine.download("id", fixture.url, fixture.directory)
+
+        assertEquals(EngineStatus.COMPLETED, record.status)
+        assertEquals(payload.size.toLong(), record.downloadedBytes)
+        assertArrayEquals(payload, File(record.finalFilePath).readBytes())
+    }
+
+    @Test
+    fun retriesTransient503AndMidStreamTruncation() {
+        val directory = Files.createTempDirectory("luna-retry-test").toFile()
+        try {
+            MockWebServer().use { server ->
+                server.start()
+                val payload = payload(320 * 1024)
+                val firstHalf = payload.copyOfRange(0, 128 * 1024)
+                val secondHalf = payload.copyOfRange(128 * 1024, payload.size)
+                val attempts = AtomicInteger(0)
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        if (request.method == "HEAD") {
+                            return MockResponse()
+                                .setHeader("Content-Length", payload.size)
+                                .setHeader("Accept-Ranges", "bytes")
+                                .setHeader("ETag", "\"retry-v1\"")
+                        }
+                        val n = attempts.incrementAndGet()
+                        return when (n) {
+                            1 -> MockResponse().setResponseCode(503)
+                            2 -> MockResponse()
+                                .setResponseCode(206)
+                                .setHeader("Content-Range", "bytes 0-${payload.lastIndex}/${payload.size}")
+                                .setHeader("Content-Length", payload.size)
+                                .setBody(Buffer().write(firstHalf)) // truncated early!
+                            else -> {
+                                val range = request.getHeader("Range") ?: "bytes=0-${payload.lastIndex}"
+                                val start = range.removePrefix("bytes=").substringBefore('-').toInt()
+                                val slice = payload.copyOfRange(start, payload.size)
+                                MockResponse()
+                                    .setResponseCode(206)
+                                    .setHeader("Content-Range", "bytes $start-${payload.lastIndex}/${payload.size}")
+                                    .setBody(Buffer().write(slice))
+                            }
+                        }
+                    }
+                }
+
+                runBlocking {
+                    val store = InMemoryDownloadStore()
+                    val engine = SegDownloadEngine(
+                        OkHttpClient(),
+                        store,
+                        bufferSizeBytes = 64 * 1024,
+                        maxRetries = 5,
+                        retryBaseDelayMs = 10L,
+                    )
+                    val record = engine.download("retry-id", server.url("/video.mp4").toString(), directory, maxSegments = 1)
+                    assertEquals(EngineStatus.COMPLETED, record.status)
+                    assertArrayEquals(payload, File(record.finalFilePath).readBytes())
+                    assertTrue(attempts.get() >= 3)
+                }
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun splitsSlowSegmentViaDynamicWorkStealing() {
+        val directory = Files.createTempDirectory("luna-split-test").toFile()
+        try {
+            MockWebServer().use { server ->
+                server.start()
+                val payload = payload(3 * 1024 * 1024) // 3 MB -> 2 initial segments of 1.5 MB each
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        if (request.method == "HEAD") {
+                            return MockResponse()
+                                .setHeader("Content-Length", payload.size)
+                                .setHeader("Accept-Ranges", "bytes")
+                                .setHeader("ETag", "\"split-v1\"")
+                        }
+                        val range = request.getHeader("Range")!!
+                        val (start, end) = range.removePrefix("bytes=").split('-').map(String::toInt)
+                        val resp = MockResponse()
+                            .setResponseCode(206)
+                            .setHeader("Content-Range", "bytes $start-$end/${payload.size}")
+                            .setBody(Buffer().write(payload, start, end - start + 1))
+                        if (start == 0) {
+                            // Throttle segment 0 so segment 1 finishes first and steals work from segment 0
+                            resp.throttleBody(64 * 1024, 60, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        }
+                        return resp
+                    }
+                }
+
+                runBlocking {
+                    val store = InMemoryDownloadStore()
+                    val engine = SegDownloadEngine(
+                        OkHttpClient(),
+                        store,
+                        bufferSizeBytes = 64 * 1024,
+                        minSplitBytes = 256 * 1024L,
+                        safeZoneBytes = 64 * 1024L,
+                    )
+                    val record = engine.download("split-id", server.url("/large.mp4").toString(), directory, maxSegments = 2)
+                    assertEquals(EngineStatus.COMPLETED, record.status)
+                    assertArrayEquals(payload, File(record.finalFilePath).readBytes())
+                    assertTrue(store.getSegments("split-id").size > 2)
+                }
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsHtmlResponseWhenTargetIsMediaFileAndDecodesMimeFilename() {
+        val directory = Files.createTempDirectory("luna-html-guard").toFile()
+        try {
+            MockWebServer().use { server ->
+                server.start()
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(405), // HEAD rejected -> fallback to GET Range 0-0
+                )
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "text/html; charset=utf-8")
+                        .setHeader("Content-Disposition", "attachment; filename=\"=?UTF-8?B?bHVuYV92aWRlby5tcDQ=?=\"")
+                        .setBody("<html><body>Login required</body></html>"),
+                )
+
+                runBlocking {
+                    val client = OkHttpClient()
+                    val probeResult = HttpProbe(client).probe(server.url("/media").toString())
+                    assertEquals("luna_video.mp4", probeResult.suggestedFileName)
+
+                    server.enqueue(MockResponse().setResponseCode(405))
+                    server.enqueue(
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "text/html; charset=utf-8")
+                            .setBody("<html><body>Login required</body></html>"),
+                    )
+                    val engine = SegDownloadEngine(client, InMemoryDownloadStore())
+                    var thrown: IOException? = null
+                    try {
+                        engine.download("html-id", server.url("/clip.mp4").toString(), directory, fileName = "clip.mp4")
+                    } catch (e: IOException) {
+                        thrown = e
+                    }
+                    assertTrue(thrown?.message?.contains("HTML") == true)
+                }
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun withDownload(test: suspend (Fixture) -> Unit) {
         val directory = Files.createTempDirectory("luna-download-test").toFile()
         try {
@@ -102,7 +296,7 @@ class SegDownloadEngineTest {
 
     private fun payload(size: Int) = ByteArray(size) { (it xor (it ushr 11) xor (it ushr 19)).toByte() }
 
-    private class Fixture(val directory: File, private val server: MockWebServer) {
+    private class Fixture(val directory: File, val server: MockWebServer) {
         val url = server.url("/payload.bin").toString()
         val store = InMemoryDownloadStore()
         val engine = SegDownloadEngine(OkHttpClient(), store)
@@ -136,6 +330,66 @@ class SegDownloadEngineTest {
             )
             store.savePlan(record, listOf(SegmentRecord("id", 0, 0L, payload.lastIndex.toLong(), offset.toLong())))
             return record
+        }
+    }
+
+    @Test
+    fun rateLimiterAcquireDoesNotStallWhenRequestExceedsBurst() = runBlocking {
+        val realLimiter = TokenBucketRateLimiter(initialBytesPerSec = 4096L)
+        realLimiter.acquire(10_000)
+        assertEquals(4096L, realLimiter.getLimitBytesPerSec())
+    }
+
+    @Test
+    fun sendsIfRangeAndRejectsMismatchedContentRangeTotal() = withDownload { fixture ->
+        val payload = payload(2 * 1024 * 1024)
+        var capturedIfRange: String? = null
+        fixture.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "HEAD") {
+                    return MockResponse()
+                        .setHeader("ETag", "\"v1\"")
+                        .setHeader("Accept-Ranges", "bytes")
+                        .setHeader("Content-Length", payload.size)
+                }
+                capturedIfRange = request.getHeader("If-Range")
+                return MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("ETag", "\"v1\"")
+                    .setHeader("Content-Range", "bytes 0-1048575/${payload.size + 123}")
+                    .setBody(Buffer().write(payload, 0, 1048576))
+            }
+        }
+        try {
+            fixture.engine.download("id", fixture.url, fixture.directory, maxSegments = 2)
+            fail("Expected Content-Range total mismatch to fail")
+        } catch (_: IOException) {
+            // Expected
+        }
+        assertEquals("\"v1\"", capturedIfRange)
+    }
+
+    @Test
+    fun rejectsUnexpected200OnMultiSegmentRangedDownload() = withDownload { fixture ->
+        val payload = payload(2 * 1024 * 1024)
+        fixture.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "HEAD") {
+                    return MockResponse()
+                        .setHeader("ETag", "\"v1\"")
+                        .setHeader("Accept-Ranges", "bytes")
+                        .setHeader("Content-Length", payload.size)
+                }
+                return MockResponse()
+                    .setResponseCode(200)
+                    .setBody(Buffer().write(payload))
+            }
+        }
+        try {
+            fixture.engine.download("id", fixture.url, fixture.directory, maxSegments = 2)
+            fail("Expected unexpected HTTP 200 on multi-segment ranged download to fail")
+        } catch (_: IOException) {
+            // Expected
         }
     }
 }

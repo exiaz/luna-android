@@ -1,8 +1,12 @@
 package com.luna.android.extractor
 
+import com.luna.android.ui.components.DetectedMediaItem
+import com.luna.android.ui.components.canonicalMediaKey
 import com.luna.android.ui.components.extractAccountFromUrl
 import com.luna.android.ui.components.isAvatarMediaUrl
+import com.luna.android.ui.components.mediaQualityScore
 import com.luna.android.ui.components.normalizeAuthor
+import com.luna.android.ui.components.stripByteRangeParams
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -103,10 +107,10 @@ class UrlExtractorAndTier1Test {
 
         val extractor = Tier1SocialExtractor(OkHttpClient())
         val items = extractor.parseInstagramEmbedHtml(html)
-        assertEquals(2, items.size)
+        assertEquals(1, items.size)
         assertTrue(items[0].isVideo)
         assertTrue(items[0].fileName.endsWith(".mp4"))
-        assertFalse(items[1].isVideo)
+        assertEquals("https://scontent.cdninstagram.com/v/cover.jpg?k=1", items[0].thumbnailUrl)
         assertTrue(extractor.isStaticJunkAsset("https://static.cdninstagram.com/rsrc.php/yQ/r/WJI0PrMp5z2.webp"))
     }
 
@@ -187,5 +191,316 @@ class UrlExtractorAndTier1Test {
         assertNull(extractAccountFromUrl("https://www.instagram.com/p/ABC123/"))
         assertEquals("@luna.dev", normalizeAuthor("Luna.Dev"))
         assertNull(normalizeAuthor("explore"))
+    }
+
+    @Test
+    fun convertsShortcodeToMediaIdAndParsesGqlAndMobileApiResponses() {
+        val extractor = Tier1SocialExtractor(OkHttpClient())
+        assertEquals("66", extractor.shortcodeToMediaId("BC"))
+        assertTrue((extractor.shortcodeToMediaId("B0a1b2C3d4E")?.toBigIntegerOrNull() != null))
+
+        val gqlVideo = """
+            {"data":{"xdt_shortcode_media":{"__typename":"XDTGraphVideo","display_url":"https:\/\/scontent.cdninstagram.com\/v\/thumb.jpg","video_url":"https:\/\/scontent.cdninstagram.com\/v\/reel.mp4?k=1"}}}
+        """.trimIndent()
+        val videoItems = extractor.parseInstagramGqlJson(gqlVideo, "aespa_official")
+        assertEquals(1, videoItems.size)
+        assertTrue(videoItems[0].isVideo)
+        assertEquals("https://scontent.cdninstagram.com/v/reel.mp4?k=1", videoItems[0].url)
+
+        val gqlCarousel = """
+            {"data":{"xdt_shortcode_media":{"edge_sidecar_to_children":{"edges":[
+              {"node":{"display_url":"https:\/\/scontent.cdninstagram.com\/v\/slide1.jpg"}},
+              {"node":{"display_url":"https:\/\/scontent.cdninstagram.com\/v\/slide2_thumb.jpg","video_url":"https:\/\/scontent.cdninstagram.com\/v\/slide2.mp4"}}
+            ]}}}}
+        """.trimIndent()
+        val carouselItems = extractor.parseInstagramGqlJson(gqlCarousel)
+        assertEquals(2, carouselItems.size)
+        assertFalse(carouselItems[0].isVideo)
+        assertTrue(carouselItems[1].isVideo)
+
+        val mobileInfo = """
+            {"items":[{"video_versions":[{"url":"https:\/\/scontent.cdninstagram.com\/v\/low.mp4","width":360,"height":640},{"url":"https:\/\/scontent.cdninstagram.com\/v\/hd.mp4","width":1080,"height":1920}],"image_versions2":{"candidates":[{"url":"https:\/\/scontent.cdninstagram.com\/v\/poster.jpg","width":640,"height":640}]}}]}
+        """.trimIndent()
+        val mobileItems = extractor.parseInstagramMediaInfoJson(mobileInfo)
+        assertEquals(1, mobileItems.size)
+        assertTrue(mobileItems[0].isVideo)
+        assertEquals("https://scontent.cdninstagram.com/v/hd.mp4", mobileItems[0].url)
+        assertEquals(1080, mobileItems[0].width)
+    }
+
+    @Test
+    fun selectsHighestResMediaAndNeverFallsBackToThumbnailForVideos() {
+        val extractor = Tier1SocialExtractor(OkHttpClient())
+
+        val gqlPhoto = """
+            {"data":{"xdt_shortcode_media":{"__typename":"XDTGraphImage","owner":{"username":"natgeo"},"display_url":"https:\/\/scontent.cdninstagram.com\/v\/small.jpg","display_resources":[{"src":"https:\/\/scontent.cdninstagram.com\/v\/s640.jpg","config_width":640,"config_height":640},{"src":"https:\/\/scontent.cdninstagram.com\/v\/hd1080.jpg","config_width":1080,"config_height":1350}]}}}
+        """.trimIndent()
+        val photoItems = extractor.parseInstagramGqlJson(gqlPhoto)
+        assertEquals(1, photoItems.size)
+        assertFalse(photoItems[0].isVideo)
+        assertEquals("https://scontent.cdninstagram.com/v/hd1080.jpg", photoItems[0].url)
+        assertEquals("natgeo", photoItems[0].author)
+
+        val videoPosterOnlyEmbed = """
+            <html><body>
+              <script>{"is_video":true}</script>
+              <img class="EmbeddedMediaImage" src="https://scontent.cdninstagram.com/v/t51.2885-15/thumb.jpg" />
+            </body></html>
+        """.trimIndent()
+        val blockedThumb = extractor.parseInstagramEmbedHtml(videoPosterOnlyEmbed)
+        assertTrue(blockedThumb.isEmpty())
+
+        val reorderedCarousel = """
+            {"items":[{"carousel_media":[
+              {"image_versions2":{"candidates":[{"url":"https:\/\/scontent.cdninstagram.com\/v\/slide1_hd.jpg","width":1080,"height":1350}]},"media_type":1},
+              {"video_versions":[{"url":"https:\/\/scontent.cdninstagram.com\/v\/slide2_hd.mp4","width":1080,"height":1920}],"image_versions2":{"candidates":[{"url":"https:\/\/scontent.cdninstagram.com\/v\/slide2_thumb.jpg","width":640,"height":640}]},"media_type":2}
+            ]}]}
+        """.trimIndent()
+        val carouselItems = extractor.parseInstagramGqlJson(reorderedCarousel)
+        assertEquals(2, carouselItems.size)
+        assertFalse(carouselItems[0].isVideo)
+        assertEquals("https://scontent.cdninstagram.com/v/slide1_hd.jpg", carouselItems[0].url)
+        assertTrue(carouselItems[1].isVideo)
+        assertEquals("https://scontent.cdninstagram.com/v/slide2_hd.mp4", carouselItems[1].url)
+    }
+
+    @Test
+    fun parsesInstagramSjsHtmlWithIfNotGatedAndSkipsCroppedCandidates() {
+        val extractor = Tier1SocialExtractor(OkHttpClient())
+        // shortcode "BC" -> mediaId = "66"
+        val html = """
+            <html><head></head><body>
+              <script data-sjs>{"require":[["ScheduledServerJS","handle",null,[{"if_not_gated_logged_out":{"pk":"66","user":{"username":"luna_creator"},"carousel_media":[
+                {"image_versions2":{"candidates":[
+                  {"url":"https:\/\/scontent.cdninstagram.com\/v\/t51.2885-15\/pic1_crop.jpg?stp=c0.180.1440.1440a_dst-jpg_e35_s640x640","width":640,"height":640},
+                  {"url":"https:\/\/scontent.cdninstagram.com\/v\/t51.2885-15\/pic1_640.jpg","width":640,"height":800},
+                  {"url":"https:\/\/scontent.cdninstagram.com\/v\/t51.2885-15\/pic1_orig.jpg"}
+                ]}},
+                {"video_versions":[
+                  {"url":"https:\/\/scontent.cdninstagram.com\/v\/reel_low.mp4","width":480,"height":854},
+                  {"url":"https:\/\/scontent.cdninstagram.com\/v\/reel_hd.mp4","width":1080,"height":1920}
+                ],"image_versions2":{"candidates":[
+                  {"url":"https:\/\/scontent.cdninstagram.com\/v\/reel_thumb.jpg","width":640,"height":1137}
+                ]}}
+              ]}}]]]}</script>
+            </body></html>
+        """.trimIndent()
+
+        val items = extractor.parseInstagramSjsHtml(html, shortcode = "BC")
+        assertEquals(2, items.size)
+        assertFalse(items[0].isVideo)
+        assertEquals("https://scontent.cdninstagram.com/v/t51.2885-15/pic1_orig.jpg", items[0].url)
+        assertEquals("luna_creator", items[0].author)
+        assertTrue(items[1].isVideo)
+        assertEquals("https://scontent.cdninstagram.com/v/reel_hd.mp4", items[1].url)
+        assertEquals("https://scontent.cdninstagram.com/v/reel_thumb.jpg", items[1].thumbnailUrl)
+    }
+
+    @Test
+    fun normalizesTwitterImageToOrigAndSnifferDeduplicatesByCanonicalKey() {
+        val extractor = Tier1SocialExtractor(OkHttpClient())
+        assertEquals(
+            "https://pbs.twimg.com/media/AbCdEfG.jpg?format=jpg&name=orig",
+            extractor.normalizeTwitterImageUrl("https://pbs.twimg.com/media/AbCdEfG.jpg?format=jpg&name=small"),
+        )
+        assertEquals(
+            "https://pbs.twimg.com/media/AbCdEfG.jpg?name=orig",
+            extractor.normalizeTwitterImageUrl("https://pbs.twimg.com/media/AbCdEfG.jpg"),
+        )
+
+        val lowUrl = "https://scontent.cdninstagram.com/v/t51.2885-15/s640x640/12345_n.jpg?stp=c0.100.640.640a"
+        val hdUrl = "https://scontent.cdninstagram.com/v/t51.2885-15/12345_n.jpg"
+        assertEquals(canonicalMediaKey(lowUrl), canonicalMediaKey(hdUrl))
+
+        val lowItem = DetectedMediaItem(url = lowUrl, width = 640, height = 640, fromApi = false)
+        val hdItem = DetectedMediaItem(url = hdUrl, width = 1080, height = 1350, fromApi = true)
+        assertTrue(mediaQualityScore(hdItem) > mediaQualityScore(lowItem))
+
+        assertEquals(
+            "https://video.cdninstagram.com/v/clip.mp4?efg=123",
+            stripByteRangeParams("https://video.cdninstagram.com/v/clip.mp4?efg=123&bytestart=0&byteend=65535"),
+        )
+        assertNull(stripByteRangeParams("https://video.cdninstagram.com/v/audio_init.mp4?bytestart=0&byteend=999"))
+    }
+
+    @Test
+    fun detectsCroppedInstagramUrlsAndPrefersFullRes() {
+        val extractor = Tier1SocialExtractor(okhttp3.OkHttpClient())
+        assertTrue(extractor.isCroppedThumbnailUrl("https://scontent.cdninstagram.com/v/t51/123.jpg?stp=c0.180.1080.1080a_dst-jpg_e35"))
+        assertTrue(extractor.isCroppedThumbnailUrl("https://scontent.cdninstagram.com/v/t51/123.jpg?stp=dst-jpg_e35_c0.180.1080.1080a"))
+        assertTrue(extractor.isCroppedThumbnailUrl("https://scontent.cdninstagram.com/v/t51/123.jpg?stp%3Dc0.180.1080.1080a"))
+        assertTrue(extractor.isCroppedThumbnailUrl("https://scontent.cdninstagram.com/v/t51.29350-15/c0.180.1440.1440a/123.jpg"))
+        assertFalse(extractor.isCroppedThumbnailUrl("https://scontent.cdninstagram.com/v/t51.29350-15/123_n.jpg?stp=dst-jpg_e35_p1080x1080"))
+
+        val gqlJson = """
+            {
+              "data": {
+                "xdt_shortcode_media": {
+                  "image_versions2": {
+                    "candidates": [
+                      {"url": "https://cdn.example.com/v/c0.180.1440.1440a/thumb.jpg"},
+                      {"url": "https://cdn.example.com/v/full.jpg", "width": 1080, "height": 1350}
+                    ]
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val media = extractor.parseInstagramGqlJson(gqlJson)
+        assertEquals(1, media.size)
+        assertEquals("https://cdn.example.com/v/full.jpg", media.first().url)
+    }
+
+    @Test
+    fun parseInstagramSjsHtmlPrefersFullCarouselOverSinglePreviewStub() {
+        val extractor = Tier1SocialExtractor(okhttp3.OkHttpClient())
+        val shortcode = "C7example01"
+        val mediaId = extractor.shortcodeToMediaId(shortcode)!!
+        val html = """
+            <html><body>
+            <script type="application/json" data-sjs>{"media":{"pk":"$mediaId","image_versions2":{"candidates":[{"url":"https://cdn.example.com/cover.jpg","width":1080,"height":1080}]}}}</script>
+            <script type="application/json" data-sjs>{"require":[["Polaris","init",[],{"item":{"id":"${mediaId}_99999","carousel_media":[
+              {"image_versions2":{"candidates":[{"url":"https://cdn.example.com/slide1.jpg","width":1080,"height":1350}]}},
+              {"image_versions2":{"candidates":[{"url":"https://cdn.example.com/slide2.jpg","width":1080,"height":1350}]}},
+              {"image_versions2":{"candidates":[{"url":"https://cdn.example.com/slide3.jpg","width":1080,"height":1350}]}}
+            ]}}]]}</script>
+            </body></html>
+        """.trimIndent()
+        val media = extractor.parseInstagramSjsHtml(html, shortcode)
+        assertEquals(3, media.size)
+        assertEquals("https://cdn.example.com/slide1.jpg", media[0].url)
+        assertEquals("https://cdn.example.com/slide2.jpg", media[1].url)
+        assertEquals("https://cdn.example.com/slide3.jpg", media[2].url)
+    }
+
+    @Test
+    fun parseInstagramEmbedHtmlDecodesDoubleEscapedContextJsonCarousel() {
+        val extractor = Tier1SocialExtractor(okhttp3.OkHttpClient())
+        val innerJson = """
+            {
+              "shortcode_media": {
+                "owner": {"username": "f1"},
+                "edge_sidecar_to_children": {
+                  "edges": [
+                    {"node": {"display_resources": [{"src": "https://cdn.example.com/e1.jpg", "config_width": 1080, "config_height": 1350}]}},
+                    {"node": {"display_resources": [{"src": "https://cdn.example.com/e2.jpg", "config_width": 1080, "config_height": 1350}]}},
+                    {"node": {"display_resources": [{"src": "https://cdn.example.com/e3.jpg", "config_width": 1080, "config_height": 1350}]}}
+                  ]
+                }
+              }
+            }
+        """.trimIndent().replace("\n", "")
+        val escaped = org.json.JSONObject.quote(innerJson)
+        val html = """<html><body><script>"contextJSON":$escaped</script></body></html>"""
+        val media = extractor.parseInstagramEmbedHtml(html)
+        assertEquals(3, media.size)
+        assertEquals("https://cdn.example.com/e1.jpg", media[0].url)
+        assertEquals("https://cdn.example.com/e2.jpg", media[1].url)
+        assertEquals("https://cdn.example.com/e3.jpg", media[2].url)
+        assertEquals(1080, media[0].width)
+        assertEquals("f1", media[0].author)
+    }
+
+    @Test
+    fun resolveRedirectUrlWithGooglebotFollowsShareLinkRedirect() {
+        val extractor = Tier1SocialExtractor(okhttp3.OkHttpClient())
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+                    val ua = request.getHeader("User-Agent").orEmpty()
+                    return if (request.path == "/share/FGK0bnnyb" && ua.contains("Googlebot")) {
+                        okhttp3.mockwebserver.MockResponse()
+                            .setResponseCode(302)
+                            .setHeader("Location", server.url("/p/DgUoA-NFB1K/").toString())
+                    } else {
+                        okhttp3.mockwebserver.MockResponse().setResponseCode(200).setBody("<html></html>")
+                    }
+                }
+            }
+            server.start()
+            val shareUrl = server.url("/share/FGK0bnnyb").toString()
+            assertEquals(shareUrl, extractor.resolveRedirectUrl(shareUrl))
+            assertEquals(
+                server.url("/p/DgUoA-NFB1K/").toString(),
+                extractor.resolveRedirectUrl(shareUrl, userAgent = "Googlebot/2.1 (+http://www.google.com/bot.html)"),
+            )
+        }
+    }
+
+    @Test
+    fun parseInstagramSjsHtmlDeduplicatesDuplicateAssetUrlsAcrossSlides() {
+        val extractor = Tier1SocialExtractor(okhttp3.OkHttpClient())
+        val shortcode = "C7example02"
+        val mediaId = extractor.shortcodeToMediaId(shortcode)!!
+        val html = """
+            <html><body>
+            <script type="application/json" data-sjs>{"item":{"pk":"$mediaId","carousel_media":[
+              {"pk":"1001","image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/v/t51.29350-15/999_n.jpg?stp=dst-jpg_e35_p1080x1080&oe=AAA","width":1080,"height":1350}]}},
+              {"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/v/t51.29350-15/999_n.jpg?stp=dst-jpg_e35_p720x720&oe=BBB","width":720,"height":900}]}},
+              {"pk":"1002","image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/v/t51.29350-15/888_n.jpg?oe=CCC","width":1080,"height":1350}]}}
+            ]}}</script>
+            </body></html>
+        """.trimIndent()
+        val media = extractor.parseInstagramSjsHtml(html, shortcode)
+        assertEquals(2, media.size)
+        assertTrue(media[0].url.contains("999_n.jpg"))
+        assertTrue(media[1].url.contains("888_n.jpg"))
+    }
+
+    @Test
+    fun classifiesAndExtractsYouTubeAndTikTok() {
+        assertEquals(SocialPlatform.YOUTUBE, UrlExtractor.classifyPlatform("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertEquals(SocialPlatform.YOUTUBE, UrlExtractor.classifyPlatform("https://youtu.be/dQw4w9WgXcQ"))
+        assertEquals(SocialPlatform.TIKTOK, UrlExtractor.classifyPlatform("https://vm.tiktok.com/ZM8xyz123/"))
+        assertTrue(UrlExtractor.isGrabbableSocialUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertTrue(UrlExtractor.isGrabbableSocialUrl("https://www.youtube.com/shorts/dQw4w9WgXcQ"))
+        assertFalse(UrlExtractor.isGrabbableSocialUrl("https://www.youtube.com/feed/subscriptions"))
+
+        val extractor = Tier1SocialExtractor(okhttp3.OkHttpClient())
+        assertEquals("dQw4w9WgXcQ", extractor.extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?si=abc"))
+        assertEquals("dQw4w9WgXcQ", extractor.extractYouTubeVideoId("https://www.youtube.com/shorts/dQw4w9WgXcQ"))
+
+        val ytJson = """
+            {
+              "playabilityStatus": {"status": "OK"},
+              "videoDetails": {
+                "videoId": "dQw4w9WgXcQ",
+                "title": "Sample Video",
+                "author": "LunaChannel",
+                "thumbnail": {"thumbnails": [{"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", "width": 480}]}
+              },
+              "streamingData": {
+                "formats": [
+                  {"url": "https://rr1.googlevideo.com/videoplayback?itag=18", "mimeType": "video/mp4; codecs=\"avc1.42001E\"", "width": 640, "height": 360}
+                ],
+                "adaptiveFormats": [
+                  {"url": "https://rr1.googlevideo.com/videoplayback?itag=140", "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 128000}
+                ]
+              }
+            }
+        """.trimIndent()
+        val ytMedia = extractor.parseYouTubePlayerJson(ytJson)
+        assertEquals(2, ytMedia.size)
+        assertTrue(ytMedia[0].isVideo)
+        assertEquals("Sample_Video_360p.mp4", ytMedia[0].fileName)
+        assertEquals("Sample_Video_audio.m4a", ytMedia[1].fileName)
+
+        val ttHtml = """
+            <html><body>
+            <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{
+              "author":{"uniqueId":"tt_creator"},
+              "imagePost":{"images":[
+                {"imageURL":{"urlList":["https://p16.tiktokcdn.com/slide1.jpeg"]}},
+                {"imageURL":{"urlList":["https://p16.tiktokcdn.com/slide2.jpeg"]}}
+              ]}
+            }}}}}
+            </script>
+            </body></html>
+        """.trimIndent()
+        val ttMedia = extractor.parseTikTokUniversalHtml(ttHtml)
+        assertEquals(2, ttMedia.size)
+        assertEquals("tt_creator", ttMedia[0].author)
+        assertEquals("https://p16.tiktokcdn.com/slide1.jpeg", ttMedia[0].url)
     }
 }

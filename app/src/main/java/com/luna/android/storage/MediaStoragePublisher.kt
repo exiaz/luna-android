@@ -9,6 +9,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 
 data class PublishedMedia(
@@ -44,15 +45,21 @@ class MediaStoragePublisher(private val context: Context) {
         val relativeFolder = classifyFolder(fileName)
 
         if (customTreeUri != null) {
-            val docId = DocumentsContract.getTreeDocumentId(customTreeUri)
-            val parentUri = DocumentsContract.buildDocumentUriUsingTree(customTreeUri, docId)
-            val created = DocumentsContract.createDocument(context.contentResolver, parentUri, mime, fileName)
-            if (created != null) {
-                context.contentResolver.openOutputStream(created)?.use { out ->
-                    sourceFile.inputStream().use { input -> input.copyTo(out) }
+            var created: Uri? = null
+            val publishedSaf = runCatching {
+                val docId = DocumentsContract.getTreeDocumentId(customTreeUri)
+                val parentUri = DocumentsContract.buildDocumentUriUsingTree(customTreeUri, docId)
+                created = DocumentsContract.createDocument(context.contentResolver, parentUri, mime, fileName)
+                val targetUri = created ?: throw IOException("Cannot create SAF document")
+                val out = context.contentResolver.openOutputStream(targetUri)
+                    ?: throw IOException("Cannot open SAF output stream")
+                out.use { stream ->
+                    sourceFile.inputStream().use { input -> input.copyTo(stream) }
                 }
-                return PublishedMedia(created, "Custom SAF", mime)
-            }
+                PublishedMedia(targetUri, "Custom SAF", mime)
+            }.getOrNull()
+            if (publishedSaf != null) return publishedSaf
+            created?.let { runCatching { DocumentsContract.deleteDocument(context.contentResolver, it) } }
         }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -78,15 +85,17 @@ class MediaStoragePublisher(private val context: Context) {
             ?: return PublishedMedia(Uri.fromFile(sourceFile), relativeFolder, mime)
 
         return try {
-            resolver.openOutputStream(itemUri)?.use { out ->
-                sourceFile.inputStream().use { input -> input.copyTo(out) }
+            val out = resolver.openOutputStream(itemUri)
+                ?: throw IOException("Cannot open MediaStore output stream")
+            out.use { stream ->
+                sourceFile.inputStream().use { input -> input.copyTo(stream) }
             }
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(itemUri, values, null, null)
             PublishedMedia(itemUri, relativeFolder, mime)
         } catch (t: Throwable) {
-            resolver.delete(itemUri, null, null)
+            runCatching { resolver.delete(itemUri, null, null) }
             PublishedMedia(Uri.fromFile(sourceFile), relativeFolder, mime)
         }
     }

@@ -1,29 +1,51 @@
 package com.luna.android.extractor
 
+import java.math.BigInteger
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSource
+import okio.ByteString.Companion.encodeUtf8
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class ExtractedMedia(
     val url: String,
     val fileName: String,
     val isVideo: Boolean,
+    val thumbnailUrl: String? = if (isVideo) null else url,
+    val width: Int? = null,
+    val height: Int? = null,
+    val author: String? = null,
 )
 
 internal data class InstagramTarget(
     val shortcode: String? = null,
     val authorHint: String? = null,
     val profileUsername: String? = null,
+    val route: String = "p",
 )
 
 class Tier1SocialExtractor(
     private val client: OkHttpClient,
     private val cookieProvider: (String) -> String? = { null },
 ) {
-    suspend fun extract(url: String): List<ExtractedMedia> = withContext(Dispatchers.IO) {
+    private val http: OkHttpClient = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
+
+    suspend fun extract(inputUrl: String): List<ExtractedMedia> = withContext(Dispatchers.IO) {
+        var url = inputUrl
+        if (hostOf(url) == "t.co") {
+            // t.co is only a shortener: resolve first, then classify the real destination.
+            url = resolveRedirectUrl(url)
+            if (hostOf(url) == "t.co") return@withContext emptyList()
+        }
         val platform = UrlExtractor.classifyPlatform(url)
         if (platform == SocialPlatform.DIRECT) {
             return@withContext listOf(ExtractedMedia(url, guessFileName(url, isVideo = false), isVideo = false))
@@ -33,6 +55,7 @@ class Tier1SocialExtractor(
             SocialPlatform.INSTAGRAM -> extractInstagramPublic(url)
             SocialPlatform.X -> extractXPublic(url)
             SocialPlatform.TIKTOK -> extractTikTokPublic(url)
+            SocialPlatform.YOUTUBE -> extractYouTubePublic(url)
             else -> extractGenericSocialPublic(url, platform)
         }
 
@@ -44,7 +67,12 @@ class Tier1SocialExtractor(
         val initialHost = initialUri?.host.orEmpty().lowercase(Locale.ROOT).removePrefix("www.")
         val initialFirst = initialUri?.path?.split('/')?.firstOrNull { it.isNotBlank() }?.lowercase(Locale.ROOT)
         val resolvedUrl = if (initialHost == "instagr.am" || initialFirst == "share") {
-            resolveRedirectUrl(url)
+            val firstResolved = resolveRedirectUrl(url, userAgent = GOOGLEBOT_UA)
+            if (parseInstagramTarget(firstResolved).shortcode.isNullOrBlank()) {
+                resolveRedirectUrl(url, userAgent = CRAWLER_UA)
+            } else {
+                firstResolved
+            }
         } else {
             url
         }
@@ -53,46 +81,46 @@ class Tier1SocialExtractor(
         val shortcode = target.shortcode
         if (!shortcode.isNullOrBlank()) {
             val canonicalPostUrl = "https://www.instagram.com/p/$shortcode/"
+            val isKnownVideoUrl = resolvedUrl.contains("/reel/", ignoreCase = true) ||
+                resolvedUrl.contains("/reels/", ignoreCase = true) ||
+                resolvedUrl.contains("/tv/", ignoreCase = true)
+
+            if (!cookieProvider("https://www.instagram.com/").isNullOrBlank() ||
+                !cookieProvider("https://i.instagram.com/").isNullOrBlank()
+            ) {
+                val fromMobileApi = fetchInstagramMobileApi(shortcode, target.authorHint)
+                if (fromMobileApi.isNotEmpty()) return fromMobileApi
+            }
+
+            val fromPublicSjs = fetchInstagramPublicPostPage(target.route, shortcode, target.authorHint)
+            if (fromPublicSjs.isNotEmpty()) return fromPublicSjs
+
+            // Fetched once and shared by the GraphQL token scrape and the HTML fallback below.
+            val pageHtml by lazy {
+                fetchText(canonicalPostUrl, userAgent = DESKTOP_UA, includeCookies = true, extraHeaders = EMBED_HEADERS)
+            }
+            val fromGql = fetchInstagramGraphQL(shortcode, target.authorHint, pageHtml)
+            if (fromGql.isNotEmpty()) return fromGql
+
             val embedUrl = "https://www.instagram.com/p/$shortcode/embed/captioned/"
-            val embedHtml = fetchText(embedUrl, userAgent = DESKTOP_UA)
+            val embedHtml = fetchText(embedUrl, userAgent = DESKTOP_UA, extraHeaders = EMBED_HEADERS)
             if (embedHtml.isNotBlank()) {
-                val fromEmbed = parseInstagramEmbedHtml(embedHtml, target.authorHint)
+                val fromEmbed = parseInstagramEmbedHtml(embedHtml, target.authorHint, requireVideo = isKnownVideoUrl)
                 if (fromEmbed.isNotEmpty()) return fromEmbed
+            }
+
+            if (pageHtml.isNotBlank()) {
+                val fromPage = parseInstagramEmbedHtml(pageHtml, target.authorHint, requireVideo = isKnownVideoUrl)
+                if (fromPage.isNotEmpty()) return fromPage
             }
 
             val crawlerHtml = fetchText(canonicalPostUrl, userAgent = CRAWLER_UA)
             if (crawlerHtml.isNotBlank()) {
+                val htmlIndicatesVideo = isKnownVideoUrl || indicatesInstagramVideo(crawlerHtml)
                 val fromCrawler = parseMetaMedia(crawlerHtml, SocialPlatform.INSTAGRAM)
-                if (fromCrawler.isNotEmpty()) return fromCrawler
-            }
-
-            if (!cookieProvider(canonicalPostUrl).isNullOrBlank()) {
-                val apiJson = fetchText(
-                    url = "https://www.instagram.com/p/$shortcode/?__a=1&__d=dis",
-                    userAgent = DESKTOP_UA,
-                    includeCookies = true,
-                    extraHeaders = mapOf(
-                        "x-ig-app-id" to "936619743392459",
-                        "X-Requested-With" to "XMLHttpRequest",
-                        "Referer" to canonicalPostUrl,
-                        "Accept" to "application/json, text/plain, */*",
-                    ),
-                )
-                if (apiJson.isNotBlank()) {
-                    val fromApi = parseInstagramEmbedHtml(apiJson, target.authorHint)
-                    if (fromApi.isNotEmpty()) return fromApi
+                if (fromCrawler.isNotEmpty() && (!htmlIndicatesVideo || fromCrawler.any { it.isVideo })) {
+                    return fromCrawler
                 }
-                val authedHtml = fetchText(canonicalPostUrl, userAgent = DESKTOP_UA, includeCookies = true)
-                if (authedHtml.isNotBlank()) {
-                    val fromAuthed = parseInstagramEmbedHtml(authedHtml, target.authorHint)
-                    if (fromAuthed.isNotEmpty()) return fromAuthed
-                }
-            }
-
-            val pageHtml = fetchText(canonicalPostUrl, userAgent = DESKTOP_UA)
-            if (pageHtml.isNotBlank()) {
-                val fromMeta = parseMetaMedia(pageHtml, SocialPlatform.INSTAGRAM)
-                if (fromMeta.isNotEmpty()) return fromMeta
             }
             return emptyList()
         }
@@ -116,6 +144,9 @@ class Tier1SocialExtractor(
                 if (fromApi.isNotEmpty()) return fromApi
             }
 
+            val fromGooglebotPic = fetchInstagramProfilePictureGooglebot(username)
+            if (fromGooglebotPic.isNotEmpty()) return fromGooglebotPic
+
             val crawlerHtml = fetchText("https://www.instagram.com/$username/", userAgent = CRAWLER_UA)
             if (crawlerHtml.isNotBlank()) {
                 val fromCrawler = parseMetaMedia(crawlerHtml, SocialPlatform.INSTAGRAM)
@@ -134,6 +165,736 @@ class Tier1SocialExtractor(
         return if (crawlerHtml.isNotBlank()) parseMetaMedia(crawlerHtml, SocialPlatform.INSTAGRAM) else emptyList()
     }
 
+    private fun fetchInstagramMobileApi(shortcode: String, authorHint: String?): List<ExtractedMedia> {
+        val mediaId = shortcodeToMediaId(shortcode) ?: return emptyList()
+        val apiUrl = "https://i.instagram.com/api/v1/media/$mediaId/info/"
+        val cookie = cookieProvider(apiUrl)?.takeIf { it.isNotBlank() }
+            ?: cookieProvider("https://www.instagram.com/")?.takeIf { it.isNotBlank() }
+            ?: return emptyList()
+        val json = executeText {
+            val builder = Request.Builder()
+                .url(apiUrl)
+                .header("User-Agent", MOBILE_API_UA)
+                .header("Cookie", cookie)
+            val csrf = Regex("""(?:^|;\s*)csrftoken=([^;]+)""").find(cookie)?.groupValues?.get(1)
+            if (!csrf.isNullOrBlank()) {
+                builder.header("x-csrftoken", csrf)
+            }
+            for ((k, v) in MOBILE_API_HEADERS) {
+                builder.header(k, v)
+            }
+            builder.build()
+        }.orEmpty()
+        if (json.isBlank()) return emptyList()
+        return parseInstagramMediaInfoJson(json, authorHint)
+    }
+
+    private fun fetchInstagramGraphQL(shortcode: String, authorHint: String?, pageHtml: String): List<ExtractedMedia> {
+        val postUrl = "https://www.instagram.com/p/$shortcode/"
+        fun scraped(regex: String): String? =
+            safeHeaderValue(Regex(regex).find(pageHtml)?.groupValues?.get(1))
+        val lsd = scraped("""\["LSD"[^\]]*?"token"\s*:\s*"([^"]+)"""") ?: "AVqbxe3J_YA"
+        val csrfFromHtml = scraped(""""csrf_token"\s*:\s*"([^"]+)"""")
+        val igDid = scraped(""""device_id"\s*:\s*"([^"]+)"""")
+        val mid = scraped(""""machine_id"\s*:\s*"([^"]+)"""")
+        val bloksVer = scraped(""""versioningID"\s*:\s*"([^"]+)"""")
+
+        val userCookie = cookieProvider(postUrl)?.takeIf { it.isNotBlank() }
+        val anonCookie = listOfNotNull(
+            csrfFromHtml?.let { "csrftoken=$it" },
+            igDid?.let { "ig_did=$it" },
+            "wd=1280x720",
+            "dpr=2",
+            mid?.let { "mid=$it" },
+            "ig_nrcb=1",
+        ).joinToString("; ")
+
+        val cookieCandidates = listOfNotNull(userCookie, anonCookie).distinct()
+        val variables = """{"shortcode":"$shortcode","fetch_tagged_user_count":null,"hoisted_comment_id":null,"hoisted_reply_id":null}"""
+
+        for (effectiveCookie in cookieCandidates) {
+            val effectiveCsrf = Regex("""(?:^|;\s*)csrftoken=([^;]+)""").find(effectiveCookie)?.groupValues?.get(1)
+                ?: csrfFromHtml
+            val dsUserId = Regex("""(?:^|;\s*)ds_user_id=([^;]+)""").find(effectiveCookie)?.groupValues?.get(1)
+                ?: "0"
+
+            for (docId in listOf("8845758582119845", "27130156389949648")) {
+                val form = FormBody.Builder()
+                    .add("av", dsUserId)
+                    .add("__d", "www")
+                    .add("__a", "1")
+                    .add("__user", dsUserId)
+                    .add("lsd", lsd)
+                    .add("fb_api_caller_class", "RelayModern")
+                    .add("fb_api_req_friendly_name", "PolarisPostActionLoadPostQueryQuery")
+                    .add("variables", variables)
+                    .add("server_timestamps", "true")
+                    .add("doc_id", docId)
+                    .build()
+
+                val json = executeText {
+                    val builder = Request.Builder()
+                        .url("https://www.instagram.com/graphql/query")
+                        .post(form)
+                        .header("User-Agent", DESKTOP_UA)
+                        .header("Accept", "*/*")
+                        .header("Accept-Language", "en-US,en;q=0.9")
+                        .header("X-IG-App-ID", "936619743392459")
+                        .header("X-FB-LSD", lsd)
+                        .header("x-asbd-id", "129477")
+                        .header("X-FB-Friendly-Name", "PolarisPostActionLoadPostQueryQuery")
+                        .header("Sec-Fetch-Site", "same-origin")
+                        .header("Referer", postUrl)
+                        .header("Cookie", effectiveCookie)
+                    if (!effectiveCsrf.isNullOrBlank()) {
+                        builder.header("X-CSRFToken", effectiveCsrf)
+                    }
+                    if (!bloksVer.isNullOrBlank()) {
+                        builder.header("X-Bloks-Version-Id", bloksVer)
+                    }
+                    builder.build()
+                }.orEmpty()
+                if (json.isNotBlank()) {
+                    val parsed = parseInstagramGqlJson(json, authorHint)
+                    if (parsed.isNotEmpty()) return parsed
+                }
+            }
+        }
+        return emptyList()
+    }
+
+    internal fun shortcodeToMediaId(shortcode: String): String? {
+        val clean = shortcode.trim().takeWhile { it in IG_SHORTCODE_ALPHABET }
+        if (clean.isEmpty()) return null
+        var id = BigInteger.ZERO
+        val base = BigInteger.valueOf(64L)
+        for (ch in clean) {
+            val idx = IG_SHORTCODE_ALPHABET.indexOf(ch)
+            if (idx < 0) return null
+            id = id.multiply(base).add(BigInteger.valueOf(idx.toLong()))
+        }
+        return id.toString()
+    }
+
+    private data class MediaCandidate(
+        val url: String,
+        val width: Int? = null,
+        val height: Int? = null,
+    ) {
+        val pixels: Long get() = (width ?: 0).toLong() * (height ?: 0).toLong()
+        val effectiveWidth: Int
+            get() = width?.takeIf { it > 0 }
+                ?: SIZE_TOKEN.find(url)?.groupValues?.get(1)?.toIntOrNull()
+                ?: if (CROPPED_STP_REGEX.containsMatchIn(url)) 0 else Int.MAX_VALUE
+        val effectiveHeight: Int
+            get() = height?.takeIf { it > 0 }
+                ?: SIZE_TOKEN.find(url)?.groupValues?.get(2)?.toIntOrNull()
+                ?: 0
+    }
+
+    internal fun isCroppedThumbnailUrl(url: String): Boolean =
+        CROPPED_STP_REGEX.containsMatchIn(url)
+
+    private fun pickBestJsonCandidate(array: JSONArray?): MediaCandidate? {
+        if (array == null || array.length() == 0) return null
+        val raw = (0 until array.length()).mapNotNull { i ->
+            val obj = array.optJSONObject(i) ?: return@mapNotNull null
+            val url = unescapeJsonUrl(obj.optString("url").ifBlank { obj.optString("src") })
+            if (!url.startsWith("http", ignoreCase = true) ||
+                isStaticJunkAsset(url) ||
+                isInstagramAvatarUrl(url)
+            ) {
+                return@mapNotNull null
+            }
+            val w = obj.optInt("width").takeIf { it > 0 } ?: obj.optInt("config_width").takeIf { it > 0 }
+            val h = obj.optInt("height").takeIf { it > 0 } ?: obj.optInt("config_height").takeIf { it > 0 }
+            MediaCandidate(url = url, width = w, height = h)
+        }
+        if (raw.isEmpty()) return null
+        val nonCropped = raw.filterNot { isCroppedThumbnailUrl(it.url) }
+        val pool = if (nonCropped.isNotEmpty()) nonCropped else raw
+        return pool.maxWithOrNull(compareBy<MediaCandidate>({ it.effectiveWidth.toLong() }, { it.effectiveHeight.toLong() }))
+    }
+
+    private fun pickPreviewThumbnail(array: JSONArray?, fallbackDisplayUrl: String?): String? {
+        if (array != null && array.length() > 0) {
+            val candidates = (0 until array.length()).mapNotNull { i ->
+                val obj = array.optJSONObject(i) ?: return@mapNotNull null
+                val url = unescapeJsonUrl(obj.optString("url").ifBlank { obj.optString("src") })
+                if (!url.startsWith("http", ignoreCase = true) ||
+                    isStaticJunkAsset(url) ||
+                    isInstagramAvatarUrl(url) ||
+                    isCroppedThumbnailUrl(url)
+                ) {
+                    return@mapNotNull null
+                }
+                val w = obj.optInt("width").takeIf { it > 0 } ?: obj.optInt("config_width").takeIf { it > 0 }
+                val h = obj.optInt("height").takeIf { it > 0 } ?: obj.optInt("config_height").takeIf { it > 0 }
+                MediaCandidate(url = url, width = w, height = h)
+            }
+            val preview = candidates.minByOrNull { kotlin.math.abs(it.effectiveWidth - 640) }?.url
+            if (!preview.isNullOrBlank()) return preview
+        }
+        return fallbackDisplayUrl?.takeIf {
+            it.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(it) && !isInstagramAvatarUrl(it)
+        }
+    }
+
+    internal fun fetchInstagramPublicPostPage(
+        route: String,
+        shortcode: String,
+        authorHint: String? = null,
+        baseUrl: String = "https://www.instagram.com",
+    ): List<ExtractedMedia> {
+        if (!isSafeShortcode(shortcode)) return emptyList()
+        val cleanCode = shortcode.take(11)
+        val expectedMediaId = shortcodeToMediaId(cleanCode) ?: return emptyList()
+        val targetRoute = route.takeIf { it.lowercase(Locale.ROOT) in IG_POST_PATHS } ?: "p"
+        return runCatching {
+            val request = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/$targetRoute/$shortcode/")
+                .header("User-Agent", GOOGLEBOT_UA)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .get()
+                .build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyList()
+                val source = response.body?.source() ?: return@use emptyList()
+                val buf = source.buffer
+                var scannedBytes = 0L
+                var searchFrom = 0L
+                var bestSoFar: List<ExtractedMedia> = emptyList()
+                while (scannedBytes < MAX_SJS_SCAN_BYTES) {
+                    // Pull from the network only until a terminator shows up or the chunk cap is hit,
+                    // so a huge or script-less page cannot grow the buffer without bound.
+                    var end = buf.indexOf(SCRIPT_END_BYTES, searchFrom)
+                    while (end == -1L && buf.size < MAX_SJS_CHUNK_BYTES) {
+                        searchFrom = maxOf(0L, buf.size - SCRIPT_END_BYTES.size)
+                        val more = source.request(buf.size + 8192L)
+                        end = buf.indexOf(SCRIPT_END_BYTES, searchFrom)
+                        if (!more) break
+                    }
+                    if (end == -1L) {
+                        if (buf.size < MAX_SJS_CHUNK_BYTES) break // end of body, no more scripts
+                        scannedBytes += buf.size
+                        buf.clear() // oversized chunk without terminator: drop it
+                        searchFrom = 0L
+                        continue
+                    }
+                    searchFrom = 0L
+                    val chunkBytes = end + SCRIPT_END_BYTES.size
+                    scannedBytes += chunkBytes
+                    if (chunkBytes > MAX_SJS_CHUNK_BYTES) {
+                        buf.skip(chunkBytes)
+                        continue
+                    }
+                    val chunk = buf.readUtf8(chunkBytes)
+                    if (!chunk.contains(expectedMediaId) && !chunk.contains(cleanCode)) continue
+                    val parsed = parseSjsChunk(chunk, expectedMediaId, cleanCode, authorHint)
+                    if (parsed.size > 1) return@use parsed
+                    if (parsed.isNotEmpty() && bestSoFar.isEmpty()) {
+                        bestSoFar = parsed
+                    }
+                }
+                bestSoFar
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    internal fun parseInstagramSjsHtml(
+        html: String,
+        shortcode: String,
+        authorHint: String? = null,
+    ): List<ExtractedMedia> {
+        val cleanCode = shortcode.take(11)
+        val expectedMediaId = shortcodeToMediaId(cleanCode) ?: return emptyList()
+        var bestSoFar: List<ExtractedMedia> = emptyList()
+        for (match in SJS_SCRIPT_REGEX.findAll(html)) {
+            val jsonText = match.groupValues[1]
+            if (!jsonText.contains(expectedMediaId) && !jsonText.contains(cleanCode)) continue
+            val jsonObj = runCatching { JSONObject(jsonText) }.getOrNull() ?: continue
+            val product = findPublicInstagramProduct(jsonObj, expectedMediaId, cleanCode) ?: continue
+            val extracted = extractMediaFromInstagramObject(product, authorHint)
+            if (extracted.size > 1) return extracted
+            if (extracted.isNotEmpty() && bestSoFar.isEmpty()) {
+                bestSoFar = extracted
+            }
+        }
+        return bestSoFar
+    }
+
+    private fun parseSjsChunk(
+        chunk: String,
+        expectedMediaId: String,
+        shortcode: String,
+        authorHint: String?,
+    ): List<ExtractedMedia> {
+        val jsonText = SJS_SCRIPT_REGEX.find(chunk)?.groupValues?.get(1) ?: return emptyList()
+        val jsonObj = runCatching { JSONObject(jsonText) }.getOrNull() ?: return emptyList()
+        val product = findPublicInstagramProduct(jsonObj, expectedMediaId, shortcode) ?: return emptyList()
+        return extractMediaFromInstagramObject(product, authorHint)
+    }
+
+    private fun matchesInstagramMedia(obj: JSONObject, expectedMediaId: String, shortcode: String): Boolean {
+        val pk = obj.optString("pk")
+        val id = obj.optString("id")
+        val code = obj.optString("code")
+        return pk == expectedMediaId ||
+            id == expectedMediaId ||
+            id.startsWith("${expectedMediaId}_") ||
+            (shortcode.isNotBlank() && code == shortcode)
+    }
+
+    private fun instagramProductScore(obj: JSONObject): Int {
+        val carouselLen = obj.optJSONArray("carousel_media")?.length() ?: 0
+        if (carouselLen > 0) return 10_000 + carouselLen
+        val sidecarLen = obj.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges")?.length() ?: 0
+        if (sidecarLen > 0) return 10_000 + sidecarLen
+        if (obj.has("video_versions") || obj.has("video_url")) return 100
+        if (obj.has("image_versions2") || obj.has("display_resources")) return 10
+        return 0
+    }
+
+    private fun findPublicInstagramProduct(
+        value: Any?,
+        expectedMediaId: String,
+        shortcode: String = "",
+    ): JSONObject? {
+        var best: JSONObject? = null
+        var bestScore = -1
+
+        fun consider(candidate: JSONObject) {
+            val score = instagramProductScore(candidate)
+            if (score > bestScore) {
+                best = candidate
+                bestScore = score
+            }
+        }
+
+        fun walk(node: Any?) {
+            when (node) {
+                is JSONObject -> {
+                    node.optJSONObject("if_not_gated_logged_out")?.let { gated ->
+                        if (matchesInstagramMedia(gated, expectedMediaId, shortcode) && instagramProductScore(gated) > 0) {
+                            consider(gated)
+                        }
+                    }
+                    if (matchesInstagramMedia(node, expectedMediaId, shortcode) && instagramProductScore(node) > 0) {
+                        consider(node)
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        walk(node.opt(keys.next()))
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        walk(node.opt(i))
+                    }
+                }
+            }
+        }
+
+        walk(value)
+        return best
+    }
+
+    private fun fetchInstagramProfilePictureGooglebot(username: String): List<ExtractedMedia> {
+        val html = fetchText("https://www.instagram.com/$username/", userAgent = GOOGLEBOT_UA)
+        if (html.isBlank()) return emptyList()
+        val picUrl = findMetaContents(html, "og:image").firstOrNull { !isStaticJunkAsset(it) } ?: return emptyList()
+        return listOf(
+            ExtractedMedia(
+                url = picUrl,
+                fileName = guessFileName(picUrl, isVideo = false, prefix = "ig_$username"),
+                isVideo = false,
+                author = username,
+            ),
+        )
+    }
+
+    private fun extractMediaFromInstagramObject(item: JSONObject, authorHint: String?): List<ExtractedMedia> {
+        val ownerUser = (item.optJSONObject("user") ?: item.optJSONObject("owner"))
+            ?.optString("username")?.takeIf { it.isNotBlank() }
+        val author = ownerUser ?: authorHint
+        val prefix = author?.takeIf { it.isNotBlank() }?.let { "ig_$it" } ?: "instagram"
+        val results = linkedMapOf<String, ExtractedMedia>()
+
+        fun appendSingle(obj: JSONObject) {
+            val videoVersions = obj.optJSONArray("video_versions")
+            val imageCandidates = obj.optJSONObject("image_versions2")?.optJSONArray("candidates")
+                ?: obj.optJSONArray("display_resources")
+            val bestVideo = pickBestJsonCandidate(videoVersions)
+            val fallbackVideoUrl = obj.optString("video_url").takeIf { it.isNotBlank() }?.let(::unescapeJsonUrl)
+                ?.takeIf { it.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(it) }
+            val bestImg = pickBestJsonCandidate(imageCandidates)
+            val fallbackDisplay = obj.optString("display_url").takeIf { it.isNotBlank() }?.let(::unescapeJsonUrl)
+                ?.takeIf { it.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(it) && !isInstagramAvatarUrl(it) }
+            val previewThumb = pickPreviewThumbnail(imageCandidates, fallbackDisplay)
+
+            val finalVideoUrl = bestVideo?.url ?: fallbackVideoUrl
+            if (!finalVideoUrl.isNullOrBlank()) {
+                results.putIfAbsent(
+                    canonicalMediaKey(finalVideoUrl),
+                    ExtractedMedia(
+                        url = finalVideoUrl,
+                        fileName = guessFileName(finalVideoUrl, isVideo = true, prefix = prefix),
+                        isVideo = true,
+                        thumbnailUrl = previewThumb,
+                        width = bestVideo?.width,
+                        height = bestVideo?.height,
+                        author = author,
+                    ),
+                )
+                return
+            }
+
+            val finalPhotoUrl = bestImg?.url ?: fallbackDisplay
+            if (!finalPhotoUrl.isNullOrBlank()) {
+                results.putIfAbsent(
+                    canonicalMediaKey(finalPhotoUrl),
+                    ExtractedMedia(
+                        url = finalPhotoUrl,
+                        fileName = guessFileName(finalPhotoUrl, isVideo = false, prefix = prefix),
+                        isVideo = false,
+                        thumbnailUrl = finalPhotoUrl,
+                        width = bestImg?.width,
+                        height = bestImg?.height,
+                        author = author,
+                    ),
+                )
+            }
+        }
+
+        val carousel = item.optJSONArray("carousel_media")
+        if (carousel != null && carousel.length() > 0) {
+            for (i in 0 until carousel.length()) {
+                carousel.optJSONObject(i)?.let(::appendSingle)
+            }
+            if (results.isNotEmpty()) return results.values.toList()
+        }
+
+        val sidecarEdges = item.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges")
+        if (sidecarEdges != null && sidecarEdges.length() > 0) {
+            for (i in 0 until sidecarEdges.length()) {
+                sidecarEdges.optJSONObject(i)?.optJSONObject("node")?.let(::appendSingle)
+            }
+            if (results.isNotEmpty()) return results.values.toList()
+        }
+
+        appendSingle(item)
+        return results.values.toList()
+    }
+
+    private fun extractCandidateObjects(arrayContent: String): List<MediaCandidate> {
+        return Regex("""\{[^{}]*"url"\s*:\s*"([^"]+)"[^{}]*\}""")
+            .findAll(arrayContent)
+            .mapNotNull { match ->
+                val obj = match.value
+                val url = unescapeJsonUrl(match.groupValues[1])
+                if (!url.startsWith("http", ignoreCase = true) || isStaticJunkAsset(url)) return@mapNotNull null
+                val w = Regex(""""(?:width|config_width)"\s*:\s*(\d+)""").find(obj)?.groupValues?.get(1)?.toIntOrNull()
+                val h = Regex(""""(?:height|config_height)"\s*:\s*(\d+)""").find(obj)?.groupValues?.get(1)?.toIntOrNull()
+                MediaCandidate(url = url, width = w, height = h)
+            }
+            .toList()
+    }
+
+    private fun selectBestVideoVersion(block: String): MediaCandidate? {
+        val arr = Regex(""""video_versions"\s*:\s*\[(.*?)\]""", RegexOption.DOT_MATCHES_ALL)
+            .find(block)?.groupValues?.get(1) ?: return null
+        val candidates = extractCandidateObjects(arr)
+        return candidates.maxByOrNull { it.pixels } ?: candidates.firstOrNull()
+    }
+
+    private fun selectBestImageCandidate(block: String): MediaCandidate? {
+        val imgVer = Regex(""""image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*\[(.*?)\]""", RegexOption.DOT_MATCHES_ALL)
+            .find(block)?.groupValues?.get(1)
+        if (imgVer != null) {
+            val candidates = extractCandidateObjects(imgVer).filterNot { isInstagramAvatarUrl(it.url) }
+            if (candidates.isNotEmpty()) {
+                val nonCropped = candidates.filterNot { isCroppedThumbnailUrl(it.url) }
+                val pool = if (nonCropped.isNotEmpty()) nonCropped else candidates
+                return pool.maxByOrNull { it.pixels } ?: pool.first()
+            }
+        }
+        val dispRes = Regex(""""display_resources"\s*:\s*\[(.*?)\]""", RegexOption.DOT_MATCHES_ALL)
+            .find(block)?.groupValues?.get(1)
+        if (dispRes != null) {
+            val srcCandidates = Regex("""\{[^{}]*"src"\s*:\s*"([^"]+)"[^{}]*\}""")
+                .findAll(dispRes)
+                .mapNotNull { match ->
+                    val obj = match.value
+                    val url = unescapeJsonUrl(match.groupValues[1])
+                    if (!url.startsWith("http", ignoreCase = true) || isStaticJunkAsset(url) || isInstagramAvatarUrl(url)) {
+                        return@mapNotNull null
+                    }
+                    val w = Regex(""""config_width"\s*:\s*(\d+)""").find(obj)?.groupValues?.get(1)?.toIntOrNull()
+                    val h = Regex(""""config_height"\s*:\s*(\d+)""").find(obj)?.groupValues?.get(1)?.toIntOrNull()
+                    MediaCandidate(url = url, width = w, height = h)
+                }
+                .toList()
+            if (srcCandidates.isNotEmpty()) {
+                val nonCropped = srcCandidates.filterNot { isCroppedThumbnailUrl(it.url) }
+                val pool = if (nonCropped.isNotEmpty()) nonCropped else srcCandidates
+                return pool.maxByOrNull { it.pixels } ?: pool.first()
+            }
+        }
+        return null
+    }
+
+    private fun extractJsonArrayObjects(json: String, arrayKey: String): List<String> {
+        val keyMatch = Regex(""""$arrayKey"\s*:\s*\[""").find(json) ?: return emptyList()
+        var idx = keyMatch.range.last + 1
+        val objects = mutableListOf<String>()
+        var depth = 0
+        var objStart = -1
+        var inString = false
+        var escaped = false
+
+        while (idx < json.length) {
+            val ch = json[idx]
+            if (escaped) {
+                escaped = false
+            } else if (ch == '\\' && inString) {
+                escaped = true
+            } else if (ch == '"') {
+                inString = !inString
+            } else if (!inString) {
+                when (ch) {
+                    '{' -> {
+                        if (depth == 0) objStart = idx
+                        depth++
+                    }
+                    '}' -> {
+                        if (depth > 0) {
+                            depth--
+                            if (depth == 0 && objStart >= 0) {
+                                objects.add(json.substring(objStart, idx + 1))
+                                objStart = -1
+                            }
+                        }
+                    }
+                    ']' -> if (depth == 0) break
+                }
+            }
+            idx++
+        }
+        return objects
+    }
+
+    internal fun parseInstagramMediaInfoJson(json: String, authorHint: String? = null): List<ExtractedMedia> {
+        val jsonParsed = runCatching {
+            val root = JSONObject(json)
+            val items = root.optJSONArray("items")
+            val target = items?.optJSONObject(0) ?: root
+            extractMediaFromInstagramObject(target, authorHint)
+        }.getOrNull()
+        if (!jsonParsed.isNullOrEmpty()) return jsonParsed
+
+        val author = extractJsonUsername(json) ?: authorHint
+        val prefix = author?.takeIf { it.isNotBlank() }?.let { "ig_$it" } ?: "instagram"
+        val results = linkedMapOf<String, ExtractedMedia>()
+
+        val slides = extractJsonArrayObjects(json, "carousel_media")
+        if (slides.isNotEmpty()) {
+            for (slide in slides) {
+                val bestVideo = selectBestVideoVersion(slide)
+                val bestImg = selectBestImageCandidate(slide)
+                if (bestVideo != null) {
+                    results.putIfAbsent(
+                        bestVideo.url,
+                        ExtractedMedia(
+                            url = bestVideo.url,
+                            fileName = guessFileName(bestVideo.url, isVideo = true, prefix = prefix),
+                            isVideo = true,
+                            thumbnailUrl = bestImg?.url,
+                            width = bestVideo.width,
+                            height = bestVideo.height,
+                            author = author,
+                        ),
+                    )
+                } else if (bestImg != null) {
+                    results.putIfAbsent(
+                        bestImg.url,
+                        ExtractedMedia(
+                            url = bestImg.url,
+                            fileName = guessFileName(bestImg.url, isVideo = false, prefix = prefix),
+                            isVideo = false,
+                            thumbnailUrl = bestImg.url,
+                            width = bestImg.width,
+                            height = bestImg.height,
+                            author = author,
+                        ),
+                    )
+                }
+            }
+            if (results.isNotEmpty()) return results.values.toList()
+        }
+
+        val bestVideo = selectBestVideoVersion(json)
+        val bestImg = selectBestImageCandidate(json)
+        if (bestVideo != null) {
+            results.putIfAbsent(
+                bestVideo.url,
+                ExtractedMedia(
+                    url = bestVideo.url,
+                    fileName = guessFileName(bestVideo.url, isVideo = true, prefix = prefix),
+                    isVideo = true,
+                    thumbnailUrl = bestImg?.url,
+                    width = bestVideo.width,
+                    height = bestVideo.height,
+                    author = author,
+                ),
+            )
+            return results.values.toList()
+        }
+
+        if (bestImg != null) {
+            results.putIfAbsent(
+                bestImg.url,
+                ExtractedMedia(
+                    url = bestImg.url,
+                    fileName = guessFileName(bestImg.url, isVideo = false, prefix = prefix),
+                    isVideo = false,
+                    thumbnailUrl = bestImg.url,
+                    width = bestImg.width,
+                    height = bestImg.height,
+                    author = author,
+                ),
+            )
+        }
+        return results.values.toList()
+    }
+
+    internal fun parseInstagramGqlJson(json: String, authorHint: String? = null): List<ExtractedMedia> {
+        val jsonParsed = runCatching {
+            val root = JSONObject(json)
+            val data = root.optJSONObject("data")
+            val mediaObj = data?.optJSONObject("xdt_shortcode_media")
+                ?: data?.optJSONObject("shortcode_media")
+                ?: root.optJSONObject("xdt_shortcode_media")
+                ?: root.optJSONObject("shortcode_media")
+                ?: root.optJSONArray("items")?.optJSONObject(0)
+                ?: root.takeIf {
+                    it.has("carousel_media") || it.has("edge_sidecar_to_children") ||
+                        it.has("video_versions") || it.has("image_versions2") ||
+                        it.has("display_resources") || it.has("video_url") || it.has("display_url")
+                }
+            mediaObj?.let { extractMediaFromInstagramObject(it, authorHint) }.orEmpty()
+        }.getOrNull()
+        if (!jsonParsed.isNullOrEmpty()) return jsonParsed
+
+        if ("\"carousel_media\"" in json) {
+            val fromCarousel = parseInstagramMediaInfoJson(json, authorHint)
+            if (fromCarousel.isNotEmpty()) return fromCarousel
+        }
+        val author = extractJsonUsername(json) ?: authorHint
+        val prefix = author?.takeIf { it.isNotBlank() }?.let { "ig_$it" } ?: "instagram"
+        val results = linkedMapOf<String, ExtractedMedia>()
+
+        val sidecarIdx = json.indexOf("edge_sidecar_to_children")
+        if (sidecarIdx >= 0) {
+            val sidecarSlice = json.substring(sidecarIdx)
+            val nodeChunks = extractJsonArrayObjects(sidecarSlice, "edges")
+            for (chunk in nodeChunks) {
+                val bestVideo = selectBestVideoVersion(chunk)
+                val videoUrl = bestVideo?.url ?: Regex(""""video_url"\s*:\s*"([^"]+)"""").find(chunk)?.groupValues?.get(1)?.let(::unescapeJsonUrl)
+                val bestImg = selectBestImageCandidate(chunk)
+                val fallbackDisplay = Regex(""""display_url"\s*:\s*"([^"]+)"""").find(chunk)?.groupValues?.get(1)?.let(::unescapeJsonUrl)
+                val thumbUrl = bestImg?.url ?: fallbackDisplay?.takeUnless { isInstagramAvatarUrl(it) }
+
+                if (!videoUrl.isNullOrBlank() && videoUrl.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(videoUrl)) {
+                    results.putIfAbsent(
+                        canonicalMediaKey(videoUrl),
+                        ExtractedMedia(
+                            url = videoUrl,
+                            fileName = guessFileName(videoUrl, isVideo = true, prefix = prefix),
+                            isVideo = true,
+                            thumbnailUrl = thumbUrl,
+                            width = bestVideo?.width,
+                            height = bestVideo?.height,
+                            author = author,
+                        ),
+                    )
+                    continue
+                }
+                val photoUrl = bestImg?.url ?: fallbackDisplay
+                if (!photoUrl.isNullOrBlank() && photoUrl.startsWith("http", ignoreCase = true) &&
+                    !isStaticJunkAsset(photoUrl) && !isInstagramAvatarUrl(photoUrl)
+                ) {
+                    results.putIfAbsent(
+                        canonicalMediaKey(photoUrl),
+                        ExtractedMedia(
+                            url = photoUrl,
+                            fileName = guessFileName(photoUrl, isVideo = false, prefix = prefix),
+                            isVideo = false,
+                            thumbnailUrl = photoUrl,
+                            width = bestImg?.width,
+                            height = bestImg?.height,
+                            author = author,
+                        ),
+                    )
+                }
+            }
+            if (results.isNotEmpty()) return results.values.toList()
+        }
+
+        val bestVideo = selectBestVideoVersion(json)
+        val videoUrl = bestVideo?.url ?: Regex(""""video_url"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)?.let(::unescapeJsonUrl)
+        val bestImg = selectBestImageCandidate(json)
+        val fallbackDisplay = Regex(""""display_url"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)?.let(::unescapeJsonUrl)
+        val thumbUrl = bestImg?.url ?: fallbackDisplay?.takeUnless { isInstagramAvatarUrl(it) }
+
+        if (!videoUrl.isNullOrBlank() && videoUrl.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(videoUrl)) {
+            results.putIfAbsent(
+                videoUrl,
+                ExtractedMedia(
+                    url = videoUrl,
+                    fileName = guessFileName(videoUrl, isVideo = true, prefix = prefix),
+                    isVideo = true,
+                    thumbnailUrl = thumbUrl,
+                    width = bestVideo?.width,
+                    height = bestVideo?.height,
+                    author = author,
+                ),
+            )
+            return results.values.toList()
+        }
+
+        val photoUrl = bestImg?.url ?: fallbackDisplay
+        if (!photoUrl.isNullOrBlank() && photoUrl.startsWith("http", ignoreCase = true) &&
+            !isStaticJunkAsset(photoUrl) && !isInstagramAvatarUrl(photoUrl)
+        ) {
+            results.putIfAbsent(
+                photoUrl,
+                ExtractedMedia(
+                    url = photoUrl,
+                    fileName = guessFileName(photoUrl, isVideo = false, prefix = prefix),
+                    isVideo = false,
+                    thumbnailUrl = photoUrl,
+                    width = bestImg?.width,
+                    height = bestImg?.height,
+                    author = author,
+                ),
+            )
+        }
+        return results.values.toList()
+    }
+
+    private fun extractJsonUsername(json: String): String? {
+        return Regex(""""(?:owner|user)"\s*:\s*\{[^{}]*"username"\s*:\s*"([^"]+)"""")
+            .find(json)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+    }
+
+    private fun indicatesInstagramVideo(html: String): Boolean {
+        return """"is_video"\s*:\s*true""".toRegex().containsMatchIn(html) ||
+            """\\"is_video\\"\s*:\s*true""".toRegex().containsMatchIn(html) ||
+            "XDTGraphVideo" in html ||
+            "GraphVideo" in html ||
+            "EmbeddedMediaVideo" in html
+    }
+
     internal fun parseInstagramTarget(url: String): InstagramTarget {
         val uri = runCatching { URI(url) }.getOrNull() ?: return InstagramTarget()
         val segments = uri.path
@@ -144,17 +905,19 @@ class Tier1SocialExtractor(
 
         val postIdx = segments.indexOfFirst { it.lowercase(Locale.ROOT) in IG_POST_PATHS }
         if (postIdx >= 0) {
-            val shortcode = segments.getOrNull(postIdx + 1)
+            val route = segments[postIdx].lowercase(Locale.ROOT)
+            // Path segments are percent-decoded and later interpolated into URLs: whitelist them.
+            val shortcode = segments.getOrNull(postIdx + 1)?.takeIf(::isSafeShortcode)
             val authorHint = if (postIdx == 1 && segments[0].lowercase(Locale.ROOT) !in IG_RESERVED_PATHS) {
-                segments[0]
+                segments[0].takeIf(::isSafeHandle)
             } else {
                 null
             }
-            return InstagramTarget(shortcode = shortcode, authorHint = authorHint)
+            return InstagramTarget(shortcode = shortcode, authorHint = authorHint, route = route)
         }
 
         val first = segments.first()
-        val profile = if (first.lowercase(Locale.ROOT) !in IG_RESERVED_PATHS) first else null
+        val profile = if (first.lowercase(Locale.ROOT) !in IG_RESERVED_PATHS) first.takeIf(::isSafeHandle) else null
         return InstagramTarget(profileUsername = profile)
     }
 
@@ -175,7 +938,7 @@ class Tier1SocialExtractor(
                 if (parsed.isNotEmpty()) return parsed
             }
             val user = segments.firstOrNull().orEmpty()
-            if (user.isNotBlank()) {
+            if (isSafeHandle(user)) {
                 val fxJson = fetchText(
                     "https://api.fxtwitter.com/$user/status/$statusId",
                     desktop = true,
@@ -188,7 +951,7 @@ class Tier1SocialExtractor(
             }
         } else {
             val username = segments.firstOrNull()?.removePrefix("@").orEmpty()
-            if (username.isNotBlank() && username.lowercase(Locale.ROOT) !in X_RESERVED_PATHS) {
+            if (isSafeHandle(username) && username.lowercase(Locale.ROOT) !in X_RESERVED_PATHS) {
                 val fxUserJson = fetchText(
                     "https://api.fxtwitter.com/$username",
                     desktop = true,
@@ -216,8 +979,19 @@ class Tier1SocialExtractor(
     }
 
     private fun extractTikTokPublic(url: String): List<ExtractedMedia> {
-        val html = fetchText(url, desktop = true)
+        val resolvedUrl = if (url.contains("vt.tiktok.com", ignoreCase = true) ||
+            url.contains("vm.tiktok.com", ignoreCase = true) ||
+            url.contains("/t/", ignoreCase = true)
+        ) {
+            resolveRedirectUrl(url, userAgent = MOBILE_UA)
+        } else {
+            url
+        }
+        val html = fetchText(resolvedUrl, desktop = true)
         if (html.isBlank()) return emptyList()
+
+        val universal = parseTikTokUniversalHtml(html)
+        if (universal.isNotEmpty()) return universal
 
         val results = linkedMapOf<String, ExtractedMedia>()
         val videoPatterns = listOf(
@@ -238,7 +1012,7 @@ class Tier1SocialExtractor(
             if (results.isNotEmpty()) break
         }
 
-        if (results.isEmpty() && url.contains("/@")) {
+        if (results.isEmpty() && resolvedUrl.contains("/@")) {
             val avatarMatch = Regex(""""avatarLarger"\s*:\s*"([^"]+)"""").find(html)
             val avatarUrl = avatarMatch?.groupValues?.get(1)?.let(::unescapeJsonUrl)
             if (!avatarUrl.isNullOrBlank() && avatarUrl.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(avatarUrl)) {
@@ -252,6 +1026,213 @@ class Tier1SocialExtractor(
         if (results.isNotEmpty()) return results.values.toList()
         return parseMetaMedia(html, SocialPlatform.TIKTOK)
     }
+
+    internal fun parseTikTokUniversalHtml(html: String): List<ExtractedMedia> {
+        val match = TIKTOK_UNIVERSAL_DATA_REGEX.find(html) ?: return emptyList()
+        val root = runCatching { JSONObject(match.groupValues[1]) }.getOrNull() ?: return emptyList()
+        val itemStruct = root.optJSONObject("__DEFAULT_SCOPE__")
+            ?.optJSONObject("webapp.video-detail")
+            ?.optJSONObject("itemInfo")
+            ?.optJSONObject("itemStruct")
+            ?: return emptyList()
+
+        val author = itemStruct.optJSONObject("author")?.optString("uniqueId")?.takeIf { it.isNotBlank() }
+        val prefix = author?.let { "tiktok_$it" } ?: "tiktok"
+        val results = linkedMapOf<String, ExtractedMedia>()
+
+        val imageList = itemStruct.optJSONObject("imagePost")?.optJSONArray("images")
+        if (imageList != null && imageList.length() > 0) {
+            for (i in 0 until imageList.length()) {
+                val urlList = imageList.optJSONObject(i)?.optJSONObject("imageURL")?.optJSONArray("urlList") ?: continue
+                val imgUrl = (0 until urlList.length())
+                    .mapNotNull { idx -> urlList.optString(idx).takeIf { it.startsWith("http", ignoreCase = true) } }
+                    .firstOrNull { !isStaticJunkAsset(it) }
+                    ?: continue
+                results.putIfAbsent(
+                    imgUrl,
+                    ExtractedMedia(
+                        url = imgUrl,
+                        fileName = guessFileName(imgUrl, isVideo = false, prefix = prefix),
+                        isVideo = false,
+                        thumbnailUrl = imgUrl,
+                        author = author,
+                    ),
+                )
+            }
+            if (results.isNotEmpty()) return results.values.toList()
+        }
+
+        val video = itemStruct.optJSONObject("video") ?: return emptyList()
+        val videoUrl = listOf("playAddr", "downloadAddr")
+            .asSequence()
+            .mapNotNull { video.optString(it).takeIf { s -> s.isNotBlank() }?.let(::unescapeJsonUrl) }
+            .firstOrNull { it.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(it) }
+            ?: return emptyList()
+        val cover = listOf("originCover", "cover")
+            .asSequence()
+            .mapNotNull { video.optString(it).takeIf { s -> s.isNotBlank() }?.let(::unescapeJsonUrl) }
+            .firstOrNull { it.startsWith("http", ignoreCase = true) }
+        val width = video.optInt("width").takeIf { it > 0 }
+        val height = video.optInt("height").takeIf { it > 0 }
+        return listOf(
+            ExtractedMedia(
+                url = videoUrl,
+                fileName = guessFileName(videoUrl, isVideo = true, prefix = prefix),
+                isVideo = true,
+                thumbnailUrl = cover,
+                width = width,
+                height = height,
+                author = author,
+            ),
+        )
+    }
+
+    internal fun extractYouTubeVideoId(url: String): String? {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
+        val host = uri.host.orEmpty().lowercase(Locale.ROOT).removePrefix("www.").removePrefix("m.")
+        val segments = uri.path?.split('/')?.filter { it.isNotBlank() }.orEmpty()
+        val rawId = when {
+            host == "youtu.be" -> segments.firstOrNull()
+            host == "youtube.com" || host.endsWith(".youtube.com") -> {
+                when (segments.firstOrNull()?.lowercase(Locale.ROOT)) {
+                    "watch" -> uri.rawQuery?.split('&')
+                        ?.firstOrNull { it.startsWith("v=") }
+                        ?.substringAfter("v=")
+                        ?.substringBefore('&')
+                    "shorts", "live", "embed" -> segments.getOrNull(1)
+                    else -> null
+                }
+            }
+            else -> null
+        }
+        return rawId?.takeIf { YT_ID_REGEX.matches(it) }
+    }
+
+    private fun extractYouTubePublic(url: String): List<ExtractedMedia> {
+        val videoId = extractYouTubeVideoId(url) ?: return emptyList()
+        val payload = JSONObject().apply {
+            put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject()
+                        .put("clientName", "ANDROID_VR")
+                        .put("clientVersion", "1.60.19")
+                        .put("deviceMake", "Oculus")
+                        .put("deviceModel", "Quest 3")
+                        .put("osName", "Android")
+                        .put("osVersion", "12L")
+                        .put("androidSdkVersion", 32)
+                        .put("hl", "en")
+                        .put("gl", "US"),
+                ),
+            )
+            put("videoId", videoId)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+        }.toString()
+
+        val request = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("User-Agent", YOUTUBE_VR_UA)
+            .header("Accept", "application/json")
+            .build()
+
+        val playerJson = executeText { request }.orEmpty()
+
+        if (playerJson.isNotBlank()) {
+            val fromPlayer = parseYouTubePlayerJson(playerJson)
+            if (fromPlayer.isNotEmpty()) return fromPlayer
+        }
+
+        val watchHtml = fetchText("https://www.youtube.com/watch?v=$videoId", desktop = true)
+        val initialMatch = YT_INITIAL_PLAYER_REGEX.find(watchHtml)?.groupValues?.get(1)
+        if (!initialMatch.isNullOrBlank()) {
+            val fromHtml = parseYouTubePlayerJson(initialMatch)
+            if (fromHtml.isNotEmpty()) return fromHtml
+        }
+        return emptyList()
+    }
+
+    internal fun parseYouTubePlayerJson(json: String): List<ExtractedMedia> {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val status = root.optJSONObject("playabilityStatus")?.optString("status")
+        if (!status.isNullOrBlank() && status != "OK") return emptyList()
+
+        val details = root.optJSONObject("videoDetails")
+        val title = details?.optString("title")?.takeIf { it.isNotBlank() }
+        val author = details?.optString("author")?.takeIf { it.isNotBlank() }
+        val baseTitle = sanitizeFileStem(title ?: details?.optString("videoId") ?: "youtube_video")
+        val thumbs = details?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val bestThumb = (0 until (thumbs?.length() ?: 0))
+            .mapNotNull { thumbs?.optJSONObject(it) }
+            .maxByOrNull { it.optInt("width") }
+            ?.optString("url")
+            ?.takeIf { it.startsWith("http", ignoreCase = true) }
+
+        val streamingData = root.optJSONObject("streamingData") ?: return emptyList()
+        val results = linkedMapOf<String, ExtractedMedia>()
+
+        val formats = streamingData.optJSONArray("formats")
+        (0 until (formats?.length() ?: 0))
+            .mapNotNull { formats?.optJSONObject(it) }
+            .filter { obj ->
+                val u = obj.optString("url")
+                val mime = obj.optString("mimeType")
+                u.startsWith("http", ignoreCase = true) && mime.contains("video/mp4", ignoreCase = true)
+            }
+            .sortedByDescending { it.optInt("height") }
+            .forEach { fmt ->
+                val mediaUrl = fmt.optString("url")
+                val w = fmt.optInt("width").takeIf { it > 0 }
+                val h = fmt.optInt("height").takeIf { it > 0 }
+                val tag = h?.let { "${it}p" } ?: "mp4"
+                results.putIfAbsent(
+                    mediaUrl,
+                    ExtractedMedia(
+                        url = mediaUrl,
+                        fileName = "${baseTitle}_$tag.mp4",
+                        isVideo = true,
+                        thumbnailUrl = bestThumb,
+                        width = w,
+                        height = h,
+                        author = author,
+                    ),
+                )
+            }
+
+        val adaptive = streamingData.optJSONArray("adaptiveFormats")
+        val bestAudio = (0 until (adaptive?.length() ?: 0))
+            .mapNotNull { adaptive?.optJSONObject(it) }
+            .filter { obj ->
+                val u = obj.optString("url")
+                val mime = obj.optString("mimeType")
+                u.startsWith("http", ignoreCase = true) && mime.contains("audio/mp4", ignoreCase = true)
+            }
+            .maxByOrNull { it.optInt("bitrate") }
+        if (bestAudio != null) {
+            val audioUrl = bestAudio.optString("url")
+            results.putIfAbsent(
+                audioUrl,
+                ExtractedMedia(
+                    url = audioUrl,
+                    fileName = "${baseTitle}_audio.m4a",
+                    isVideo = false,
+                    thumbnailUrl = bestThumb,
+                    author = author,
+                ),
+            )
+        }
+
+        return results.values.toList()
+    }
+
+    private fun sanitizeFileStem(raw: String): String =
+        raw.replace(Regex("""[^\p{L}\p{N}_-]+"""), "_")
+            .trim('_')
+            .take(48)
+            .ifBlank { "youtube_video" }
 
     private fun extractGenericSocialPublic(url: String, platform: SocialPlatform): List<ExtractedMedia> {
         val html = fetchText(url, desktop = true)
@@ -317,10 +1298,27 @@ class Tier1SocialExtractor(
         return results.values.toList()
     }
 
-    internal fun parseInstagramEmbedHtml(html: String, authorHint: String? = null): List<ExtractedMedia> {
+    internal fun parseInstagramEmbedHtml(
+        html: String,
+        authorHint: String? = null,
+        requireVideo: Boolean = false,
+    ): List<ExtractedMedia> {
+        val contextMatch = Regex(""""contextJSON"\s*:\s*"((?:[^"\\]|\\.)+)"""").find(html)
+        if (contextMatch != null) {
+            val rawEscaped = contextMatch.groupValues[1]
+            val decodedContext = runCatching {
+                JSONObject("""{"s":"$rawEscaped"}""").getString("s")
+            }.getOrElse {
+                rawEscaped.replace("""\"""", "\"").replace("""\\""", "\\")
+            }
+            val fromContext = parseInstagramGqlJson(decodedContext, authorHint)
+            if (fromContext.isNotEmpty()) return fromContext
+        }
+
         val videos = linkedMapOf<String, ExtractedMedia>()
         val photos = linkedMapOf<String, ExtractedMedia>()
         val prefix = authorHint?.takeIf { it.isNotBlank() }?.let { "ig_$it" } ?: "instagram"
+        val htmlIsVideo = requireVideo || indicatesInstagramVideo(html)
 
         val videoPatterns = listOf(
             Regex(""""video_url"\s*:\s*"([^"]+)""""),
@@ -332,10 +1330,24 @@ class Tier1SocialExtractor(
                 if (videoUrl.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(videoUrl)) {
                     videos.putIfAbsent(
                         videoUrl,
-                        ExtractedMedia(videoUrl, guessFileName(videoUrl, isVideo = true, prefix = prefix), isVideo = true),
+                        ExtractedMedia(
+                            url = videoUrl,
+                            fileName = guessFileName(videoUrl, isVideo = true, prefix = prefix),
+                            isVideo = true,
+                            author = authorHint,
+                        ),
                     )
                 }
             }
+        }
+
+        if (videos.isNotEmpty()) {
+            val coverUrl = Regex(""""display_url"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1)?.let(::unescapeJsonUrl)
+                ?.takeUnless { isStaticJunkAsset(it) || isInstagramAvatarUrl(it) }
+            return videos.values.map { if (it.thumbnailUrl == null) it.copy(thumbnailUrl = coverUrl) else it }
+        }
+        if (htmlIsVideo) {
+            return emptyList()
         }
 
         val displayPatterns = listOf(
@@ -351,7 +1363,12 @@ class Tier1SocialExtractor(
                 ) {
                     photos.putIfAbsent(
                         imgUrl,
-                        ExtractedMedia(imgUrl, guessFileName(imgUrl, isVideo = false, prefix = prefix), isVideo = false),
+                        ExtractedMedia(
+                            url = imgUrl,
+                            fileName = guessFileName(imgUrl, isVideo = false, prefix = prefix),
+                            isVideo = false,
+                            author = authorHint,
+                        ),
                     )
                 }
             }
@@ -372,13 +1389,21 @@ class Tier1SocialExtractor(
             ) {
                 photos.putIfAbsent(
                     rawSrc,
-                    ExtractedMedia(rawSrc, guessFileName(rawSrc, isVideo = false, prefix = prefix), isVideo = false),
+                    ExtractedMedia(
+                        url = rawSrc,
+                        fileName = guessFileName(rawSrc, isVideo = false, prefix = prefix),
+                        isVideo = false,
+                        author = authorHint,
+                    ),
                 )
             }
         }
 
-        val combined = (videos.values + photos.values).toList()
-        if (combined.isNotEmpty()) return combined
+        if (photos.isNotEmpty()) {
+            val list = photos.values.toList()
+            val nonCropped = list.filterNot { isCroppedThumbnailUrl(it.url) }
+            return if (nonCropped.isNotEmpty()) nonCropped else list
+        }
         return parseMetaMedia(html, SocialPlatform.INSTAGRAM)
     }
 
@@ -424,7 +1449,7 @@ class Tier1SocialExtractor(
         if (results.isEmpty()) {
             val mediaRegex = Regex(""""media_url_https"\s*:\s*"([^"]+)"""")
             for (match in mediaRegex.findAll(json)) {
-                val imgUrl = unescapeJsonUrl(match.groupValues[1])
+                val imgUrl = normalizeTwitterImageUrl(unescapeJsonUrl(match.groupValues[1]))
                 if (imgUrl.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(imgUrl)) {
                     results.putIfAbsent(
                         imgUrl,
@@ -437,7 +1462,7 @@ class Tier1SocialExtractor(
         if (results.isEmpty()) {
             val fxUrlRegex = Regex(""""url"\s*:\s*"(https?:\\/\\/pbs\.twimg\.com\\/media\\/[^"]+)"""")
             for (match in fxUrlRegex.findAll(json)) {
-                val imgUrl = unescapeJsonUrl(match.groupValues[1])
+                val imgUrl = normalizeTwitterImageUrl(unescapeJsonUrl(match.groupValues[1]))
                 if (!isStaticJunkAsset(imgUrl)) {
                     results.putIfAbsent(
                         imgUrl,
@@ -448,6 +1473,17 @@ class Tier1SocialExtractor(
         }
 
         return results.values.toList()
+    }
+
+    internal fun normalizeTwitterImageUrl(url: String): String {
+        if (!url.contains("pbs.twimg.com/media/", ignoreCase = true)) return url
+        return if (Regex("""([?&])name=[^&]+""", RegexOption.IGNORE_CASE).containsMatchIn(url)) {
+            url.replace(Regex("""([?&])name=[^&]+""", RegexOption.IGNORE_CASE), "$1name=orig")
+        } else if ('?' in url) {
+            "$url&name=orig"
+        } else {
+            "$url?name=orig"
+        }
     }
 
     internal fun parseMetaMedia(html: String, platform: SocialPlatform): List<ExtractedMedia> {
@@ -486,21 +1522,55 @@ class Tier1SocialExtractor(
         return results.values.toList()
     }
 
+    internal fun canonicalMediaKey(url: String): String {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return url.substringBefore('#')
+        val host = uri.host.orEmpty().lowercase(Locale.ROOT)
+        val path = uri.path.orEmpty()
+        if (IG_CDN_DOMAINS.any { host == it || host.endsWith(".$it") }) {
+            val cleanedPath = IG_RESIZE_SEG_REGEX.replace(path, "/")
+            val leaf = cleanedPath.substringAfterLast('/').substringBefore('.')
+            if (leaf.isNotBlank()) return "ig:$leaf"
+        }
+        return url.substringBefore('#')
+    }
+
     internal fun isStaticJunkAsset(url: String): Boolean {
-        val lower = url.lowercase(Locale.ROOT)
+        // Match host + path only: a query string such as ?q=emoji must not make a real asset "junk".
+        val uri = runCatching { URI(url) }.getOrNull()
+        val target = if (uri?.host != null) uri.host + uri.path.orEmpty() else url.substringBefore('#').substringBefore('?')
+        val lower = target.lowercase(Locale.ROOT)
         return JUNK_ASSET_PATTERNS.any { it in lower }
     }
 
-    private fun resolveRedirectUrl(url: String): String = runCatching {
+    private fun hostOf(url: String): String =
+        runCatching { URI(url).host.orEmpty() }.getOrDefault("").lowercase(Locale.ROOT).removePrefix("www.")
+
+    internal fun isSafeHandle(value: String): Boolean =
+        SAFE_HANDLE_REGEX.matches(value) && !value.all { it == '.' }
+
+    internal fun isSafeShortcode(value: String): Boolean = SAFE_SHORTCODE_REGEX.matches(value)
+
+    // Header values scraped from pages: printable ASCII only, no whitespace or cookie separators.
+    private fun safeHeaderValue(value: String?): String? =
+        value?.takeIf { v -> v.isNotEmpty() && v.all { it.code in 0x21..0x7E && it != ';' } }
+
+    internal fun resolveRedirectUrl(url: String, userAgent: String = DESKTOP_UA): String = runCatching {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", DESKTOP_UA)
+            .header("User-Agent", userAgent)
             .header("Accept-Language", "en-US,en;q=0.9")
             .build()
-        client.newCall(request).execute().use { response ->
+        http.newCall(request).execute().use { response ->
             response.request.url.toString()
         }
     }.getOrDefault(url)
+
+    /** Runs the request built by [build] (inside runCatching); null on build/IO failure or non-2xx. */
+    private fun executeText(build: () -> Request): String? = runCatching {
+        http.newCall(build()).execute().use { response ->
+            if (!response.isSuccessful) null else response.body?.source()?.let(::readBoundedUtf8).orEmpty()
+        }
+    }.getOrNull()
 
     private fun fetchText(
         url: String,
@@ -509,29 +1579,39 @@ class Tier1SocialExtractor(
         includeCookies: Boolean = false,
         extraHeaders: Map<String, String> = emptyMap(),
     ): String {
-        val builder = Request.Builder()
-            .url(url)
-            .header("User-Agent", userAgent)
-            .header("Accept-Language", "en-US,en;q=0.9")
-        if (includeCookies) {
-            val cookie = cookieProvider(url)?.takeIf { it.isNotBlank() }
-            if (cookie != null) {
-                builder.header("Cookie", cookie)
-                val csrf = Regex("""(?:^|;\s*)csrftoken=([^;]+)""").find(cookie)?.groupValues?.get(1)
-                if (!csrf.isNullOrBlank()) {
-                    builder.header("x-csrftoken", csrf)
+        // Callers treat "" as "nothing fetched"; failures (bad URL, IO, non-2xx) all map to null in executeText.
+        return executeText {
+            val builder = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept-Language", "en-US,en;q=0.9")
+            if (includeCookies) {
+                val cookie = cookieProvider(url)?.takeIf { it.isNotBlank() }
+                if (cookie != null) {
+                    builder.header("Cookie", cookie)
+                    val csrf = Regex("""(?:^|;\s*)csrftoken=([^;]+)""").find(cookie)?.groupValues?.get(1)
+                    if (!csrf.isNullOrBlank()) {
+                        builder.header("x-csrftoken", csrf)
+                    }
                 }
             }
-        }
-        for ((k, v) in extraHeaders) {
-            builder.header(k, v)
-        }
-        return runCatching {
-            client.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) return@use ""
-                response.body?.string().orEmpty()
+            for ((k, v) in extraHeaders) {
+                builder.header(k, v)
             }
-        }.getOrDefault("")
+            builder.build()
+        }.orEmpty()
+    }
+
+    private fun readBoundedUtf8(source: BufferedSource, maxBytes: Long = MAX_TEXT_BYTES): String {
+        val buffer = okio.Buffer()
+        var total = 0L
+        while (total < maxBytes) {
+            val toRead = minOf(8192L, maxBytes - total)
+            val read = source.read(buffer, toRead)
+            if (read == -1L) break
+            total += read
+        }
+        return buffer.readUtf8()
     }
 
     private fun findMetaContents(html: String, propertyName: String): List<String> {
@@ -557,7 +1637,17 @@ class Tier1SocialExtractor(
         .replace("&quot;", "\"")
         .replace("&#x27;", "'")
 
-    private fun unescapeJsonUrl(value: String): String = value
+    private fun unescapeJsonUrl(value: String): String {
+        // Decode real JSON escapes (\uXXXX, \/) first; a raw quote would break out of the literal, so skip it.
+        val decoded = if ('\\' in value && '"' !in value) {
+            runCatching { JSONObject("{\"s\":\"$value\"}").getString("s") }.getOrNull()
+        } else {
+            null
+        }
+        return legacyUnescapeJsonUrl(decoded ?: value)
+    }
+
+    private fun legacyUnescapeJsonUrl(value: String): String = value
         .replace("""\\/""", "/")
         .replace("""\/""", "/")
         .replace("""\\u0026""", "&")
@@ -584,13 +1674,61 @@ class Tier1SocialExtractor(
 
     private companion object {
         const val MAX_PROFILE_MEDIA = 12
+        const val MAX_TEXT_BYTES = 2L * 1024L * 1024L
+        const val MAX_SJS_CHUNK_BYTES = 4L * 1024L * 1024L
+        const val MAX_SJS_SCAN_BYTES = 16L * 1024L * 1024L
         const val MOBILE_UA =
             "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        const val MOBILE_API_UA =
+            "Instagram 275.0.0.27.98 Android (33/13; 280dpi; 720x1423; Xiaomi; Redmi 7; onclite; qcom; en_US; 458229237)"
         const val CRAWLER_UA =
             "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+        const val GOOGLEBOT_UA =
+            "Googlebot/2.1 (+http://www.google.com/bot.html)"
+        const val YOUTUBE_VR_UA =
+            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        val YT_ID_REGEX = Regex("""^[A-Za-z0-9_-]{11}$""")
+        val YT_INITIAL_PLAYER_REGEX = Regex("""ytInitialPlayerResponse\s*=\s*(\{.+?\})\s*;""", RegexOption.DOT_MATCHES_ALL)
+        val TIKTOK_UNIVERSAL_DATA_REGEX = Regex(
+            """<script\b[^>]*id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>\s*(\{.+?\})\s*</script>""",
+            RegexOption.DOT_MATCHES_ALL,
+        )
+        const val IG_SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        val SIZE_TOKEN = Regex("""_[ps](\d+)x(\d+)""")
+        val CROPPED_STP_REGEX = Regex(
+            """(?:stp=(?:[^&]*_)?c\d|stp%3D(?:[^&%]*_)?c\d|/c\d+\.\d+\.\d+\.\d+[a-z]?/|[&_]c\d+\.\d+\.\d+\.\d+)""",
+            RegexOption.IGNORE_CASE,
+        )
+        val IG_RESIZE_SEG_REGEX = Regex("""/[sp]\d+x\d+/|/c\d+\.\d+\.\d+\.\d+[a-z]?/""", RegexOption.IGNORE_CASE)
+        val SCRIPT_END_BYTES = "</script>".encodeUtf8()
+        val SJS_SCRIPT_REGEX = Regex("""<script\b[^>]*\bdata-sjs[^>]*>(\{.+?\})</script>""", RegexOption.DOT_MATCHES_ALL)
 
+        val EMBED_HEADERS = mapOf(
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Cache-Control" to "max-age=0",
+            "Sec-Fetch-Dest" to "document",
+            "Sec-Fetch-Mode" to "navigate",
+            "Sec-Fetch-Site" to "none",
+            "Sec-Fetch-User" to "?1",
+            "Upgrade-Insecure-Requests" to "1",
+        )
+        val MOBILE_API_HEADERS = mapOf(
+            "x-ig-app-id" to "936619743392459",
+            "x-ig-app-locale" to "en_US",
+            "x-ig-device-locale" to "en_US",
+            "x-ig-mapped-locale" to "en_US",
+            "x-fb-http-engine" to "Liger",
+            "x-fb-client-ip" to "True",
+            "x-fb-server-cluster" to "True",
+            "Accept" to "*/*",
+        )
+
+        val SAFE_HANDLE_REGEX = Regex("^[A-Za-z0-9._-]{1,64}$")
+        val SAFE_SHORTCODE_REGEX = Regex("^[A-Za-z0-9_-]{1,11}$")
+        val IG_CDN_DOMAINS = listOf("fbcdn.net", "cdninstagram.com")
         val IG_POST_PATHS = setOf("p", "reel", "reels", "tv")
         val IG_RESERVED_PATHS = setOf(
             "p", "reel", "reels", "tv", "share", "stories", "explore", "accounts",

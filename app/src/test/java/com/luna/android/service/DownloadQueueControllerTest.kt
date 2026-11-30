@@ -137,6 +137,37 @@ class DownloadQueueControllerTest {
         assertArrayEquals(payload, File(fixture.dir, "wifi.bin").readBytes())
     }
 
+    @Test
+    fun resumeWithSingleIdRetriesFailedDownload() = withController { fixture ->
+        val payload = ByteArray(64 * 1024) { 5 }
+        val fail = java.util.concurrent.atomic.AtomicBoolean(true)
+        fixture.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "HEAD") {
+                    return MockResponse().setHeader("Accept-Ranges", "bytes").setHeader("Content-Length", payload.size)
+                }
+                if (fail.get()) return MockResponse().setResponseCode(404)
+                return MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Range", "bytes 0-${payload.lastIndex}/${payload.size}")
+                    .setBody(Buffer().write(payload))
+            }
+        }
+
+        val id = fixture.controller.enqueue(fixture.server.url("/retry.bin").toString(), fixture.dir, "retry.bin", maxSegments = 1)
+        withTimeout(10_000L) {
+            fixture.controller.state.first { snap -> snap.items.any { it.id == id && it.status == EngineStatus.FAILED } }
+        }
+
+        fail.set(false)
+        fixture.controller.resume(id, fixture.dir)
+
+        withTimeout(10_000L) {
+            fixture.controller.state.first { snap -> snap.items.any { it.id == id && it.status == EngineStatus.COMPLETED } }
+        }
+        assertArrayEquals(payload, File(fixture.dir, "retry.bin").readBytes())
+    }
+
     private fun withController(block: suspend (Fixture) -> Unit) {
         val dir = Files.createTempDirectory("luna-ctrl-test").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

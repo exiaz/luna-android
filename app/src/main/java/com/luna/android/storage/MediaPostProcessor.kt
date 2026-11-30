@@ -107,11 +107,14 @@ class MediaPostProcessor {
             file.inputStream().use { input ->
                 val header = ByteArray(12)
                 val read = input.read(header)
-                read >= 8 &&
-                    header[4] == 'f'.code.toByte() &&
+                if (read < 12) return@use false
+                val isFtyp = header[4] == 'f'.code.toByte() &&
                     header[5] == 't'.code.toByte() &&
                     header[6] == 'y'.code.toByte() &&
                     header[7] == 'p'.code.toByte()
+                if (!isFtyp) return@use false
+                val brand = String(header, 8, 4, Charsets.US_ASCII)
+                brand in MP4_FTYP_BRANDS
             }
         }.getOrDefault(false)
     }
@@ -129,6 +132,7 @@ class MediaPostProcessor {
     private companion object {
         val IMAGE_EXTS = setOf("webp", "jpg", "jpeg", "png", "heic", "avif", "bmp")
         val VIDEO_EXTS = setOf("mp4", "m4v", "mov", "3gp", "webm", "mkv")
-        val RENAME_TO_MP4_EXTS = setOf("m4v", "mov", "3gp", "bin")
+        val RENAME_TO_MP4_EXTS = setOf("m4v", "bin")
+        val MP4_FTYP_BRANDS = setOf("isom", "iso2", "mp41", "mp42", "avc1", "M4V ", "dash")
     }
 }

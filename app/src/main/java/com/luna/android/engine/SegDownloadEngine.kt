@@ -16,8 +16,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -39,8 +42,32 @@ class SegDownloadEngine(
     private val probe: HttpProbe = HttpProbe(client),
     private val bufferSizeBytes: Int = 256 * 1024,
     private val rateLimiter: TokenBucketRateLimiter? = null,
+    private val maxRetries: Int = 5,
+    private val retryBaseDelayMs: Long = 1_000L,
+    private val minSplitBytes: Long = 1024L * 1024L,
+    private val safeZoneBytes: Long = 512L * 1024L,
 ) {
     private val effectiveBufferSize = bufferSizeBytes.coerceIn(64 * 1024, 512 * 1024)
+
+    private class NonRetryableDownloadException(message: String) : IOException(message)
+
+    private class MutableSegment(
+        val segmentIndex: Int,
+        val startByte: Long,
+        @Volatile var endByte: Long,
+        @Volatile var currentOffset: Long,
+        @Volatile var safeZone: Long,
+        @Volatile var completed: Boolean,
+    ) {
+        fun toRecord(downloadId: String) = SegmentRecord(
+            downloadId = downloadId,
+            segmentIndex = segmentIndex,
+            startByte = startByte,
+            endByte = endByte,
+            currentOffset = currentOffset,
+            completed = completed,
+        )
+    }
 
     suspend fun download(
         id: String,
@@ -53,6 +80,14 @@ class SegDownloadEngine(
         val existing = store.getDownload(id)
         val existingSegments = store.getSegments(id)
         val result = probe.probe(url)
+        val urlFileName = result.finalUrl.toHttpUrl().pathSegments.lastOrNull()?.takeIf(String::isNotBlank)
+        val targetName = fileName ?: existing?.fileName ?: result.suggestedFileName ?: urlFileName ?: "download.bin"
+        if (result.contentType?.contains("text/html", ignoreCase = true) == true &&
+            targetName.substringAfterLast('.', "").lowercase() in MEDIA_EXTENSIONS
+        ) {
+            throw NonRetryableDownloadException("Link expired or login required (HTML response)")
+        }
+
         val now = System.currentTimeMillis()
         val record: DownloadRecord
         val segments: List<SegmentRecord>
@@ -61,7 +96,9 @@ class SegDownloadEngine(
             val etagChanged = existing.etag != null && result.etag != null && existing.etag != result.etag
             val modifiedChanged = existing.etag == null && existing.lastModified != null &&
                 result.lastModified != null && existing.lastModified != result.lastModified
-            if (etagChanged || modifiedChanged) {
+            val sizeChanged = existing.totalBytes > 0L && result.totalBytes > 0L &&
+                existing.totalBytes != result.totalBytes
+            if (etagChanged || modifiedChanged || sizeChanged) {
                 val expired = existing.copy(
                     status = EngineStatus.LINK_EXPIRED, errorMessage = "Link expired", updatedAtMs = now,
                 )
@@ -86,7 +123,6 @@ class SegDownloadEngine(
             if (!destinationDir.mkdirs() && !destinationDir.isDirectory) {
                 throw IOException("Cannot create download directory")
             }
-            val urlFileName = result.finalUrl.toHttpUrl().pathSegments.lastOrNull()?.takeIf(String::isNotBlank)
             val finalFile = uniqueFile(destinationDir, fileName ?: result.suggestedFileName ?: urlFileName ?: "download.bin")
             val partFile = File(destinationDir, "${finalFile.name}.lpart")
             segments = SegmentPlanner.planSegments(result.totalBytes, result.supportsRange, maxSegments).map {
@@ -105,6 +141,22 @@ class SegDownloadEngine(
         val active = AtomicInteger()
         val startedAt = System.nanoTime()
         val lastEmit = AtomicLong(startedAt)
+        val splitLock = Any()
+        val persistenceMutex = Mutex()
+        val mutableSegments = segments.map {
+            MutableSegment(
+                segmentIndex = it.segmentIndex,
+                startByte = it.startByte,
+                endByte = it.endByte,
+                currentOffset = it.currentOffset,
+                safeZone = it.currentOffset - 1L,
+                completed = it.completed,
+            )
+        }.toMutableList()
+        val nextSegmentIndex = AtomicInteger((mutableSegments.maxOfOrNull { it.segmentIndex } ?: -1) + 1)
+        val totalSegmentsCount = AtomicInteger(mutableSegments.size)
+        val maxTotalSegments = if (record.supportsRange) maxOf(mutableSegments.size, maxSegments * 2) else mutableSegments.size
+
         try {
             RandomAccessFile(partFile, "rw").use { raf ->
                 raf.channel.use { channel ->
@@ -114,21 +166,34 @@ class SegDownloadEngine(
                         raf.setLength(0L)
                     }
                     coroutineScope {
-                        segments.filterNot { it.completed }.map { segment ->
+                        val initialPending = synchronized(splitLock) { mutableSegments.filterNot { it.completed } }
+                        initialPending.map { initialSegment ->
                             async {
-                                active.incrementAndGet()
-                                try {
-                                    transfer(record, result.finalUrl, segment, channel, downloaded) {
-                                        val time = System.nanoTime()
-                                        val previous = lastEmit.get()
-                                        if (time - previous >= 250_000_000 && lastEmit.compareAndSet(previous, time)) {
-                                            val bytes = downloaded.get()
-                                            val speed = ((bytes - record.downloadedBytes) * 1e9 / (time - startedAt)).toLong()
-                                            onProgress(record.toProgress(bytes, speed, active.get()))
+                                var currentSeg: MutableSegment? = initialSegment
+                                while (currentSeg != null) {
+                                    active.incrementAndGet()
+                                    try {
+                                        transfer(record, result.finalUrl, currentSeg, channel, downloaded, splitLock, persistenceMutex, mutableSegments, active) {
+                                            val time = System.nanoTime()
+                                            val previous = lastEmit.get()
+                                            if (time - previous >= 250_000_000 && lastEmit.compareAndSet(previous, time)) {
+                                                val bytes = downloaded.get()
+                                                val speed = ((bytes - record.downloadedBytes) * 1e9 / (time - startedAt)).toLong()
+                                                onProgress(record.toProgress(bytes, speed, active.get(), totalSegmentsCount.get()))
+                                            }
                                         }
+                                    } finally {
+                                        active.decrementAndGet()
                                     }
-                                } finally {
-                                    active.decrementAndGet()
+                                    currentSeg = tryStealWork(
+                                        record,
+                                        mutableSegments,
+                                        splitLock,
+                                        persistenceMutex,
+                                        totalSegmentsCount,
+                                        maxTotalSegments,
+                                        nextSegmentIndex,
+                                    )
                                 }
                             }
                         }.awaitAll()
@@ -141,6 +206,7 @@ class SegDownloadEngine(
             val paused = failure is CancellationException || !currentCoroutineContext().isActive
             val stopped = record.copy(
                 downloadedBytes = downloaded.get(),
+                segmentCount = totalSegmentsCount.get(),
                 status = if (paused) EngineStatus.PAUSED else EngineStatus.FAILED,
                 errorMessage = if (paused) null else failure.message,
                 updatedAtMs = System.currentTimeMillis(),
@@ -155,6 +221,7 @@ class SegDownloadEngine(
 
         val completed = record.copy(
             downloadedBytes = downloaded.get(),
+            segmentCount = totalSegmentsCount.get(),
             status = EngineStatus.COMPLETED,
             updatedAtMs = System.currentTimeMillis(),
         )
@@ -165,25 +232,81 @@ class SegDownloadEngine(
         completed
     }
 
+    private suspend fun tryStealWork(
+        record: DownloadRecord,
+        mutableSegments: MutableList<MutableSegment>,
+        splitLock: Any,
+        persistenceMutex: Mutex,
+        totalSegmentsCount: AtomicInteger,
+        maxTotalSegments: Int,
+        nextSegmentIndex: AtomicInteger,
+    ): MutableSegment? {
+        if (!record.supportsRange || totalSegmentsCount.get() >= maxTotalSegments) return null
+        return persistenceMutex.withLock {
+            var candidateRef: MutableSegment? = null
+            var oldEnd = 0L
+            val pair = synchronized(splitLock) {
+                if (totalSegmentsCount.get() >= maxTotalSegments) return@synchronized null
+                val candidate = mutableSegments
+                    .filter { !it.completed && it.endByte > 0L }
+                    .maxByOrNull { seg ->
+                        val baseSafe = maxOf(seg.safeZone, seg.currentOffset - 1L)
+                        seg.endByte - baseSafe
+                    } ?: return@synchronized null
+                val baseSafe = maxOf(candidate.safeZone, candidate.currentOffset - 1L)
+                val delta = candidate.endByte - baseSafe
+                val half = delta / 2L
+                if (half < minSplitBytes) return@synchronized null
+                val newEnd = baseSafe + half
+                if (newEnd + 1L > candidate.endByte) return@synchronized null
+                oldEnd = candidate.endByte
+                candidateRef = candidate
+                candidate.endByte = newEnd
+                val stolen = MutableSegment(
+                    segmentIndex = nextSegmentIndex.getAndIncrement(),
+                    startByte = newEnd + 1L,
+                    endByte = oldEnd,
+                    currentOffset = newEnd + 1L,
+                    safeZone = newEnd,
+                    completed = false,
+                )
+                mutableSegments.add(stolen)
+                totalSegmentsCount.incrementAndGet()
+                Triple(candidate.toRecord(record.id), stolen.toRecord(record.id), stolen)
+            } ?: return@withLock null
+
+            try {
+                store.upsertSegments(listOf(pair.first, pair.second))
+            } catch (failure: Throwable) {
+                synchronized(splitLock) {
+                    candidateRef?.endByte = oldEnd
+                    mutableSegments.remove(pair.third)
+                    totalSegmentsCount.decrementAndGet()
+                }
+                throw failure
+            }
+            pair.third
+        }
+    }
+
     private suspend fun transfer(
         record: DownloadRecord,
         url: String,
-        segment: SegmentRecord,
+        segment: MutableSegment,
         channel: FileChannel,
         downloaded: AtomicLong,
+        splitLock: Any,
+        persistenceMutex: Mutex,
+        mutableSegments: List<MutableSegment>,
+        activeWorkers: AtomicInteger,
         emitProgress: () -> Unit,
     ) {
-        val ranged = record.supportsRange && segment.endByte >= segment.currentOffset
-        if (record.supportsRange && !ranged) {
-            store.updateSegmentProgress(segment.copy(completed = true))
-            return
-        }
-        var writePos = if (ranged) segment.currentOffset else 0L
-        val endExclusive = if (ranged) segment.endByte + 1L else record.totalBytes
+        var writePos = if (record.supportsRange) segment.currentOffset else 0L
         val buffer = ByteArray(effectiveBufferSize)
         val bytes = ByteBuffer.wrap(buffer)
         var buffered = 0
         var finished = false
+        var sequentialFallback = false
 
         suspend fun checkpoint(completed: Boolean = false) {
             if (buffered > 0) {
@@ -196,51 +319,151 @@ class SegDownloadEngine(
                 buffered = 0
                 downloaded.addAndGet(writePos - start)
             }
-            store.updateSegmentProgress(segment.copy(currentOffset = writePos, completed = completed))
+            persistenceMutex.withLock {
+                val segRecord = synchronized(splitLock) {
+                    segment.currentOffset = writePos
+                    if (completed) segment.completed = true
+                    segment.toRecord(record.id)
+                }
+                store.updateSegmentProgress(segRecord)
+            }
         }
 
-        if (!ranged) store.updateSegmentProgress(segment.copy(currentOffset = writePos))
-        val request = Request.Builder().url(url).header("Accept-Encoding", "identity")
-        if (ranged) request.header("Range", "bytes=$writePos-${segment.endByte}")
-        try {
-            client.newCall(request.build()).useResponse { response ->
-                val expectedCode = if (ranged) 206 else 200
-                if (response.code != expectedCode) throw IOException("Unexpected HTTP ${response.code}, expected $expectedCode")
-                if (ranged) {
-                    val range = CONTENT_RANGE.matchEntire(response.header("Content-Range").orEmpty())
-                    if (range?.groupValues?.get(1)?.toLongOrNull() != writePos) {
-                        throw IOException("Invalid download Content-Range start")
-                    }
+        val initialSegEnd = synchronized(splitLock) { segment.endByte }
+        if (record.supportsRange && writePos > initialSegEnd) {
+            synchronized(splitLock) {
+                segment.completed = true
+                segment.currentOffset = writePos
+            }
+            store.updateSegmentProgress(segment.toRecord(record.id))
+            return
+        }
+        if (!record.supportsRange) {
+            store.updateSegmentProgress(segment.toRecord(record.id))
+        }
+
+        val attempts = maxRetries.coerceAtLeast(1)
+        for (attempt in 1..attempts) {
+            currentCoroutineContext().ensureActive()
+            val segEnd = synchronized(splitLock) { segment.endByte }
+            val ranged = record.supportsRange && !sequentialFallback && segEnd >= writePos
+            if (record.supportsRange && !sequentialFallback && writePos > segEnd) {
+                synchronized(splitLock) {
+                    segment.completed = true
+                    segment.currentOffset = writePos
                 }
-                val source = response.body?.source() ?: throw IOException("Missing download body")
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val read = source.read(buffer, buffered, buffer.size - buffered)
-                    if (read == -1) break
-                    if (read > 0) rateLimiter?.acquire(read)
-                    if (endExclusive >= 0L && buffered.toLong() + read > endExclusive - writePos) {
-                        throw IOException("Download exceeded expected length")
+                store.updateSegmentProgress(segment.toRecord(record.id))
+                return
+            }
+            if (!ranged && writePos != 0L) {
+                // Non-ranged retry restarts from byte 0; discard what the failed attempt counted.
+                downloaded.addAndGet(-writePos)
+                writePos = 0L
+                buffered = 0
+                bytes.clear()
+                synchronized(splitLock) { segment.currentOffset = 0L }
+            }
+
+            val request = Request.Builder().url(url).header("Accept-Encoding", "identity")
+            if (ranged) {
+                request.header("Range", "bytes=$writePos-$segEnd")
+                val ifRange = record.etag?.takeIf { it.isNotBlank() } ?: record.lastModified?.takeIf { it.isNotBlank() }
+                if (ifRange != null) {
+                    request.header("If-Range", ifRange)
+                }
+            }
+
+            try {
+                client.newCall(request.build()).useResponse { response ->
+                    val singleSegmentOnly = synchronized(splitLock) { mutableSegments.size == 1 }
+                    val allowSingle200 = ranged && writePos == 0L && activeWorkers.get() == 1 && singleSegmentOnly && response.code == 200
+                    if (allowSingle200) {
+                        sequentialFallback = true
+                    } else {
+                        val expectedCode = if (ranged) 206 else 200
+                        if (response.code != expectedCode) {
+                            val msg = "Unexpected HTTP ${response.code}, expected $expectedCode"
+                            if (response.code in NON_RETRYABLE_HTTP_CODES) {
+                                throw NonRetryableDownloadException(msg)
+                            }
+                            throw IOException(msg)
+                        }
+                        if (ranged) {
+                            val parsed = parseContentRange(response.header("Content-Range"))
+                            if (parsed == null || parsed.start != writePos || parsed.end < writePos) {
+                                throw NonRetryableDownloadException("Invalid download Content-Range start")
+                            }
+                            if (record.totalBytes > 0L && parsed.total != null && parsed.total != record.totalBytes) {
+                                throw NonRetryableDownloadException("Invalid download Content-Range total")
+                            }
+                            val responseEtag = response.header("ETag")
+                            if (record.etag != null && responseEtag != null && record.etag != responseEtag) {
+                                throw NonRetryableDownloadException("Download ETag changed during transfer")
+                            }
+                        }
                     }
-                    buffered += read
-                    if (buffered == buffer.size) {
+
+                    val source = response.body?.source() ?: throw IOException("Missing download body")
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val currentEndExclusive = synchronized(splitLock) {
+                            val end = segment.endByte
+                            if (record.supportsRange && !sequentialFallback && end >= 0L) {
+                                val targetSafe = minOf(end, writePos + buffered + safeZoneBytes)
+                                if (targetSafe > segment.safeZone) segment.safeZone = targetSafe
+                                end + 1L
+                            } else {
+                                record.totalBytes
+                            }
+                        }
+                        val remainingAllowed = if (currentEndExclusive >= 0L) {
+                            (currentEndExclusive - (writePos + buffered)).coerceAtLeast(0L)
+                        } else {
+                            Long.MAX_VALUE
+                        }
+                        if (remainingAllowed == 0L) break
+
+                        val maxToRead = minOf((buffer.size - buffered).toLong(), remainingAllowed).toInt()
+                        val read = source.read(buffer, buffered, maxToRead)
+                        if (read == -1) break
+                        if (read > 0) rateLimiter?.acquire(read)
+                        buffered += read
+                        if (buffered == buffer.size) {
+                            checkpoint()
+                            emitProgress()
+                        }
+                    }
+
+                    val finalEndExclusive = synchronized(splitLock) {
+                        if (record.supportsRange && !sequentialFallback && segment.endByte >= 0L) {
+                            segment.endByte + 1L
+                        } else {
+                            record.totalBytes
+                        }
+                    }
+                    if (finalEndExclusive >= 0L && writePos + buffered < finalEndExclusive) {
                         checkpoint()
-                        emitProgress()
+                        throw IOException("Download ended before expected length")
                     }
+                    finished = true
+                    checkpoint(completed = true)
+                    emitProgress()
                 }
-                if (endExclusive >= 0L && writePos + buffered != endExclusive) {
-                    checkpoint()
-                    throw IOException("Download ended before expected length")
+                return
+            } catch (failure: Exception) {
+                if (failure is CancellationException || !currentCoroutineContext().isActive) {
+                    withContext(NonCancellable) { checkpoint(completed = finished) }
+                    currentCoroutineContext().ensureActive()
+                    throw failure
                 }
-                finished = true
-                checkpoint(completed = true)
-                emitProgress()
+                if (failure is NonRetryableDownloadException || attempt >= attempts) {
+                    withContext(NonCancellable) { checkpoint(completed = finished) }
+                    throw failure
+                }
+                withContext(NonCancellable) { checkpoint(completed = false) }
+                val delayMs = minOf(retryBaseDelayMs shl (attempt - 1), 10_000L)
+                delay(delayMs)
             }
-        } catch (failure: Exception) {
-            if (failure is CancellationException || !currentCoroutineContext().isActive) {
-                withContext(NonCancellable) { checkpoint(completed = finished) }
-                currentCoroutineContext().ensureActive()
-            }
-            throw failure
         }
     }
 
@@ -253,7 +476,8 @@ class SegDownloadEngine(
         val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
         var candidate = File(directory, name)
         var suffix = 1
-        while (candidate.exists() || File(directory, "${candidate.name}.lpart").exists()) {
+        // createNewFile on the .lpart reserves the name atomically.
+        while (candidate.exists() || !File(directory, "${candidate.name}.lpart").createNewFile()) {
             candidate = File(directory, "${name.substring(0, dot)} (${suffix++})${name.substring(dot)}")
         }
         return candidate
@@ -263,5 +487,11 @@ class SegDownloadEngine(
         bytes: Long = downloadedBytes,
         speed: Long = 0L,
         active: Int = 0,
+        segments: Int = segmentCount,
     ) = DownloadProgress(id, status, bytes, totalBytes, speed, active, errorMessage)
+
+    private companion object {
+        val MEDIA_EXTENSIONS = setOf("mp4", "jpg", "jpeg", "png", "webp", "webm", "m4v", "mov", "mp3", "m4a")
+        val NON_RETRYABLE_HTTP_CODES = setOf(401, 403, 404, 410, 416)
+    }
 }

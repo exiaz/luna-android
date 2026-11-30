@@ -27,8 +27,10 @@ android {
         applicationId = "com.luna.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.4.1"
+        versionCode = 6
+        versionName = "0.4.5"
+
+        resourceConfigurations += listOf("en", "in", "id")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -77,6 +79,11 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/*.version"
+            excludes += "/META-INF/*.kotlin_module"
+            excludes += "/DebugProbesKt.bin"
+            excludes += "/kotlin-tooling-metadata.json"
+            excludes += "/kotlin/**.kotlin_builtins"
         }
     }
 
@@ -105,7 +112,6 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
-    implementation(libs.androidx.material.icons.extended)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.room.runtime)
@@ -116,5 +122,19 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation("org.json:json:20240303")
     debugImplementation(libs.androidx.ui.tooling)
+}
+
+// Every assemble<Variant> also drops a named APK in <root>/dist/<variant>/ for easy access.
+androidComponents.onVariants { variant ->
+    val cap = variant.name.replaceFirstChar { it.uppercase() }
+    val apkDir = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK)
+    val versionName = android.defaultConfig.versionName
+    val copyTask = tasks.register<Copy>("copy${cap}ApkToDist") {
+        from(apkDir) { include("*.apk") }
+        into(rootProject.layout.projectDirectory.dir("dist/${variant.name}"))
+        rename { "luna-${variant.name}-$versionName.apk" }
+    }
+    tasks.matching { it.name == "assemble$cap" }.configureEach { finalizedBy(copyTask) }
 }

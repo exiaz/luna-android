@@ -24,3 +24,6 @@ google-services.json
 # Design screenshots (kept local)
 design/*.png
 design/**/*.png
+
+# Built APKs copied by app/build.gradle.kts (copy*ApkToDist)
+dist/

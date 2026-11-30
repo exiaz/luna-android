@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import android.webkit.MimeTypeMap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -23,23 +25,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.luna.android.AppContainer
 import com.luna.android.engine.EngineStatus
+import com.luna.android.extractor.ExtractedMedia
+import com.luna.android.extractor.SocialPlatform
+import com.luna.android.extractor.UrlExtractor
 import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.service.DownloadForegroundService
 import com.luna.android.service.TrackedDownload
 import com.luna.android.ui.components.AddUrlDialog
 import com.luna.android.ui.components.LunaBottomNav
+import com.luna.android.ui.components.PostMediaPickerDialog
 import com.luna.android.ui.components.WebViewSnifferDialog
+import java.io.File
 import com.luna.android.ui.model.DownloadItem
 import com.luna.android.ui.model.DownloadStatus
 import com.luna.android.ui.model.LunaStateHolder
@@ -59,6 +68,8 @@ import kotlinx.coroutines.launch
 fun LunaApp(
     appContainer: AppContainer? = null,
     stateHolder: LunaStateHolder = remember { LunaStateHolder() },
+    initialGrabUrl: String? = null,
+    onConsumeGrabUrl: () -> Unit = {},
 ) {
     val colors = LunaTheme.colors
     val context = LocalContext.current
@@ -68,7 +79,7 @@ fun LunaApp(
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasNotificationPermission = granted || checkNotificationPermission(context)
     }
-    var liveFilter by remember { mutableStateOf(QueueFilter.ALL) }
+    var liveFilter by rememberSaveable { mutableStateOf(QueueFilter.ALL) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -121,7 +132,7 @@ fun LunaApp(
         val backgroundClipboardMonitor by appContainer.backgroundClipboardMonitor.collectAsStateWithLifecycle()
         val photoFormat by appContainer.photoFormat.collectAsStateWithLifecycle()
         stateHolder.uiState.copy(
-            items = snapshot.items.map { it.toUiItem() },
+            items = remember(snapshot.items) { snapshot.items.map { it.toUiItem() } },
             selectedFilter = liveFilter,
             speedLimitEnabled = speedLimitEnabled,
             wifiOnly = wifiOnly,
@@ -131,9 +142,11 @@ fun LunaApp(
         )
     }
 
-    var selectedTab by remember { mutableStateOf(LunaTab.HOME) }
-    var showAddUrlDialog by remember { mutableStateOf(false) }
-    var showSnifferDialog by remember { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableStateOf(LunaTab.HOME) }
+    BackHandler(enabled = selectedTab != LunaTab.HOME) { selectedTab = LunaTab.HOME }
+    var showAddUrlDialog by rememberSaveable { mutableStateOf(false) }
+    var showSnifferDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingPickerMedia by remember { mutableStateOf<List<ExtractedMedia>>(emptyList()) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -141,6 +154,36 @@ fun LunaApp(
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    fun openDownloadedItem(item: DownloadItem) {
+        val path = item.localFilePath
+        if (path.isNullOrBlank()) {
+            showInfo("${item.name} tersimpan di ${item.savedFolder}")
+            return
+        }
+        val file = File(path)
+        if (!file.exists()) {
+            showInfo("File tidak ditemukan: ${item.name}")
+            return
+        }
+        val ext = file.extension.lowercase(Locale.ROOT)
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: when (item.category) {
+            MediaCategory.VIDEO -> "video/*"
+            MediaCategory.PHOTO -> "image/*"
+            else -> "*/*"
+        }
+        val opened = runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.isSuccess
+        if (!opened) {
+            showInfo("Tidak ada aplikasi untuk membuka ${item.name}")
         }
     }
 
@@ -152,11 +195,29 @@ fun LunaApp(
             ) {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            DownloadForegroundService.enqueue(context, url)
-            selectedTab = LunaTab.LIVE
+            if (FlavorCapabilities.supportsSocialCapture &&
+                UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT
+            ) {
+                showInfo("Mengambil media HD...")
+                scope.launch {
+                    val extracted = runCatching { appContainer.socialExtractor.extract(url) }
+                        .getOrDefault(emptyList())
+                    when {
+                        extracted.isEmpty() -> {
+                            showInfo("Gagal mengambil media publik. Coba buka lewat Peramban Media.")
+                        }
+                        else -> {
+                            pendingPickerMedia = extracted
+                        }
+                    }
+                }
+            } else {
+                DownloadForegroundService.enqueue(context, url)
+                selectedTab = LunaTab.LIVE
+            }
         } else if (stateHolder.addUrl(url)) {
             selectedTab = LunaTab.LIVE
-            showInfo("Ditambahkan ke antrean (M0 UI preview)")
+            showInfo("Ditambahkan ke antrean ")
         }
     }
 
@@ -172,6 +233,12 @@ fun LunaApp(
         } else {
             stateHolder.addUrl(url)
         }
+    }
+
+    LaunchedEffect(initialGrabUrl) {
+        val url = initialGrabUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        onConsumeGrabUrl()
+        startUrlDownload(url)
     }
 
     fun togglePauseAll() {
@@ -212,18 +279,19 @@ fun LunaApp(
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = colors.panel,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        bottomBar = {
-            LunaBottomNav(
-                selectedTab = selectedTab,
-                activeCount = uiState.activeCount,
-                onSelectTab = { selectedTab = it },
-            )
-        },
-    ) { innerPadding ->
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = colors.panel,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                LunaBottomNav(
+                    selectedTab = selectedTab,
+                    activeCount = uiState.activeCount,
+                    onSelectTab = { selectedTab = it },
+                )
+            },
+        ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -257,16 +325,13 @@ fun LunaApp(
                     onToggleSpeedLimit = ::toggleSpeedLimit,
                     onTogglePauseAll = ::togglePauseAll,
                     onOpenAddUrl = { showAddUrlDialog = true },
-                    onOpenCompletedItem = { item ->
-                        showInfo("${item.name} tersimpan di ${item.savedFolder}")
-                    },
+                    onOpenCompletedItem = ::openDownloadedItem,
                 )
 
                 LunaTab.FILES -> FilesScreen(
                     uiState = uiState,
-                    onOpenItem = { item ->
-                        showInfo("${item.name} · ${item.savedFolder}")
-                    },
+                    onOpenItem = ::openDownloadedItem,
+                    onOpenAddUrl = { showAddUrlDialog = true },
                 )
 
                 LunaTab.SETTINGS -> SettingsScreen(
@@ -317,6 +382,9 @@ fun LunaApp(
                 showSnifferDialog = false
                 startUrlDownload(publicUrl)
             },
+            onInspectPostUrl = appContainer?.let { container ->
+                { url -> container.socialExtractor.extract(url) }
+            },
             onDismiss = { showSnifferDialog = false },
             onDownloadDetected = { mediaUrl, fileName ->
                 enqueueFromSniffer(mediaUrl, fileName)
@@ -326,6 +394,21 @@ fun LunaApp(
                 selectedTab = LunaTab.LIVE
             },
         )
+    }
+
+    if (pendingPickerMedia.isNotEmpty()) {
+        PostMediaPickerDialog(
+            items = pendingPickerMedia,
+            onDismiss = { pendingPickerMedia = emptyList() },
+            onConfirm = { chosen ->
+                chosen.forEach { media ->
+                    DownloadForegroundService.enqueue(context, media.url, media.fileName)
+                }
+                pendingPickerMedia = emptyList()
+                selectedTab = LunaTab.LIVE
+            },
+        )
+    }
     }
 }
 
@@ -340,7 +423,7 @@ private fun TrackedDownload.toUiItem(): DownloadItem {
         runCatching { URI(url).path.trimEnd('/').substringAfterLast('/') }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: "Download"
+            ?: "Unduhan"
     }
     val lower = name.lowercase(Locale.ROOT)
     val category = when {
@@ -360,9 +443,9 @@ private fun TrackedDownload.toUiItem(): DownloadItem {
     }
     val progress = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
     val eta = when {
-        uiStatus == DownloadStatus.PAUSED -> "Paused"
-        uiStatus == DownloadStatus.COMPLETED -> "Done"
-        uiStatus == DownloadStatus.FAILED -> errorMessage ?: "Failed"
+        uiStatus == DownloadStatus.PAUSED -> "Dijeda"
+        uiStatus == DownloadStatus.COMPLETED -> "Selesai"
+        uiStatus == DownloadStatus.FAILED -> errorMessage ?: "Gagal"
         speedBytesPerSec > 0L && totalBytes > downloadedBytes -> {
             val secs = (totalBytes - downloadedBytes) / speedBytesPerSec
             String.format(Locale.US, "%02d:%02d", secs / 60, secs % 60)
@@ -387,5 +470,6 @@ private fun TrackedDownload.toUiItem(): DownloadItem {
         segments = segmentCount.coerceAtLeast(1),
         progress = progress,
         savedFolder = folder,
+        localFilePath = finalFilePath.takeIf { it.isNotBlank() },
     )
 }

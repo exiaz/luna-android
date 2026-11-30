@@ -3,7 +3,7 @@
 -keepattributes *Annotation*
 -keep @androidx.room.Entity class * { *; }
 -keep @androidx.room.Dao interface * { *; }
--keep class com.luna.android.data.db.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
 
 -keep class com.luna.android.**.WifiResumeWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);

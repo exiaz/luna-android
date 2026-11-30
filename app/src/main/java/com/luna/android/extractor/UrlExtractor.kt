@@ -6,6 +6,7 @@ import java.util.Locale
 enum class SocialPlatform {
     INSTAGRAM,
     TIKTOK,
+    YOUTUBE,
     X,
     THREADS,
     PINTEREST,
@@ -32,9 +33,12 @@ object UrlExtractor {
         return when {
             host == "instagram.com" || host.endsWith(".instagram.com") || host == "instagr.am" ->
                 SocialPlatform.INSTAGRAM
-            host == "tiktok.com" || host.endsWith(".tiktok.com") || host == "vt.tiktok.com" ->
+            host == "tiktok.com" || host.endsWith(".tiktok.com") ||
+                host == "vt.tiktok.com" || host == "vm.tiktok.com" ->
                 SocialPlatform.TIKTOK
-            host == "x.com" || host == "twitter.com" || host.endsWith(".twitter.com") || host == "t.co" ->
+            host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be" ->
+                SocialPlatform.YOUTUBE
+            host == "x.com" || host == "mobile.x.com" || host == "twitter.com" || host.endsWith(".twitter.com") || host == "t.co" ->
                 SocialPlatform.X
             host == "threads.net" || host.endsWith(".threads.net") || host == "threads.com" ->
                 SocialPlatform.THREADS
@@ -57,10 +61,23 @@ object UrlExtractor {
         if (segments.isEmpty()) return false
         val first = segments.first().lowercase(Locale.ROOT)
         return when (platform) {
-            SocialPlatform.INSTAGRAM -> first !in NON_GRABBABLE_IG_ROOTS
+            // /reels/ alone is the feed; /reels/<code>/ is a post.
+            SocialPlatform.INSTAGRAM -> if (first == "reels") segments.size >= 2 else first !in NON_GRABBABLE_IG_ROOTS
             SocialPlatform.X -> first !in NON_GRABBABLE_X_ROOTS
             SocialPlatform.TIKTOK -> first !in NON_GRABBABLE_TIKTOK_ROOTS
+            SocialPlatform.YOUTUBE -> isGrabbableYouTubeUri(uri, segments)
             else -> true
+        }
+    }
+
+    private fun isGrabbableYouTubeUri(uri: URI, segments: List<String>): Boolean {
+        val host = uri.host.orEmpty().lowercase(Locale.ROOT).removePrefix("www.").removePrefix("m.")
+        if (host == "youtu.be") return segments.firstOrNull()?.isNotBlank() == true
+        val first = segments.firstOrNull()?.lowercase(Locale.ROOT) ?: return false
+        return when (first) {
+            "watch" -> uri.rawQuery?.split('&')?.any { it.startsWith("v=") && it.length > 2 } == true
+            "shorts", "live", "embed" -> segments.getOrNull(1)?.isNotBlank() == true
+            else -> false
         }
     }
 

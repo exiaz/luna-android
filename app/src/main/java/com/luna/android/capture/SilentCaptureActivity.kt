@@ -5,7 +5,10 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
+import com.luna.android.MainActivity
+import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
+import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.service.DownloadForegroundService
 
 class SilentCaptureActivity : Activity() {
@@ -26,8 +29,7 @@ class SilentCaptureActivity : Activity() {
             val text = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
             val url = UrlExtractor.extractFirstHttpUrl(text)
             if (url != null) {
-                DownloadForegroundService.enqueue(this, url)
-                Toast.makeText(this, "Luna: mengunduh dari clipboard", Toast.LENGTH_SHORT).show()
+                dispatchCapturedUrl(url, "Luna: mengunduh dari clipboard")
             } else {
                 Toast.makeText(this, "Luna: tidak ada URL di clipboard", Toast.LENGTH_SHORT).show()
             }
@@ -45,12 +47,26 @@ class SilentCaptureActivity : Activity() {
         }
         val url = UrlExtractor.extractFirstHttpUrl(raw)
         if (url != null) {
-            DownloadForegroundService.enqueue(this, url)
-            Toast.makeText(this, "Luna: unduhan dimulai di background", Toast.LENGTH_SHORT).show()
+            dispatchCapturedUrl(url, "Luna: unduhan dimulai di background")
         } else {
             Toast.makeText(this, "Luna: link tidak ditemukan", Toast.LENGTH_SHORT).show()
         }
         finish()
+    }
+
+    private fun dispatchCapturedUrl(url: String, directToast: String) {
+        if (FlavorCapabilities.supportsSocialCapture &&
+            UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT
+        ) {
+            val openPickerIntent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra(MainActivity.EXTRA_GRAB_URL, url)
+            }
+            startActivity(openPickerIntent)
+        } else {
+            DownloadForegroundService.enqueue(this, url)
+            Toast.makeText(this, directToast, Toast.LENGTH_SHORT).show()
+        }
     }
 
     companion object {
