@@ -47,6 +47,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -120,24 +128,26 @@ fun LunaProgressBar(
     endColor: Color = LunaTheme.colors.accent,
 ) {
     val clamped = progress.coerceIn(0f, 1f)
+    // Drawn, not laid out: a progress tick only redraws this box.
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
             .clip(CircleShape)
-            .background(LunaTheme.colors.tile),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(clamped)
-                .height(height)
-                .clip(CircleShape)
-                .then(
-                    if (startColor == endColor) Modifier.background(endColor)
-                    else Modifier.background(Brush.horizontalGradient(listOf(startColor, endColor)))
-                ),
-        )
-    }
+            .background(LunaTheme.colors.tile)
+            .drawBehind {
+                val w = size.width * clamped
+                if (w <= 0f) return@drawBehind
+                if (startColor == endColor) {
+                    drawRect(endColor, size = Size(w, size.height))
+                } else {
+                    drawRect(
+                        Brush.horizontalGradient(listOf(startColor, endColor), endX = w),
+                        size = Size(w, size.height),
+                    )
+                }
+            },
+    )
 }
 
 @Composable
@@ -166,6 +176,7 @@ fun LunaStatusPill(
     }
 }
 
+/** Speed strip: a normal card above the list (never floating over rows). */
 @Composable
 fun LiveControlBar(
     totalSpeedBytesPerSec: Long,
@@ -182,79 +193,113 @@ fun LiveControlBar(
     val colors = LunaTheme.colors
     val hasActive = activeCount > 0
 
-    GlassPill(modifier = modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
-            Text(
-                text = "${formatSpeedMb(totalSpeedBytesPerSec)} MB/s",
-                style = LunaTypography.CardTitle.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-                color = colors.accent,
-            )
-            Text(
-                text = "$activeCount active · $totalSegments segments",
-                style = LunaTypography.Meta.copy(fontFeatureSettings = "tnum"),
-                color = colors.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
+    LunaCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+    ) {
         Row(
-            modifier = Modifier.padding(end = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ControlChipButton(
-                label = if (speedLimitEnabled) "Limit: $speedLimitLabel" else "Limit: Off",
-                active = false,
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = buildAnnotatedString {
+                        append(formatSpeedMb(totalSpeedBytesPerSec))
+                        withStyle(
+                            SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.muted),
+                        ) { append(" MB/s") }
+                    },
+                    style = LunaTypography.CardTitle.copy(
+                        fontSize = 22.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.accent,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "$activeCount active · $totalSegments ${if (totalSegments == 1) "segment" else "segments"}",
+                    style = LunaTypography.Meta,
+                    color = colors.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            ControlButton(
+                label = if (speedLimitEnabled) speedLimitLabel else "Limit",
+                description = if (speedLimitEnabled) "Speed limit on, $speedLimitLabel" else "Speed limit off",
+                highlighted = speedLimitEnabled,
                 onClick = onToggleSpeedLimit,
             )
             // Nothing to pause or resume: hide the button instead of offering a no-op.
             if (hasActive || pausedCount > 0) {
-                ControlChipButton(
-                    label = if (hasActive) "Pause All" else "Resume All",
-                    active = true,
+                ControlButton(
+                    label = if (hasActive) "Pause all" else "Resume all",
+                    description = if (hasActive) "Pause all downloads" else "Resume all downloads",
+                    primary = true,
                     onClick = onTogglePauseAll,
                 )
             }
-            ControlChipButton(
-                label = "Add",
-                active = false,
+            ControlButton(
+                icon = Icons.Rounded.Add,
+                description = "Add link",
                 onClick = onAddUrl,
             )
         }
     }
 }
 
+/** 40dp visual button inside a 48dp touch target. */
 @Composable
-private fun ControlChipButton(
-    label: String,
-    active: Boolean,
+private fun ControlButton(
+    description: String,
     onClick: () -> Unit,
+    label: String? = null,
+    icon: ImageVector? = null,
+    primary: Boolean = false,
+    highlighted: Boolean = false,
 ) {
     val colors = LunaTheme.colors
-    val bg = if (active) colors.accent else colors.tile
-    val fg = if (active) colors.onAccent else colors.text
+    val bg = when {
+        primary -> colors.accent
+        highlighted -> colors.accentSoft
+        else -> colors.tile
+    }
+    val fg = when {
+        primary -> colors.onAccent
+        highlighted -> colors.accent
+        else -> colors.text
+    }
     Box(
         modifier = Modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(CircleShape)
-            .background(bg)
-            .then(
-                if (!active) Modifier.border(1.dp, colors.line, CircleShape) else Modifier
-            )
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            style = LunaTypography.Chip,
-            color = fg,
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier
+                .height(40.dp)
+                .sizeIn(minWidth = 40.dp)
+                .clip(LunaShapes.Control)
+                .background(bg)
+                .then(if (primary) Modifier else Modifier.border(1.dp, colors.line, LunaShapes.Control))
+                .padding(horizontal = if (label != null) 12.dp else 0.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (icon != null) {
+                Icon(imageVector = icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+            }
+            if (label != null) {
+                Text(text = label, style = LunaTypography.Chip.copy(fontSize = 13.sp), color = fg, maxLines = 1)
+            }
+        }
     }
 }
 
+/** One solid 72dp bar docked at the bottom, plus the system navigation-bar inset. */
 @Composable
 fun LunaBottomNav(
     selectedTab: LunaTab,
@@ -262,13 +307,23 @@ fun LunaBottomNav(
     onSelectTab: (LunaTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GlassPill(
+    val colors = LunaTheme.colors
+    Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(colors.panel)
+            .drawBehind {
+                drawLine(
+                    color = colors.line,
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width, 0f),
+                    strokeWidth = 1.dp.toPx(),
+                )
+            }
             .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
-            .height(68.dp)
+            .height(72.dp)
             .selectableGroup(),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         NavTabItem(
             label = LunaTab.HOME.label,
@@ -315,57 +370,53 @@ private fun NavTabItem(
     modifier: Modifier,
 ) {
     val colors = LunaTheme.colors
-    val tint = if (selected) colors.onAccent else colors.muted
-
-    Box(
+    Column(
         modifier = modifier
             .fillMaxHeight()
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(CircleShape)
-            .then(if (selected) Modifier.background(colors.accent) else Modifier)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick),
-        contentAlignment = Alignment.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        // M3-style small indicator behind the icon.
+        Box(
+            modifier = Modifier
+                .size(width = 56.dp, height = 30.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .then(if (selected) Modifier.background(colors.accentSoft) else Modifier),
+            contentAlignment = Alignment.Center,
         ) {
-            Box {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(20.dp),
-                )
-                if (badgeCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(start = 12.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) colors.onAccent else colors.accent)
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                    ) {
-                        Text(
-                            text = badgeCount.toString(),
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) colors.accent else colors.onAccent,
-                            style = LunaTypography.Chip.copy(fontFeatureSettings = "tnum"),
-                        )
-                    }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) colors.accent else colors.faint,
+                modifier = Modifier.size(20.dp),
+            )
+            if (badgeCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 4.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent)
+                        .padding(horizontal = 5.dp),
+                ) {
+                    Text(
+                        text = badgeCount.toString(),
+                        style = LunaTypography.Chip.copy(fontSize = 10.sp, lineHeight = 14.sp),
+                        color = colors.onAccent,
+                    )
                 }
             }
-            Text(
-                text = label,
-                style = LunaTypography.Chip,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = tint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = LunaTypography.Chip,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) colors.text else colors.faint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

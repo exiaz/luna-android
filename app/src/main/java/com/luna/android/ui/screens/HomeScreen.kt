@@ -78,8 +78,9 @@ fun HomeScreen(
     val freeBytes = remember(uiState.items) {
         runCatching { StatFs(context.filesDir.absolutePath).availableBytes }.getOrDefault(-1L)
     }
-    val doneItems = uiState.items.filter { it.status == DownloadStatus.COMPLETED }
-    val doneBytes = doneItems.sumOf { it.totalBytes }
+    // Keyed on the completed list so progress ticks don't re-sum every frame.
+    val doneItems = uiState.completedItems
+    val doneBytes = remember(doneItems) { doneItems.sumOf { it.totalBytes } }
     fun catBytes(c: MediaCategory) = doneItems.filter { it.category == c }.sumOf { it.totalBytes }
 
     Column(
@@ -173,7 +174,7 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "${uiState.activeCount} downloading · ${uiState.totalSegments} segments",
+                        text = "${uiState.activeCount} downloading · ${uiState.totalSegments} segs",
                         style = LunaTypography.Meta,
                         color = colors.muted,
                     )
@@ -414,7 +415,7 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Social media",
+                    text = "IG & Social",
                     style = LunaTypography.CardTitle,
                     color = colors.text,
                 )

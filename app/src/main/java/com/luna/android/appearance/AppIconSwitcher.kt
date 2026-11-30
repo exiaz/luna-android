@@ -53,6 +53,27 @@ object AppIconSwitcher {
         }
     }
 
+    /**
+     * Android cannot paint a photo onto the launcher icon, so the photo lives in a pinned shortcut
+     * (which targets MainActivity directly). Disabling every alias then hides the stock icon.
+     * Undo with [apply].
+     */
+    @Synchronized
+    fun hideAllLauncherIcons(context: Context): Boolean = try {
+        for (icon in AppIcon.values()) {
+            context.packageManager.setComponentEnabledSetting(
+                component(context, icon),
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP,
+            )
+        }
+        true
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
     private fun component(context: Context, icon: AppIcon): ComponentName =
         ComponentName(context.packageName, aliasClassName(icon))
 }

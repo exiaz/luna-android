@@ -3,6 +3,7 @@ package com.luna.android.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,11 +16,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -28,23 +30,21 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.luna.android.ui.components.GlassPill
 import com.luna.android.ui.components.LiveControlBar
-import com.luna.android.ui.components.LocalHazeState
-import com.luna.android.ui.components.LocalOverlayInsets
-import dev.chrisbanes.haze.haze
-import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.components.LunaEmptyState
 import com.luna.android.ui.components.LunaProgressBar
 import com.luna.android.ui.components.LunaStatusPill
@@ -60,11 +60,18 @@ import com.luna.android.ui.theme.LunaIcons
 import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
+import kotlin.math.roundToInt
+
+private val RowShape = RoundedCornerShape(16.dp)
+private val ThumbShape = RoundedCornerShape(12.dp)
+
+private const val COMPLETED_HEADER_KEY = "completed-header"
 
 @Composable
 fun LiveQueueScreen(
     uiState: LunaUiState,
     onSelectFilter: (QueueFilter) -> Unit,
+    // Also the Retry action for failed rows: LunaApp resumes PAUSED and FAILED items.
     onToggleItemPause: (String) -> Unit,
     onToggleSpeedLimit: () -> Unit,
     onTogglePauseAll: () -> Unit,
@@ -73,17 +80,17 @@ fun LiveQueueScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
+    val filtered = uiState.filteredItems
+    // Live work first, finished items grouped below under their own header.
+    val live = remember(filtered) { filtered.filter { it.status != DownloadStatus.COMPLETED } }
+    val done = remember(filtered) { filtered.filter { it.status == DownloadStatus.COMPLETED } }
 
-    val overlayBottom = LocalOverlayInsets.current.calculateBottomPadding()
-
-    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(start = 16.dp, end = 16.dp, top = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // Page Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -92,85 +99,37 @@ fun LiveQueueScreen(
             Text(
                 text = buildAnnotatedString {
                     append("Live ")
-                    withStyle(SpanStyle(color = colors.accent)) {
-                        append("queue")
-                    }
+                    withStyle(SpanStyle(color = colors.accent)) { append("queue") }
                 },
                 style = LunaTypography.PageTitle,
                 color = colors.text,
             )
             Text(
                 text = "${uiState.activeCount} active · ${uiState.pausedCount} paused",
-                style = LunaTypography.Meta.copy(fontFeatureSettings = "tnum"),
+                style = LunaTypography.Meta,
                 color = colors.muted,
             )
         }
 
-        GlassPill(modifier = Modifier.fillMaxWidth().selectableGroup()) {
-            QueueFilter.entries.forEach { filter ->
-                val selected = uiState.selectedFilter == filter
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(CircleShape)
-                        .then(if (selected) Modifier.background(colors.accent) else Modifier)
-                        .selectable(selected = selected, role = Role.Tab) { onSelectFilter(filter) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = filter.label,
-                        style = LunaTypography.Chip,
-                        color = if (selected) colors.onAccent else colors.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        // Download List
-        if (uiState.filteredItems.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).padding(bottom = overlayBottom + 88.dp)) {
-                LunaEmptyState(
-                    text = "No downloads yet. Paste a link to start.",
-                    ctaLabel = "Paste link",
-                    onCta = onOpenAddUrl,
-                )
-            }
-        } else LazyColumn(
-            // The list is this screen's blur source (LunaApp leaves the Live tab unmarked because the control
-            // bar is a child of this screen and a blur child cannot sit inside its own source).
-            modifier = Modifier.weight(1f).clipToBounds().then(
-                LocalHazeState.current?.let { Modifier.haze(it) } ?: Modifier,
-            ),
-            contentPadding = PaddingValues(bottom = overlayBottom + 88.dp + 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(
-                items = uiState.filteredItems,
-                key = { it.id },
-            ) { item ->
-                DownloadRowCard(
-                    item = item,
-                    onActionClick = {
-                        if (item.status == DownloadStatus.COMPLETED) {
-                            onOpenCompletedItem(item)
-                        } else {
-                            onToggleItemPause(item.id)
-                        }
-                    },
-                )
-            }
-        }
-
-    }
-
-        // Floating control bar over the list
-        LiveControlBar(
+        // 36dp chips, each inside a 48dp touch target.
+        Row(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 16.dp, end = 16.dp, bottom = overlayBottom),
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            QueueFilter.entries.forEach { filter ->
+                FilterChipItem(
+                    label = filter.label,
+                    selected = uiState.selectedFilter == filter,
+                    onClick = { onSelectFilter(filter) },
+                )
+            }
+        }
+
+        LiveControlBar(
+            modifier = Modifier.padding(bottom = 8.dp),
             totalSpeedBytesPerSec = uiState.totalSpeedBytesPerSec,
             activeCount = uiState.activeCount,
             totalSegments = uiState.totalSegments,
@@ -181,135 +140,248 @@ fun LiveQueueScreen(
             onAddUrl = onOpenAddUrl,
             pausedCount = uiState.pausedCount,
         )
+
+        if (filtered.isEmpty()) {
+            Box(modifier = Modifier.weight(1f)) {
+                LunaEmptyState(
+                    text = "No downloads yet. Paste a link to start.",
+                    ctaLabel = "Paste link",
+                    onCta = onOpenAddUrl,
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(items = live, key = { it.id }, contentType = { "row" }) { item ->
+                    DownloadRow(item, onToggleItemPause, onOpenCompletedItem)
+                }
+                if (done.isNotEmpty()) {
+                    item(key = COMPLETED_HEADER_KEY, contentType = "header") {
+                        // No clear-finished callback exists yet, so there is no "Clear" action.
+                        Text(
+                            text = "COMPLETED · ${done.size}",
+                            style = LunaTypography.Meta.copy(letterSpacing = 0.4.sp),
+                            color = colors.faint,
+                            modifier = Modifier.padding(start = 2.dp, top = 10.dp, bottom = 0.dp),
+                        )
+                    }
+                    items(items = done, key = { it.id }, contentType = { "row" }) { item ->
+                        DownloadRow(item, onToggleItemPause, onOpenCompletedItem)
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun DownloadRowCard(
-    item: DownloadItem,
-    onActionClick: () -> Unit,
+private fun FilterChipItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
 ) {
     val colors = LunaTheme.colors
-    val statusColor = when (item.status) {
-        DownloadStatus.DOWNLOADING -> colors.accent
-        DownloadStatus.PAUSED -> colors.warn
-        DownloadStatus.COMPLETED -> colors.ok
-        DownloadStatus.FAILED -> colors.err
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .height(36.dp)
+                .clip(LunaShapes.Control)
+                .background(if (selected) colors.accent else colors.card)
+                .then(if (selected) Modifier else Modifier.border(1.dp, colors.line, LunaShapes.Control))
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = LunaTypography.Chip.copy(
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) colors.onAccent else colors.muted,
+                maxLines = 1,
+            )
+        }
     }
+}
+
+@Composable
+private fun DownloadRow(
+    item: DownloadItem,
+    onToggleItemPause: (String) -> Unit,
+    onOpenCompletedItem: (DownloadItem) -> Unit,
+) {
+    val colors = LunaTheme.colors
+    val status = item.status
+    val failed = status == DownloadStatus.FAILED
+    val completed = status == DownloadStatus.COMPLETED
+    val showProgress = status == DownloadStatus.DOWNLOADING || status == DownloadStatus.PAUSED
+
     val typeTint = when {
-        item.status == DownloadStatus.COMPLETED -> colors.ok
-        item.status == DownloadStatus.PAUSED -> colors.warn
+        failed -> colors.err
+        completed -> colors.ok
+        status == DownloadStatus.PAUSED -> colors.warn
         item.category == MediaCategory.PHOTO -> colors.photo
         item.category == MediaCategory.ARCHIVE -> colors.warn
         else -> colors.accent
     }
-
     val typeIcon = when {
-        item.status == DownloadStatus.COMPLETED -> Icons.Rounded.Check
+        failed -> Icons.Rounded.Close
+        completed -> Icons.Rounded.Check
         item.category == MediaCategory.VIDEO -> Icons.Rounded.PlayArrow
         item.category == MediaCategory.PHOTO -> LunaIcons.Image
         item.category == MediaCategory.ARCHIVE -> LunaIcons.Archive
         else -> LunaIcons.Description
     }
-
-    LunaCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 13.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(colors.tile),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = typeIcon,
-                    contentDescription = null,
-                    tint = typeTint,
-                    modifier = Modifier.size(22.dp),
-                )
+    val meta = when (status) {
+        DownloadStatus.DOWNLOADING ->
+            if (item.isExternal) {
+                item.externalProgressLabel()
+            } else {
+                val eta = if (item.etaLabel == "--:--") "" else " · ${item.etaLabel} left"
+                "${(item.progress * 100f).roundToInt()}% · ${formatSpeedMb(item.speedBytesPerSec)} MB/s$eta"
             }
+        DownloadStatus.PAUSED ->
+            "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)} · Paused"
+        DownloadStatus.COMPLETED -> "${formatBytes(item.totalBytes)} · ${item.savedFolder}"
+        DownloadStatus.FAILED -> item.etaLabel.ifBlank { item.sourceLabel }
+    }
 
-            Column(modifier = Modifier.weight(1f)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (completed) 56.dp else 64.dp)
+            .clip(RowShape)
+            .background(colors.card)
+            .border(
+                1.dp,
+                if (failed) colors.err.copy(alpha = 0.3f) else colors.line,
+                RowShape,
+            )
+            .padding(start = 10.dp, top = if (completed) 6.dp else 10.dp, bottom = if (completed) 6.dp else 10.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(if (completed) 40.dp else 44.dp)
+                .clip(ThumbShape)
+                .background(colors.tile),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = typeIcon,
+                contentDescription = null,
+                tint = typeTint,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.name,
+                style = LunaTypography.CardTitle,
+                color = if (completed) colors.muted else colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
-                    text = item.name,
-                    style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
-                    color = colors.text,
+                    text = meta,
+                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    color = if (failed) colors.err else colors.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val subtitle = when (item.status) {
-                        DownloadStatus.DOWNLOADING -> if (item.isExternal) {
-                            item.externalProgressLabel()
-                        } else {
-                            "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)} · ${formatSpeedMb(item.speedBytesPerSec)} MB/s · ${item.etaLabel} · ${item.segments} segments"
-                        }
-                        DownloadStatus.PAUSED ->
-                            "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
-                        DownloadStatus.COMPLETED ->
-                            "${formatBytes(item.totalBytes)} · ${item.savedFolder}"
-                        DownloadStatus.FAILED ->
-                            "Failed · ${item.etaLabel.ifBlank { item.sourceLabel }}"
-                    }
-                    Text(
-                        text = subtitle,
-                        style = LunaTypography.Meta.copy(fontFeatureSettings = "tnum"),
-                        color = colors.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    LunaStatusPill(status = item.status)
-                }
+                // Completed rows sit under the "COMPLETED" header, so a "Done" pill per row is noise.
+                if (failed) LunaStatusPill(status = status)
             }
-
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(LunaShapes.Inner)
-                    .background(colors.tile)
-                    .border(1.dp, colors.line, LunaShapes.Inner)
-                    .clickable(role = Role.Button, onClick = onActionClick),
-                contentAlignment = Alignment.Center,
-            ) {
-                val actionIcon = when (item.status) {
-                    DownloadStatus.DOWNLOADING -> if (item.isExternal) Icons.Rounded.Close else LunaIcons.Pause
-                    DownloadStatus.COMPLETED -> LunaIcons.OpenInNew
-                    else -> Icons.Rounded.PlayArrow
-                }
-                val actionTint = if (item.status == DownloadStatus.PAUSED) colors.accent else colors.text
-                Icon(
-                    imageVector = actionIcon,
-                    contentDescription = when (item.status) {
-                        DownloadStatus.DOWNLOADING -> if (item.isExternal) "Cancel" else "Pause"
-                        DownloadStatus.COMPLETED -> "Open"
-                        DownloadStatus.FAILED -> "Retry"
-                        DownloadStatus.PAUSED -> "Resume"
-                    },
-                    tint = actionTint,
-                    modifier = Modifier.size(15.dp),
+            if (showProgress) {
+                Spacer(Modifier.height(8.dp))
+                LunaProgressBar(
+                    progress = item.progress,
+                    height = 3.dp,
+                    startColor = if (status == DownloadStatus.PAUSED) colors.warn else colors.accent,
+                    endColor = if (status == DownloadStatus.PAUSED) colors.warn else colors.accent,
                 )
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-        LunaProgressBar(
-            progress = item.progress,
-            height = 6.dp,
-            startColor = statusColor,
-            endColor = statusColor,
-        )
+        if (failed) {
+            RowActionBox(
+                description = "Retry ${item.name}",
+                onClick = { onToggleItemPause(item.id) },
+            ) {
+                Text(
+                    text = "Retry",
+                    style = LunaTypography.Chip.copy(fontSize = 13.sp),
+                    color = colors.err,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+        } else {
+            val icon = when (status) {
+                DownloadStatus.DOWNLOADING -> if (item.isExternal) Icons.Rounded.Close else LunaIcons.Pause
+                DownloadStatus.COMPLETED -> LunaIcons.OpenInNew
+                else -> Icons.Rounded.PlayArrow
+            }
+            val description = when (status) {
+                DownloadStatus.DOWNLOADING -> if (item.isExternal) "Cancel ${item.name}" else "Pause ${item.name}"
+                DownloadStatus.COMPLETED -> "Open ${item.name}"
+                else -> "Resume ${item.name}"
+            }
+            RowActionBox(
+                description = description,
+                onClick = {
+                    if (completed) onOpenCompletedItem(item) else onToggleItemPause(item.id)
+                },
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (status == DownloadStatus.PAUSED) colors.accent else colors.text,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 40dp tile inside a 48dp touch target. */
+@Composable
+private fun RowActionBox(
+    description: String,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val colors = LunaTheme.colors
+    Box(
+        modifier = Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .height(40.dp)
+                .sizeIn(minWidth = 40.dp)
+                .clip(LunaShapes.Control)
+                .background(colors.tile)
+                .border(1.dp, colors.line, LunaShapes.Control),
+            contentAlignment = Alignment.Center,
+        ) { content() }
     }
 }

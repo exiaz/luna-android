@@ -57,7 +57,7 @@ fun FilesScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
-    var selectedCategory by remember { mutableStateOf<MediaCategory?>(null) }
+    var selectedCategory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<MediaCategory?>(null) }
     val completed = remember(uiState.completedItems, selectedCategory) {
         val list = uiState.completedItems
         if (selectedCategory == null) list else list.filter { it.category == selectedCategory }

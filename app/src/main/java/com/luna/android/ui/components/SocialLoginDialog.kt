@@ -32,15 +32,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.luna.android.storage.isInstagramSession
+import com.luna.android.storage.SocialPlatform
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
 
-private const val INSTAGRAM_ORIGIN = "https://www.instagram.com"
-
+/**
+ * Shows the platform's official login page in a plain WebView (default user agent, no script injection, no form
+ * automation). When a session cookie appears, [onSignedIn] receives the cookie headers keyed by origin.
+ */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun InstagramLoginDialog(onSignedIn: () -> Unit, onDismiss: () -> Unit) {
+fun SocialLoginDialog(
+    platform: SocialPlatform,
+    onSignedIn: (cookiesByOrigin: Map<String, String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val colors = LunaTheme.colors
     val latestOnSignedIn by rememberUpdatedState(onSignedIn)
     var notice by remember { mutableStateOf<String?>(null) }
@@ -62,20 +68,28 @@ fun InstagramLoginDialog(onSignedIn: () -> Unit, onDismiss: () -> Unit) {
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.accent)
                 }
-                Text("Instagram sign-in", style = LunaTypography.CardTitle, color = colors.text)
+                Text("${platform.label} sign-in", style = LunaTypography.CardTitle, color = colors.text)
             }
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    "Only the session cookie is stored, encrypted on this device.",
+                    "This is ${platform.label}'s official login page. Luna never sees or stores your password.",
                     style = LunaTypography.Meta,
                     color = colors.muted,
                 )
-                Text("Your password is never stored.", style = LunaTypography.Meta, color = colors.muted)
-                Text("Nothing leaves your device.", style = LunaTypography.Meta, color = colors.muted)
-                Text("Use a spare account.", style = LunaTypography.Meta, color = colors.warn)
+                Text(
+                    "Only the session cookie is kept, encrypted on this device and never uploaded. " +
+                        "Sign out any time in Settings.",
+                    style = LunaTypography.Meta,
+                    color = colors.muted,
+                )
+                Text(
+                    "Using a login may be restricted by the platform's terms; use a spare account if you're unsure.",
+                    style = LunaTypography.Meta,
+                    color = colors.warn,
+                )
                 notice?.let { Text(it, style = LunaTypography.Meta, color = colors.warn) }
             }
             AndroidView(
@@ -103,9 +117,20 @@ fun InstagramLoginDialog(onSignedIn: () -> Unit, onDismiss: () -> Unit) {
                             ): Boolean {
                                 if (request?.isForMainFrame != true) return false
                                 if (isAllowedPage(request.url)) return false
-                                notice = "Only instagram.com pages can be opened here."
+                                notice = "Only ${platform.label} pages can be opened here."
                                 return true
                             }
+
+                            // Form POSTs skip shouldOverrideUrlLoading, so block off-platform main-frame loads here too.
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): android.webkit.WebResourceResponse? =
+                                if (request?.isForMainFrame == true && !isAllowedPage(request.url)) {
+                                    android.webkit.WebResourceResponse("text/plain", "utf-8", null)
+                                } else {
+                                    null
+                                }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 if (url != null && isAllowedPage(Uri.parse(url))) notice = null
@@ -116,19 +141,20 @@ fun InstagramLoginDialog(onSignedIn: () -> Unit, onDismiss: () -> Unit) {
                                 notifyIfSignedIn()
                             }
 
-                            private fun isAllowedPage(url: Uri): Boolean {
-                                val host = url.host.orEmpty()
-                                return url.scheme == "https" &&
-                                    (host == "instagram.com" || host.endsWith(".instagram.com"))
-                            }
+                            private fun isAllowedPage(url: Uri): Boolean =
+                                url.scheme == "https" && platform.ownsHost(url.host)
 
                             private fun notifyIfSignedIn() {
-                                if (notified || !isInstagramSession(cookies.getCookie(INSTAGRAM_ORIGIN))) return
+                                if (notified) return
+                                val byOrigin = platform.origins
+                                    .mapNotNull { origin -> cookies.getCookie(origin)?.let { origin to it } }
+                                    .toMap()
+                                if (!platform.hasSession(byOrigin.values)) return
                                 notified = true
-                                latestOnSignedIn()
+                                latestOnSignedIn(byOrigin)
                             }
                         }
-                        loadUrl("$INSTAGRAM_ORIGIN/accounts/login/")
+                        loadUrl(platform.loginUrl)
                     }
                 },
             )

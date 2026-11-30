@@ -68,7 +68,6 @@ data class LunaUiState(
     val speedLimitEnabled: Boolean = false,
     val speedLimitLabel: String = "5 MB/s",
     val wifiOnly: Boolean = true,
-    val dynamicIslandOverlay: Boolean = false,
     val backgroundClipboardMonitor: Boolean = false,
     val photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.JPG,
 ) {
@@ -215,10 +214,6 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
 
     fun toggleWifiOnly() {
         uiState = uiState.copy(wifiOnly = !uiState.wifiOnly)
-    }
-
-    fun toggleDynamicIsland() {
-        uiState = uiState.copy(dynamicIslandOverlay = !uiState.dynamicIslandOverlay)
     }
 
     fun toggleBackgroundClipboard() {

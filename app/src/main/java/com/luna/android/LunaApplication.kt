@@ -19,7 +19,10 @@ import com.luna.android.storage.MediaPostProcessor
 import com.luna.android.storage.MediaStoragePublisher
 import com.luna.android.storage.PhotoDownloadFormat
 import com.luna.android.storage.SessionVault
-import com.luna.android.storage.isInstagramSession
+import com.luna.android.storage.SocialPlatform
+import com.luna.android.storage.decodeSession
+import com.luna.android.storage.encodeSession
+import com.luna.android.storage.parseCookieHeader
 import com.luna.android.storage.sharedContentUriOrNull
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -28,18 +31,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
-
-private const val INSTAGRAM_HOST = "instagram.com"
-private const val INSTAGRAM_URL = "https://www.instagram.com"
-
-private fun HttpUrl.canSendInstagramSession(): Boolean =
-    isHttps && (host == INSTAGRAM_HOST || host.endsWith(".$INSTAGRAM_HOST"))
 
 // "api.x.com" and "x.com" share a key; "instagram.com" and "cdninstagram.com" do not.
 internal fun siteKey(host: String): String =
@@ -65,7 +61,7 @@ class AppContainer(context: Context) {
         context.getSharedPreferences("luna_vault", Context.MODE_PRIVATE),
         KeystoreSecretBox(),
     )
-    val instagramSignedIn: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val signedInPlatforms: MutableStateFlow<Set<SocialPlatform>> = MutableStateFlow(emptySet())
 
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor { chain ->
@@ -128,7 +124,6 @@ class AppContainer(context: Context) {
     val mediaPostProcessor: MediaPostProcessor = MediaPostProcessor()
     val speedLimitEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val wifiOnly: MutableStateFlow<Boolean> = MutableStateFlow(true)
-    val dynamicIslandOverlay: MutableStateFlow<Boolean> = MutableStateFlow(prefs.getBoolean("island_overlay", false))
     val backgroundClipboardMonitor: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val photoFormat: MutableStateFlow<PhotoDownloadFormat> = MutableStateFlow(
         PhotoDownloadFormat.fromName(prefs.getString("photo_format", null)),
@@ -175,17 +170,14 @@ class AppContainer(context: Context) {
 
     init {
         appScope.launch {
-            dynamicIslandOverlay.drop(1).collect { prefs.edit().putBoolean("island_overlay", it).apply() }
-        }
-        appScope.launch {
             advancedEngineEnabled.collect { prefs.edit().putBoolean("advanced_engine", it).apply() }
         }
         // Keystore and CookieManager work stays off the main thread and cannot crash startup.
         appScope.launch {
-            val signedIn = runCatching {
-                sessionVault.has(INSTAGRAM_HOST).also { if (it) restoreInstagramSession() }
-            }.getOrDefault(false)
-            instagramSignedIn.value = signedIn
+            // A transient Keystore failure leaves the vault entry intact; the next start retries.
+            signedInPlatforms.value = SocialPlatform.entries.filter { platform ->
+                runCatching { loadSession(platform)?.also { restoreSession(platform, it) } }.getOrNull() != null
+            }.toSet()
         }
     }
 
@@ -208,53 +200,71 @@ class AppContainer(context: Context) {
     }
 
     /** Returns true when a valid session was found and stored. */
-    fun onInstagramLoginFinished(): Boolean {
-        val cookies = CookieManager.getInstance()
-        val cookie = cookies.getCookie(INSTAGRAM_URL) ?: return false
-        if (!isInstagramSession(cookie)) return false
-        if (runCatching { sessionVault.save(INSTAGRAM_HOST, cookie) }.isFailure) return false
-        cookies.flush()
-        instagramSignedIn.value = true
+    fun onSocialLoginFinished(platform: SocialPlatform, cookiesByOrigin: Map<String, String>): Boolean {
+        if (!platform.hasSession(cookiesByOrigin.values)) return false
+        if (runCatching { sessionVault.save(platform.vaultKey, encodeSession(cookiesByOrigin)) }.isFailure) {
+            // Don't leave a live WebView session that Luna cannot track or sign out of.
+            signOut(platform)
+            return false
+        }
+        runCatching { CookieManager.getInstance().flush() }
+        signedInPlatforms.value = signedInPlatforms.value + platform
         return true
     }
 
-    fun signOutInstagram() {
-        sessionVault.clear(INSTAGRAM_HOST)
+    fun signOut(platform: SocialPlatform) {
+        sessionVault.clear(platform.vaultKey)
+        val remaining = signedInPlatforms.value - platform
         val cookies = CookieManager.getInstance()
-        for (domain in listOf(INSTAGRAM_HOST, "www.$INSTAGRAM_HOST", "i.$INSTAGRAM_HOST")) {
-            val url = "https://$domain"
-            val names = cookies.getCookie(url).orEmpty().split(';')
+        for (origin in platform.origins) {
+            val host = origin.toHttpUrlOrNull()?.host ?: continue
+            if (remaining.any { it.ownsHost(host) }) continue // e.g. Threads shares instagram.com with Instagram
+            val names = cookies.getCookie(origin).orEmpty().split(';')
                 .map { it.substringBefore('=').trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()
             for (name in names) {
                 val expired = "$name=; Max-Age=0; Path=/; Secure"
-                cookies.setCookie(url, expired)
-                cookies.setCookie(url, "$expired; Domain=.$domain")
+                cookies.setCookie(origin, expired)
+                cookies.setCookie(origin, "$expired; Domain=.${siteKey(host)}")
             }
         }
         cookies.flush()
-        instagramSignedIn.value = false
+        signedInPlatforms.value = remaining
     }
 
+    /** Null when nothing is saved. A permanently unreadable entry is cleared by the vault; a transient failure throws. */
+    private fun loadSession(platform: SocialPlatform): Map<String, String>? =
+        sessionVault.load(platform.vaultKey)?.let { decodeSession(it, platform.origins.first()) }
+
     private fun cookieFor(url: String, parsedUrl: HttpUrl?): String? {
+        if (parsedUrl?.isHttps != true) return null // never attach session cookies to cleartext requests
         val webCookie = runCatching { CookieManager.getInstance().getCookie(url) }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
         if (webCookie != null) return webCookie
-        if (parsedUrl?.canSendInstagramSession() != true) return null
-        return sessionVault.load(INSTAGRAM_HOST)
+        // Vault fallback only for https requests to the platform's own hosts.
+        if (parsedUrl?.isHttps != true) return null
+        val key = siteKey(parsedUrl.host)
+        for (platform in SocialPlatform.forHost(parsedUrl.host)) {
+            val saved = runCatching { loadSession(platform) }.getOrNull() ?: continue
+            saved.entries.firstOrNull { siteKey(it.key.toHttpUrlOrNull()?.host.orEmpty()) == key }
+                ?.value?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
     }
 
-    private fun restoreInstagramSession() {
+    /** Puts the vault copy back into the WebView cookie jar when the jar lost it (e.g. cleared WebView data). */
+    private fun restoreSession(platform: SocialPlatform, saved: Map<String, String>) {
         val cookies = CookieManager.getInstance()
-        if (isInstagramSession(cookies.getCookie(INSTAGRAM_URL))) return
-        val cookie = sessionVault.load(INSTAGRAM_HOST) ?: return
-        for (rawPair in cookie.split(';')) {
-            val pair = rawPair.trim()
-            if (pair.indexOf('=') <= 0) continue
-            val httpOnly = if (pair.startsWith("sessionid=")) "; HttpOnly" else ""
-            cookies.setCookie(INSTAGRAM_URL, "$pair; Domain=.$INSTAGRAM_HOST; Path=/; Secure$httpOnly")
+        cookies.setAcceptCookie(true)
+        if (platform.hasSession(platform.origins.map { cookies.getCookie(it) })) return
+        for ((origin, header) in saved) {
+            val host = origin.toHttpUrlOrNull()?.host ?: continue
+            for ((name, value) in parseCookieHeader(header)) {
+                val httpOnly = if (name in platform.sessionCookieNames) "; HttpOnly" else ""
+                cookies.setCookie(origin, "$name=$value; Domain=.${siteKey(host)}; Path=/; Secure$httpOnly")
+            }
         }
         cookies.flush()
     }

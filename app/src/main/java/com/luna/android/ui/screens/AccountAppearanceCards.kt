@@ -29,6 +29,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.luna.android.appearance.AppIcon
+import com.luna.android.storage.SocialPlatform
 import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.theme.LunaIcons
 import com.luna.android.ui.theme.LunaTheme
@@ -100,43 +101,44 @@ fun AppearanceCard(
 }
 
 @Composable
-fun AccountCard(
-    instagramSignedIn: Boolean,
-    onSignIn: () -> Unit,
-    onSignOut: () -> Unit,
+fun AccountsCard(
+    signedIn: Set<SocialPlatform>,
+    onSignIn: (SocialPlatform) -> Unit,
+    onSignOut: (SocialPlatform) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
     LunaCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-        Text(text = "Account", style = LunaTypography.CardTitle, color = colors.accent)
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(text = "Instagram", style = LunaTypography.CardTitle, color = colors.text)
-                Text(
-                    text = if (instagramSignedIn) "Signed in · encrypted" else "Signed out",
-                    style = LunaTypography.Meta,
-                    color = colors.muted,
-                )
-            }
-            if (instagramSignedIn) {
-                PillButton(text = "Sign out", filled = false, onClick = onSignOut)
-            } else {
-                PillButton(text = "Sign in", filled = true, onClick = onSignIn)
+        Text(text = "Accounts", style = LunaTypography.CardTitle, color = colors.accent)
+        Spacer(Modifier.height(6.dp))
+        for (platform in SocialPlatform.entries) {
+            val isSignedIn = platform in signedIn
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(text = platform.label, style = LunaTypography.CardTitle, color = colors.text)
+                    Text(
+                        text = if (isSignedIn) "Signed in" else "Not signed in",
+                        style = LunaTypography.Meta,
+                        color = colors.muted,
+                    )
+                }
+                if (isSignedIn) {
+                    PillButton(text = "Sign out", filled = false, onClick = { onSignOut(platform) })
+                } else {
+                    PillButton(text = "Sign in", filled = true, onClick = { onSignIn(platform) })
+                }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = "Only the session cookie is stored, encrypted on this device. Never your password.",
+            text = "Optional. Only the session cookie is kept, encrypted on this device. Never your password.",
             style = LunaTypography.Meta,
             color = colors.muted,
         )
-        Spacer(Modifier.height(4.dp))
-        Text(text = "Use a spare account.", style = LunaTypography.Meta, color = colors.warn)
     }
 }
 

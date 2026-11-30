@@ -39,6 +39,7 @@ import com.luna.android.appearance.AppIcon
 import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.storage.FolderSettings
 import com.luna.android.storage.MediaKind
+import com.luna.android.storage.SocialPlatform
 import com.luna.android.storage.PhotoDownloadFormat
 import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaCard
@@ -61,9 +62,9 @@ fun SettingsScreen(
     onSelectIcon: (AppIcon) -> Unit = {},
     onPickPhoto: () -> Unit = {},
     onRestart: () -> Unit = {},
-    instagramSignedIn: Boolean = false,
-    onSignInInstagram: () -> Unit = {},
-    onSignOutInstagram: () -> Unit = {},
+    signedInPlatforms: Set<SocialPlatform> = emptySet(),
+    onSignIn: (SocialPlatform) -> Unit = {},
+    onSignOut: (SocialPlatform) -> Unit = {},
     engineSupported: Boolean = false,
     engineEnabled: Boolean = false,
     engineVersion: String? = null,
@@ -72,7 +73,6 @@ fun SettingsScreen(
     onToggleEngine: () -> Unit = {},
     onUpdateEngine: () -> Unit = {},
     onToggleWifiOnly: () -> Unit,
-    onToggleDynamicIsland: () -> Unit,
     onToggleBackgroundClipboard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -136,10 +136,10 @@ fun SettingsScreen(
             onRestart = onRestart,
         )
 
-        AccountCard(
-            instagramSignedIn = instagramSignedIn,
-            onSignIn = onSignInInstagram,
-            onSignOut = onSignOutInstagram,
+        AccountsCard(
+            signedIn = signedInPlatforms,
+            onSignIn = onSignIn,
+            onSignOut = onSignOut,
         )
 
         EngineCard(
@@ -270,15 +270,6 @@ fun SettingsScreen(
                 checked = uiState.wifiOnly,
                 onCheckedChange = onToggleWifiOnly,
             )
-            if (FlavorCapabilities.supportsDynamicIslandOverlay) {
-                Spacer(Modifier.height(8.dp))
-                SettingSwitchRow(
-                    title = "Dynamic Island overlay (optional)",
-                    subtitle = "Floating pill while downloading; no battery cost when idle",
-                    checked = uiState.dynamicIslandOverlay,
-                    onCheckedChange = onToggleDynamicIsland,
-                )
-            }
         }
 
         // Sideload-only Clipboard Monitor

@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -22,11 +23,6 @@ import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
 import com.luna.android.flavor.FlavorCapabilities
-import com.luna.android.island.IslandCallbacks
-import com.luna.android.island.IslandMode
-import com.luna.android.island.IslandOverlay
-import com.luna.android.island.IslandOverlayProvider
-import com.luna.android.island.islandStateFrom
 import com.luna.android.ui.model.formatSpeedMb
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -34,25 +30,15 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-
-private class IslandInputs(
-    val snapshot: QueueSnapshot,
-    val enabled: Boolean,
-    val completed: TrackedDownload?,
-    val failed: TrackedDownload?,
-)
 
 class DownloadForegroundService : Service() {
     private val appContainer get() = (application as LunaApplication).container
@@ -65,12 +51,10 @@ class DownloadForegroundService : Service() {
     private var seededInitialTerminal = false
     private var sawActiveWork = false
     private var latestStartId = 0
-    private var islandOverlay: IslandOverlay? = null
-    private val completedFlash = MutableStateFlow<TrackedDownload?>(null)
-    private var completedFlashTimer: Job? = null
-    private val failedFlash = MutableStateFlow<TrackedDownload?>(null)
-    private var failedFlashTimer: Job? = null
-    private var awaitingIslandWhileIdle = false
+    private val terminalChildIds = ArrayDeque<Int>()
+    private var completedTotal = 0
+    private var failedTotal = 0
+    private var lastTerminalPostMs = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -90,28 +74,7 @@ class DownloadForegroundService : Service() {
                 throw cancelled
             } catch (_: Exception) {
             }
-            scope.launch {
-                combine(
-                    controller.state, appContainer.dynamicIslandOverlay, completedFlash, failedFlash,
-                ) { snapshot, enabled, flash, failed -> IslandInputs(snapshot, enabled, flash, failed) }
-                    .collect { updateIsland(it.snapshot, it.enabled, it.completed, it.failed) }
-            }
-            var previousCompletedIds: Set<String>? = null
-            var previousFailedIds: Set<String>? = null
             controller.state.collect { snapshot ->
-                val completed = snapshot.items.filter { it.status == EngineStatus.COMPLETED }
-                val lastCompletedIds = previousCompletedIds
-                previousCompletedIds = completed.mapTo(mutableSetOf()) { it.id }
-                if (lastCompletedIds != null) {
-                    completed.lastOrNull { it.id !in lastCompletedIds }?.let(::flashCompleted)
-                }
-                val failedItems = snapshot.items.filter { it.status == EngineStatus.FAILED }
-                val lastFailedIds = previousFailedIds
-                previousFailedIds = failedItems.mapTo(mutableSetOf()) { it.id }
-                if (lastFailedIds != null) {
-                    failedItems.lastOrNull { it.id !in lastFailedIds }?.let(::flashFailed)
-                }
-
                 if (!seededInitialTerminal) {
                     seededInitialTerminal = true
                     snapshot.items
@@ -284,8 +247,6 @@ class DownloadForegroundService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        islandOverlay?.hide()
-        islandOverlay?.release()
         super.onDestroy()
     }
 
@@ -293,82 +254,6 @@ class DownloadForegroundService : Service() {
         ServiceCompat.startForeground(
             this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
         )
-    }
-
-    private fun flashCompleted(item: TrackedDownload) {
-        completedFlash.value = item
-        completedFlashTimer?.cancel()
-        completedFlashTimer = scope.launch {
-            delay(4_000L)
-            completedFlash.value = null
-        }
-    }
-
-    private fun flashFailed(item: TrackedDownload) {
-        failedFlash.value = item
-        failedFlashTimer?.cancel()
-        failedFlashTimer = scope.launch {
-            delay(6_000L)
-            failedFlash.value = null
-        }
-    }
-
-    private fun updateIsland(
-        snapshot: QueueSnapshot,
-        enabled: Boolean,
-        flash: TrackedDownload?,
-        failed: TrackedDownload?,
-    ) {
-        val state = if (enabled && IslandOverlayProvider.isAvailable(this)) {
-            islandStateFrom(snapshot, flash, failed)
-        } else {
-            null
-        }
-        val visible = state != null && state.mode != IslandMode.HIDDEN
-        if (visible && islandOverlay == null) {
-            islandOverlay = IslandOverlayProvider.create(
-                this,
-                IslandCallbacks(
-                    onTogglePause = {
-                        if (controller.state.value.activeCount > 0) {
-                            controller.pauseAll()
-                        } else {
-                            if (awaitingIslandWhileIdle && controller.state.value.pausedCount > 0) {
-                                startDownloadForeground()
-                            }
-                            controller.resumeAll(appContainer.downloadDir)
-                        }
-                    },
-                    onCancel = {
-                        controller.state.value.items.forEach { item ->
-                            when (item.status) {
-                                EngineStatus.PROBING, EngineStatus.DOWNLOADING,
-                                EngineStatus.QUEUED, EngineStatus.PAUSED -> cancelDownload(item.id)
-                                else -> Unit
-                            }
-                        }
-                    },
-                    onOpen = {
-                        packageManager.getLaunchIntentForPackage(packageName)
-                            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            ?.let { startActivity(it) }
-                    },
-                    onRetry = {
-                        failedFlash.value?.let { item ->
-                            if (awaitingIslandWhileIdle) startDownloadForeground()
-                            controller.resume(item.id, appContainer.downloadDir)
-                            failedFlash.value = null
-                        }
-                    },
-                ),
-            )
-        }
-        if (state != null) islandOverlay?.update(state) else islandOverlay?.hide()
-
-        if (awaitingIslandWhileIdle) {
-            if (!snapshot.isIdle) awaitingIslandWhileIdle = false
-            else if (!visible) checkStopIfIdle()
-        }
     }
 
     private fun checkStopIfIdle() {
@@ -382,12 +267,7 @@ class DownloadForegroundService : Service() {
         sawActiveWork = false
         throttler.reset()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        // Keep the overlay available after the download notification is removed.
-        awaitingIslandWhileIdle = (
-            completedFlash.value != null || failedFlash.value != null || controller.state.value.pausedCount > 0
-            ) &&
-            appContainer.dynamicIslandOverlay.value && IslandOverlayProvider.isAvailable(this)
-        if (!awaitingIslandWhileIdle) stopSelf(latestStartId)
+        stopSelf(latestStartId)
     }
 
     private fun buildNotification(): Notification {
@@ -398,11 +278,7 @@ class DownloadForegroundService : Service() {
         val title = when {
             extracting -> "Luna · Extracting public media..."
             isPausedOnly -> "Luna · ${snapshot.pausedCount} paused downloads"
-            snapshot.activeCount == 1 -> {
-                val singleName = activeItems.firstOrNull()?.fileName?.takeIf { it.isNotBlank() } ?: "Downloading"
-                "Luna · $singleName"
-            }
-            else -> "Luna · ${snapshot.activeCount} active downloads"
+            else -> "${snapshot.activeCount} downloading · ${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s"
         }
         val sizedActive = activeItems.filter { it.totalBytes > 0L }
         val total = sizedActive.sumOf { it.totalBytes }
@@ -445,6 +321,15 @@ class DownloadForegroundService : Service() {
             builder.addAction(android.R.drawable.ic_media_pause, "Pause all", notificationAction(ACTION_PAUSE_ALL, 1))
         }
         builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel all", notificationAction(ACTION_CANCEL_ALL, 2))
+        // Android 16 live-update chip; keys are set by string so compileSdk 35 works. Ignored on older versions.
+        runCatching {
+            builder.addExtras(
+                Bundle().apply {
+                    putBoolean("android.requestPromotedOngoing", true)
+                    putString("android.shortCriticalText", if (hasDeterminate) "$percent%" else "${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s")
+                },
+            )
+        }
         return builder.build()
     }
 
@@ -465,6 +350,10 @@ class DownloadForegroundService : Service() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setContentIntent(openAppIntent())
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setGroup(DONE_GROUP_KEY)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+        if (isDone) builder.setTimeoutAfter(60_000L)
         if (!isDone) {
             val retryIntent = Intent(this, DownloadForegroundService::class.java)
                 .setAction(ACTION_RESUME)
@@ -477,7 +366,38 @@ class DownloadForegroundService : Service() {
             )
             builder.addAction(android.R.drawable.ic_menu_rotate, "Retry", retryPending)
         }
-        safeNotify(item.id.hashCode(), builder.build())
+        val now = System.currentTimeMillis()
+        if (now - lastTerminalPostMs > 60_000L) {
+            completedTotal = 0
+            failedTotal = 0
+            terminalChildIds.clear()
+        }
+        lastTerminalPostMs = now
+        if (isDone) completedTotal++ else failedTotal++
+        val childId = item.id.hashCode()
+        terminalChildIds.remove(childId)
+        terminalChildIds.addLast(childId)
+        // Shade cap: one summary plus at most three child notifications.
+        while (terminalChildIds.size > 3) runCatching { notifications.cancel(terminalChildIds.removeFirst()) }
+        safeNotify(childId, builder.build())
+        val summaryText = buildString {
+            if (completedTotal > 0) append("$completedTotal download${if (completedTotal == 1) "" else "s"} complete")
+            if (failedTotal > 0) {
+                if (isNotEmpty()) append(" · ")
+                append("$failedTotal failed")
+            }
+        }
+        val summary = NotificationCompat.Builder(this, DONE_CHANNEL_ID)
+            .setSmallIcon(if (failedTotal > 0) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done)
+            .setContentTitle(summaryText)
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setGroup(DONE_GROUP_KEY)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+        if (failedTotal == 0) summary.setTimeoutAfter(60_000L)
+        safeNotify(DONE_SUMMARY_ID, summary.build())
     }
 
     private fun postAlertNotification(id: Int, title: String, message: String) {
@@ -522,6 +442,8 @@ class DownloadForegroundService : Service() {
         private const val CHANNEL_ID = "luna_downloads"
         private const val DONE_CHANNEL_ID = "luna_downloads_done"
         private const val NOTIFICATION_ID = 1001
+        private const val DONE_SUMMARY_ID = 1002
+        private const val DONE_GROUP_KEY = "luna_downloads_done_group"
         const val ACTION_ENQUEUE = "com.luna.android.action.ENQUEUE"
         const val ACTION_PAUSE = "com.luna.android.action.PAUSE"
         const val ACTION_RESUME = "com.luna.android.action.RESUME"

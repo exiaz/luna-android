@@ -10,9 +10,14 @@ import android.provider.Settings
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -59,22 +64,20 @@ import androidx.compose.ui.graphics.ImageBitmap
 import com.luna.android.advanced.shouldUseAdvanced
 import com.luna.android.appearance.AppIcon
 import com.luna.android.appearance.AppIconSwitcher
-import com.luna.android.island.IslandOverlayProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.luna.android.appearance.CustomLogo
-import com.luna.android.ui.components.InstagramLoginDialog
+import com.luna.android.storage.SocialPlatform as SocialLogin
+import com.luna.android.ui.components.SocialLoginDialog
 import com.luna.android.ui.components.PhotoIconDialog
 import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.service.DownloadForegroundService
 import com.luna.android.service.TrackedDownload
 import com.luna.android.ui.components.AddUrlDialog
-import com.luna.android.ui.components.LocalHazeState
 import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaBottomNav
 import com.luna.android.ui.components.PostMediaPickerDialog
 import com.luna.android.ui.components.WebViewSnifferDialog
-import com.luna.android.ui.components.rememberLunaHazeState
 import java.io.File
 import java.io.FileNotFoundException
 import com.luna.android.ui.model.DownloadItem
@@ -88,7 +91,6 @@ import com.luna.android.ui.screens.HomeScreen
 import com.luna.android.ui.screens.LiveQueueScreen
 import com.luna.android.ui.screens.SettingsScreen
 import com.luna.android.ui.theme.LunaTheme
-import dev.chrisbanes.haze.haze
 import java.net.URI
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -109,16 +111,11 @@ fun LunaApp(
         hasNotificationPermission = granted || checkNotificationPermission(context)
     }
     var liveFilter by rememberSaveable { mutableStateOf(QueueFilter.ALL) }
-    var pendingIsland by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = checkNotificationPermission(context)
-                if (pendingIsland) {
-                    pendingIsland = false
-                    if (IslandOverlayProvider.isAvailable(context)) appContainer?.dynamicIslandOverlay?.value = true
-                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -162,7 +159,6 @@ fun LunaApp(
         val snapshot by appContainer.controller.state.collectAsStateWithLifecycle()
         val speedLimitEnabled by appContainer.speedLimitEnabled.collectAsStateWithLifecycle()
         val wifiOnly by appContainer.wifiOnly.collectAsStateWithLifecycle()
-        val dynamicIslandOverlay by appContainer.dynamicIslandOverlay.collectAsStateWithLifecycle()
         val backgroundClipboardMonitor by appContainer.backgroundClipboardMonitor.collectAsStateWithLifecycle()
         val photoFormat by appContainer.photoFormat.collectAsStateWithLifecycle()
         val folders by appContainer.folderSettings.collectAsStateWithLifecycle()
@@ -171,7 +167,6 @@ fun LunaApp(
             selectedFilter = liveFilter,
             speedLimitEnabled = speedLimitEnabled,
             wifiOnly = wifiOnly,
-            dynamicIslandOverlay = dynamicIslandOverlay,
             backgroundClipboardMonitor = backgroundClipboardMonitor,
             photoFormat = photoFormat,
         )
@@ -185,7 +180,7 @@ fun LunaApp(
     var selectedTab by rememberSaveable { mutableStateOf(LunaTab.HOME) }
     BackHandler(enabled = selectedTab != LunaTab.HOME) { selectedTab = LunaTab.HOME }
     var showAddUrlDialog by rememberSaveable { mutableStateOf(false) }
-    var showInstagramLogin by rememberSaveable { mutableStateOf(false) }
+    var loginPlatformId by rememberSaveable { mutableStateOf<String?>(null) }
     var photoUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var currentIcon by remember { mutableStateOf(AppIcon.LILAC) }
     var iconNeedsRestart by rememberSaveable { mutableStateOf(false) }
@@ -201,7 +196,10 @@ fun LunaApp(
             customLogo = logo
         }
     }
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> photoUri = uri }
+    // PickVisualMedia needs no storage permission and falls back to the document picker by itself.
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> photoUri = uri }
+    var showPhotoOptions by remember { mutableStateOf(false) }
+    var showHideOriginal by remember { mutableStateOf(false) }
     val engineEnabled = if (appContainer == null) false else {
         val enabled by appContainer.advancedEngineEnabled.collectAsStateWithLifecycle()
         enabled
@@ -216,8 +214,8 @@ fun LunaApp(
             engineVersion = engine.versionLabel()
         }
     }
-    val instagramSignedIn = if (appContainer == null) false else {
-        val signedIn by appContainer.instagramSignedIn.collectAsStateWithLifecycle()
+    val signedInPlatforms: Set<SocialLogin> = if (appContainer == null) emptySet() else {
+        val signedIn by appContainer.signedInPlatforms.collectAsStateWithLifecycle()
         signedIn
     }
     var showSnifferDialog by rememberSaveable { mutableStateOf(false) }
@@ -379,21 +377,15 @@ fun LunaApp(
         }
     }
 
-    val hazeState = rememberLunaHazeState()
-    val navOverlayBottom = 68.dp + 14.dp + 8.dp +
-        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-
+    // The dock is a normal layout sibling below the content, so screens need no extra bottom inset.
     CompositionLocalProvider(
-        LocalHazeState provides hazeState,
-        LocalOverlayInsets provides PaddingValues(bottom = navOverlayBottom),
+        LocalOverlayInsets provides PaddingValues(0.dp),
     ) {
-        Box(modifier = Modifier.fillMaxSize().background(colors.panel)) {
-            // LiveQueueScreen marks its scrolling content so its control bar can sample it.
-            val screenBackdrop = if (selectedTab == LunaTab.LIVE) Modifier else Modifier.haze(hazeState)
+        Column(modifier = Modifier.fillMaxSize().background(colors.panel)) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .then(screenBackdrop)
+                    .weight(1f)
+                    .fillMaxWidth()
                     .statusBarsPadding(),
             ) {
                 when (selectedTab) {
@@ -453,7 +445,10 @@ fun LunaApp(
                                 showInfo("Couldn't change the icon")
                             }
                         },
-                        onPickPhoto = { photoPicker.launch("image/*") },
+                        onPickPhoto = {
+                            if (customLogo != null) showPhotoOptions = true
+                            else photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
                         onRestart = {
                             context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
                                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -461,11 +456,11 @@ fun LunaApp(
                             }
                             (context as? Activity)?.finishAffinity()
                         },
-                        instagramSignedIn = instagramSignedIn,
-                        onSignInInstagram = { showInstagramLogin = true },
-                        onSignOutInstagram = {
-                            appContainer?.signOutInstagram()
-                            showInfo("Signed out of Instagram")
+                        signedInPlatforms = signedInPlatforms,
+                        onSignIn = { loginPlatformId = it.id },
+                        onSignOut = {
+                            appContainer?.signOut(it)
+                            showInfo("Signed out of ${it.label}")
                         },
                         engineSupported = appContainer?.advancedEngine?.isSupported == true,
                         engineEnabled = engineEnabled,
@@ -490,59 +485,96 @@ fun LunaApp(
                             if (appContainer == null) stateHolder.toggleWifiOnly()
                             else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
                         },
-                        onToggleDynamicIsland = {
-                            when {
-                                appContainer == null -> stateHolder.toggleDynamicIsland()
-                                appContainer.dynamicIslandOverlay.value -> appContainer.dynamicIslandOverlay.value = false
-                                IslandOverlayProvider.isAvailable(context) -> appContainer.dynamicIslandOverlay.value = true
-                                else -> {
-                                    // The system screen grants "Display over other apps"; ON_RESUME finishes the switch.
-                                    pendingIsland = true
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                    )
-                                }
-                            }
-                        },
                         onToggleBackgroundClipboard = {
                             if (appContainer == null) stateHolder.toggleBackgroundClipboard()
                             else appContainer.backgroundClipboardMonitor.value = !appContainer.backgroundClipboardMonitor.value
                         },
                     )
                 }
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
-            // Soft fade under the nav so list rows do not show raw in the gap below the glass pill.
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(navOverlayBottom + 24.dp)
-                    .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, colors.panel.copy(alpha = 0.9f))),
-                    ),
-            )
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = navOverlayBottom),
-            )
             LunaBottomNav(
                 selectedTab = selectedTab,
                 activeCount = uiState.activeCount,
                 onSelectTab = { selectedTab = it },
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }
 
-    if (showInstagramLogin) {
-        InstagramLoginDialog(
-            onSignedIn = {
-                val stored = appContainer?.onInstagramLoginFinished() == true
-                showInstagramLogin = false
-                showInfo(if (stored) "Signed in to Instagram" else "Couldn't save the Instagram session")
+    SocialLogin.entries.firstOrNull { it.id == loginPlatformId }?.let { platform ->
+        SocialLoginDialog(
+            platform = platform,
+            onSignedIn = { cookies ->
+                val stored = appContainer?.onSocialLoginFinished(platform, cookies) == true
+                loginPlatformId = null
+                showInfo(if (stored) "Signed in to ${platform.label}" else "Couldn't save the ${platform.label} session")
             },
-            onDismiss = { showInstagramLogin = false },
+            onDismiss = { loginPlatformId = null },
+        )
+    }
+
+    if (showHideOriginal) {
+        AlertDialog(
+            onDismissRequest = { showHideOriginal = false },
+            containerColor = colors.card,
+            title = { Text("Use only your photo?", color = colors.text) },
+            text = {
+                Text(
+                    "Android can't repaint Luna's own icon, so your photo is a shortcut. Tap Add, then hide the " +
+                        "original icon so only the photo remains. Don't delete the shortcut afterwards. " +
+                        "If the shortcut shows a small badge (Xiaomi does this), long-press the home screen > Widgets > " +
+                        "Luna photo icon and place that instead; it usually has no badge. " +
+                        "Remove photo brings the original icon back.",
+                    color = colors.muted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    // The dialog stays open until the shortcut really exists, so the user can tap Add first.
+                    // Never leave the app without a launcher entry: require the photo shortcut to be pinned first.
+                    val pinned = runCatching {
+                        context.getSystemService(android.content.pm.ShortcutManager::class.java)
+                            ?.pinnedShortcuts?.any { it.id == "luna_photo_shortcut" } == true
+                    }.getOrDefault(false)
+                    if (pinned) showHideOriginal = false
+                    showInfo(
+                        when {
+                            !pinned -> "Add the photo shortcut to your home screen first, then tap Hide original again."
+                            AppIconSwitcher.hideAllLauncherIcons(context) -> "Original icon hidden"
+                            else -> "Couldn't hide the original icon"
+                        },
+                    )
+                }) { Text("Hide original", color = colors.accent) }
+            },
+            dismissButton = { TextButton(onClick = { showHideOriginal = false }) { Text("Keep both", color = colors.muted) } },
+        )
+    }
+
+    if (showPhotoOptions) {
+        AlertDialog(
+            onDismissRequest = { showPhotoOptions = false },
+            containerColor = colors.card,
+            title = { Text("Custom photo", color = colors.text) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPhotoOptions = false
+                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }) { Text("Change photo", color = colors.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showPhotoOptions = false
+                    CustomLogo.clear(context)
+                    customLogo = null
+                    // Bring the stock launcher icon back in case it was hidden for the photo shortcut.
+                    AppIconSwitcher.apply(context, AppIcon.LILAC)
+                    currentIcon = AppIcon.LILAC
+                    showInfo("Custom photo removed")
+                }) { Text("Remove photo", color = colors.muted) }
+            },
         )
     }
 
@@ -553,7 +585,14 @@ fun LunaApp(
             onDone = { shortcutRequested ->
                 customLogo = CustomLogo.load(context)?.asImageBitmap()
                 photoUri = null
-                showInfo(if (shortcutRequested) "Logo saved. Confirm the shortcut." else "Logo saved")
+                if (shortcutRequested) showHideOriginal = true
+                showInfo(
+                    if (shortcutRequested) {
+                        "Logo saved. Confirm the home-screen shortcut. If none appears, allow Home screen shortcuts in App info > Permissions (Xiaomi)."
+                    } else {
+                        "Logo saved in the app. Your launcher can't use a photo as the app icon or add a shortcut; pick Lilac, Mono or Glow instead. On Xiaomi, check App info > Permissions > Home screen shortcuts."
+                    },
+                )
             },
             onError = {
                 photoUri = null

@@ -48,8 +48,11 @@ fun PhotoIconDialog(
 ) {
     val context = LocalContext.current
     val colors = LunaTheme.colors
+    var decodeFailed by remember(uri) { mutableStateOf(false) }
     val source by produceState<Bitmap?>(initialValue = null, uri) {
-        value = withContext(Dispatchers.IO) { CustomLogo.decodeFromUri(context, uri, maxSide = 768) }
+        val decoded = withContext(Dispatchers.IO) { CustomLogo.decodeFromUri(context, uri, maxSide = 768) }
+        decodeFailed = decoded == null
+        value = decoded
     }
     var zoom by remember { mutableFloatStateOf(1f) }
     var saving by remember { mutableStateOf(false) }
@@ -76,7 +79,9 @@ fun PhotoIconDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 val preview = previewBitmap
-                if (preview == null) {
+                if (decodeFailed) {
+                    Text("Can't read this image. Try a JPG or PNG.", style = LunaTypography.Meta, color = colors.muted)
+                } else if (preview == null) {
                     Text("Loading…", style = LunaTypography.Meta, color = colors.muted)
                 } else {
                     Image(
@@ -93,7 +98,7 @@ fun PhotoIconDialog(
                         colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
                     )
                     Text(
-                        "Android can't swap the launcher icon to a photo. Luna adds a home-screen shortcut with your photo.",
+                        "Your photo becomes the logo inside Luna. Android can't swap the launcher icon itself, so Luna also offers a home-screen shortcut with your photo.",
                         style = LunaTypography.Meta,
                         color = colors.muted,
                     )
