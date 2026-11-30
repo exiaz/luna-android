@@ -34,6 +34,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.ImageBitmap
+import com.luna.android.appearance.AppIcon
 import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.storage.FolderSettings
 import com.luna.android.storage.MediaKind
@@ -52,6 +54,15 @@ fun SettingsScreen(
     onSelectPhotoFormat: (PhotoDownloadFormat) -> Unit = {},
     folders: FolderSettings = FolderSettings(),
     onChangeFolders: (FolderSettings) -> Unit = {},
+    currentIcon: AppIcon = AppIcon.LILAC,
+    customLogo: ImageBitmap? = null,
+    iconNeedsRestart: Boolean = false,
+    onSelectIcon: (AppIcon) -> Unit = {},
+    onPickPhoto: () -> Unit = {},
+    onRestart: () -> Unit = {},
+    instagramSignedIn: Boolean = false,
+    onSignInInstagram: () -> Unit = {},
+    onSignOutInstagram: () -> Unit = {},
     onToggleWifiOnly: () -> Unit,
     onToggleDynamicIsland: () -> Unit,
     onToggleBackgroundClipboard: () -> Unit,
@@ -107,6 +118,21 @@ fun SettingsScreen(
                 )
             }
         }
+
+        AppearanceCard(
+            currentIcon = currentIcon,
+            customLogo = customLogo,
+            needsRestart = iconNeedsRestart,
+            onSelectIcon = onSelectIcon,
+            onPickPhoto = onPickPhoto,
+            onRestart = onRestart,
+        )
+
+        AccountCard(
+            instagramSignedIn = instagramSignedIn,
+            onSignIn = onSignInInstagram,
+            onSignOut = onSignOutInstagram,
+        )
 
         // Engine & Storage Card
         LunaCard(

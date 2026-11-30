@@ -12,9 +12,12 @@ import com.luna.android.extractor.Tier1SocialExtractor
 import com.luna.android.service.DownloadQueueController
 import com.luna.android.service.NetworkMonitor
 import com.luna.android.storage.FolderSettings
+import com.luna.android.storage.KeystoreSecretBox
 import com.luna.android.storage.MediaPostProcessor
 import com.luna.android.storage.MediaStoragePublisher
 import com.luna.android.storage.PhotoDownloadFormat
+import com.luna.android.storage.SessionVault
+import com.luna.android.storage.isInstagramSession
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -23,10 +26,43 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+
+private const val INSTAGRAM_HOST = "instagram.com"
+private const val INSTAGRAM_URL = "https://www.instagram.com"
+
+private fun HttpUrl.canSendInstagramSession(): Boolean =
+    isHttps && (host == INSTAGRAM_HOST || host.endsWith(".$INSTAGRAM_HOST"))
+
+private val instagramRedirectGuard = Interceptor { chain ->
+    val request = chain.request()
+    val safeRequest = if (chain.call().request().url.canSendInstagramSession() &&
+        !request.url.canSendInstagramSession()
+    ) {
+        request.newBuilder().removeHeader("Cookie").build()
+    } else {
+        request
+    }
+    chain.proceed(safeRequest)
+}
 
 class AppContainer(context: Context) {
     private val prefs = context.getSharedPreferences("luna_prefs", Context.MODE_PRIVATE)
+    val sessionVault: SessionVault = SessionVault(
+        context.getSharedPreferences("luna_vault", Context.MODE_PRIVATE),
+        KeystoreSecretBox(),
+    )
+    val instagramSignedIn: MutableStateFlow<Boolean> = MutableStateFlow(sessionVault.has(INSTAGRAM_HOST))
+
+    init {
+        if (instagramSignedIn.value) {
+            restoreInstagramSession()
+        }
+    }
+
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor { chain ->
             val request = chain.request()
@@ -57,15 +93,14 @@ class AppContainer(context: Context) {
                         host.contains("twitter.com")
                     )
             ) {
-                val cookie = runCatching { CookieManager.getInstance().getCookie(request.url.toString()) }
-                    .getOrNull()
-                    ?.takeIf { it.isNotBlank() }
+                val cookie = cookieFor(request.url.toString(), request.url)
                 if (cookie != null) {
                     builder.header("Cookie", cookie)
                 }
             }
             chain.proceed(builder.build())
         }
+        .addNetworkInterceptor(instagramRedirectGuard)
         .build()
     val database: LunaDatabase = LunaDatabase.getInstance(context)
     val store: RoomDownloadStore = RoomDownloadStore(database.downloadDao())
@@ -77,10 +112,11 @@ class AppContainer(context: Context) {
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
+        .addNetworkInterceptor(instagramRedirectGuard)
         .build()
     val socialExtractor: Tier1SocialExtractor = Tier1SocialExtractor(
         client = extractorClient,
-        cookieProvider = { url -> runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull() },
+        cookieProvider = { url -> cookieFor(url, url.toHttpUrlOrNull()) },
     )
     val mediaPublisher: MediaStoragePublisher = MediaStoragePublisher(context)
     val mediaPostProcessor: MediaPostProcessor = MediaPostProcessor()
@@ -134,6 +170,56 @@ class AppContainer(context: Context) {
             }
         },
     )
+
+    fun onInstagramLoginFinished() {
+        val cookies = CookieManager.getInstance()
+        val cookie = cookies.getCookie(INSTAGRAM_URL) ?: return
+        if (!isInstagramSession(cookie)) return
+        if (runCatching { sessionVault.save(INSTAGRAM_HOST, cookie) }.isFailure) return
+        cookies.flush()
+        instagramSignedIn.value = true
+    }
+
+    fun signOutInstagram() {
+        sessionVault.clear(INSTAGRAM_HOST)
+        val cookies = CookieManager.getInstance()
+        for (domain in listOf(INSTAGRAM_HOST, "www.$INSTAGRAM_HOST", "i.$INSTAGRAM_HOST")) {
+            val url = "https://$domain"
+            val names = cookies.getCookie(url).orEmpty().split(';')
+                .map { it.substringBefore('=').trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            for (name in names) {
+                val expired = "$name=; Max-Age=0; Path=/; Secure"
+                cookies.setCookie(url, expired)
+                cookies.setCookie(url, "$expired; Domain=.$domain")
+            }
+        }
+        cookies.flush()
+        instagramSignedIn.value = false
+    }
+
+    private fun cookieFor(url: String, parsedUrl: HttpUrl?): String? {
+        val webCookie = runCatching { CookieManager.getInstance().getCookie(url) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        if (webCookie != null) return webCookie
+        if (parsedUrl?.canSendInstagramSession() != true) return null
+        return sessionVault.load(INSTAGRAM_HOST)
+    }
+
+    private fun restoreInstagramSession() {
+        val cookies = CookieManager.getInstance()
+        if (isInstagramSession(cookies.getCookie(INSTAGRAM_URL))) return
+        val cookie = sessionVault.load(INSTAGRAM_HOST) ?: return
+        for (rawPair in cookie.split(';')) {
+            val pair = rawPair.trim()
+            if (pair.indexOf('=') <= 0) continue
+            val httpOnly = if (pair.startsWith("sessionid=")) "; HttpOnly" else ""
+            cookies.setCookie(INSTAGRAM_URL, "$pair; Path=/; Secure$httpOnly")
+        }
+        cookies.flush()
+    }
 
     fun setFolderSettings(settings: FolderSettings) {
         folderSettings.value = settings

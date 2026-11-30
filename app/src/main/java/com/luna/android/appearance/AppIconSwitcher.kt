@@ -1,0 +1,51 @@
+package com.luna.android.appearance
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+
+enum class AppIcon(val aliasName: String, val label: String) {
+    LILAC("icon.IconLilac", "Lilac"),
+    MONO("icon.IconMono", "Mono"),
+    GLOW("icon.IconGlow", "Glow")
+}
+
+object AppIconSwitcher {
+    @Synchronized
+    fun current(context: Context): AppIcon {
+        val packageManager = context.packageManager
+        val states = AppIcon.values().associateWith { icon ->
+            packageManager.getComponentEnabledSetting(component(context, icon))
+        }
+        return states.entries.firstOrNull { it.value == PackageManager.COMPONENT_ENABLED_STATE_ENABLED }
+            ?.key ?: AppIcon.LILAC
+    }
+
+    @Synchronized
+    fun apply(context: Context, icon: AppIcon): Boolean {
+        val packageManager = context.packageManager
+        return try {
+            packageManager.setComponentEnabledSetting(
+                component(context, icon),
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                PackageManager.DONT_KILL_APP
+            )
+            for (other in AppIcon.values()) {
+                if (other == icon) continue
+                packageManager.setComponentEnabledSetting(
+                    component(context, other),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
+            true
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun component(context: Context, icon: AppIcon): ComponentName =
+        ComponentName(context.packageName, "${context.packageName}.${icon.aliasName}")
+}

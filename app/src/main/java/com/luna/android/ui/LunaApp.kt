@@ -42,6 +42,12 @@ import com.luna.android.extractor.ExtractedMedia
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
 import com.luna.android.storage.FolderSettings
+import android.net.Uri
+import androidx.compose.ui.graphics.asImageBitmap
+import com.luna.android.appearance.AppIconSwitcher
+import com.luna.android.appearance.CustomLogo
+import com.luna.android.ui.components.InstagramLoginDialog
+import com.luna.android.ui.components.PhotoIconDialog
 import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.service.DownloadForegroundService
 import com.luna.android.service.TrackedDownload
@@ -152,6 +158,16 @@ fun LunaApp(
     var selectedTab by rememberSaveable { mutableStateOf(LunaTab.HOME) }
     BackHandler(enabled = selectedTab != LunaTab.HOME) { selectedTab = LunaTab.HOME }
     var showAddUrlDialog by rememberSaveable { mutableStateOf(false) }
+    var showInstagramLogin by remember { mutableStateOf(false) }
+    var photoUri by remember { mutableStateOf<Uri?>(null) }
+    var currentIcon by remember { mutableStateOf(AppIconSwitcher.current(context)) }
+    var iconNeedsRestart by remember { mutableStateOf(false) }
+    var customLogo by remember { mutableStateOf(CustomLogo.load(context)?.asImageBitmap()) }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> photoUri = uri }
+    val instagramSignedIn = if (appContainer == null) false else {
+        val signedIn by appContainer.instagramSignedIn.collectAsStateWithLifecycle()
+        signedIn
+    }
     var showSnifferDialog by rememberSaveable { mutableStateOf(false) }
     var pendingPickerMedia by remember { mutableStateOf<List<ExtractedMedia>>(emptyList()) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -351,6 +367,31 @@ fun LunaApp(
                     },
                     folders = folderSettings,
                     onChangeFolders = { appContainer?.setFolderSettings(it) },
+                    currentIcon = currentIcon,
+                    customLogo = customLogo,
+                    iconNeedsRestart = iconNeedsRestart,
+                    onSelectIcon = { icon ->
+                        if (AppIconSwitcher.apply(context, icon)) {
+                            currentIcon = icon
+                            iconNeedsRestart = true
+                        } else {
+                            showInfo("Couldn't change the icon")
+                        }
+                    },
+                    onPickPhoto = { photoPicker.launch("image/*") },
+                    onRestart = {
+                        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                            context.startActivity(launch)
+                        }
+                        (context as? Activity)?.finishAffinity()
+                    },
+                    instagramSignedIn = instagramSignedIn,
+                    onSignInInstagram = { showInstagramLogin = true },
+                    onSignOutInstagram = {
+                        appContainer?.signOutInstagram()
+                        showInfo("Signed out of Instagram")
+                    },
                     onToggleWifiOnly = {
                         if (appContainer == null) stateHolder.toggleWifiOnly()
                         else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
@@ -366,6 +407,29 @@ fun LunaApp(
                 )
             }
         }
+    }
+
+    if (showInstagramLogin) {
+        InstagramLoginDialog(
+            onSignedIn = {
+                appContainer?.onInstagramLoginFinished()
+                showInstagramLogin = false
+                showInfo("Signed in to Instagram")
+            },
+            onDismiss = { showInstagramLogin = false },
+        )
+    }
+
+    photoUri?.let { uri ->
+        PhotoIconDialog(
+            uri = uri,
+            onDismiss = { photoUri = null },
+            onDone = { shortcutRequested ->
+                customLogo = CustomLogo.load(context)?.asImageBitmap()
+                photoUri = null
+                showInfo(if (shortcutRequested) "Logo saved. Confirm the shortcut." else "Logo saved")
+            },
+        )
     }
 
     if (showAddUrlDialog) {
