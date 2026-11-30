@@ -41,6 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.luna.android.ui.components.GlassPill
 import com.luna.android.ui.components.LiveControlBar
+import com.luna.android.ui.components.LocalHazeState
+import com.luna.android.ui.components.LocalOverlayInsets
+import dev.chrisbanes.haze.haze
 import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.components.LunaEmptyState
 import com.luna.android.ui.components.LunaProgressBar
@@ -71,10 +74,13 @@ fun LiveQueueScreen(
 ) {
     val colors = LunaTheme.colors
 
+    val overlayBottom = LocalOverlayInsets.current.calculateBottomPadding()
+
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Page Header
@@ -125,7 +131,7 @@ fun LiveQueueScreen(
 
         // Download List
         if (uiState.filteredItems.isEmpty()) {
-            Box(modifier = Modifier.weight(1f)) {
+            Box(modifier = Modifier.weight(1f).padding(bottom = overlayBottom + 88.dp)) {
                 LunaEmptyState(
                     text = "No downloads yet. Paste a link to start.",
                     ctaLabel = "Paste link",
@@ -133,7 +139,12 @@ fun LiveQueueScreen(
                 )
             }
         } else LazyColumn(
-            modifier = Modifier.weight(1f).clipToBounds(),
+            // The list is this screen's blur source (LunaApp leaves the Live tab unmarked because the control
+            // bar is a child of this screen and a blur child cannot sit inside its own source).
+            modifier = Modifier.weight(1f).clipToBounds().then(
+                LocalHazeState.current?.let { Modifier.haze(it) } ?: Modifier,
+            ),
+            contentPadding = PaddingValues(bottom = overlayBottom + 88.dp + 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(
@@ -153,8 +164,13 @@ fun LiveQueueScreen(
             }
         }
 
-        // Docked Responsive Control Bar
+    }
+
+        // Floating control bar over the list
         LiveControlBar(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 16.dp, end = 16.dp, bottom = overlayBottom),
             totalSpeedBytesPerSec = uiState.totalSpeedBytesPerSec,
             activeCount = uiState.activeCount,
             totalSegments = uiState.totalSegments,

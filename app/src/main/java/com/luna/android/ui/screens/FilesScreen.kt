@@ -37,6 +37,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.components.LunaEmptyState
 import com.luna.android.ui.components.LunaStatusPill
@@ -156,6 +157,7 @@ fun FilesScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = LocalOverlayInsets.current.calculateBottomPadding() + 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(

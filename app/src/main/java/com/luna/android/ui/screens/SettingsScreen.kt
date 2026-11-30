@@ -40,6 +40,7 @@ import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.storage.FolderSettings
 import com.luna.android.storage.MediaKind
 import com.luna.android.storage.PhotoDownloadFormat
+import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.model.LunaUiState
 import com.luna.android.ui.theme.LunaShapes
@@ -300,6 +301,7 @@ fun SettingsScreen(
                 )
             }
         }
+        Spacer(Modifier.height(LocalOverlayInsets.current.calculateBottomPadding() + 12.dp))
     }
 }
 

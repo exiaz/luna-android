@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.components.LunaProgressBar
 import com.luna.android.ui.model.DownloadStatus
@@ -525,6 +526,7 @@ fun HomeScreen(
                 }
             }
         }
+        Spacer(Modifier.height(LocalOverlayInsets.current.calculateBottomPadding() + 12.dp))
     }
 }
 

@@ -11,14 +11,23 @@ import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,8 +36,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -58,9 +69,12 @@ import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.service.DownloadForegroundService
 import com.luna.android.service.TrackedDownload
 import com.luna.android.ui.components.AddUrlDialog
+import com.luna.android.ui.components.LocalHazeState
+import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaBottomNav
 import com.luna.android.ui.components.PostMediaPickerDialog
 import com.luna.android.ui.components.WebViewSnifferDialog
+import com.luna.android.ui.components.rememberLunaHazeState
 import java.io.File
 import java.io.FileNotFoundException
 import com.luna.android.ui.model.DownloadItem
@@ -74,6 +88,7 @@ import com.luna.android.ui.screens.HomeScreen
 import com.luna.android.ui.screens.LiveQueueScreen
 import com.luna.android.ui.screens.SettingsScreen
 import com.luna.android.ui.theme.LunaTheme
+import dev.chrisbanes.haze.haze
 import java.net.URI
 import java.util.Locale
 import kotlinx.coroutines.launch
@@ -364,140 +379,159 @@ fun LunaApp(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = colors.panel,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
-                LunaBottomNav(
-                    selectedTab = selectedTab,
-                    activeCount = uiState.activeCount,
-                    onSelectTab = { selectedTab = it },
-                )
-            },
-        ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .padding(innerPadding),
-        ) {
-            when (selectedTab) {
-                LunaTab.HOME -> HomeScreen(
-                    uiState = uiState,
-                    onOpenAddUrl = { showAddUrlDialog = true },
-                    onOpenSniffer = {
-                        if (FlavorCapabilities.supportsSocialCapture) {
-                            showSnifferDialog = true
-                        } else {
-                            showAddUrlDialog = true
-                        }
-                    },
-                    onOpenSettings = { selectedTab = LunaTab.SETTINGS },
-                    onOpenLiveQueue = { selectedTab = LunaTab.LIVE },
-                    onOpenFiles = { selectedTab = LunaTab.FILES },
-                    onTogglePauseAll = ::togglePauseAll,
-                    onTogglePrimaryPause = ::toggleItemPause,
-                )
+    val hazeState = rememberLunaHazeState()
+    val navOverlayBottom = 68.dp + 14.dp + 8.dp +
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-                LunaTab.LIVE -> LiveQueueScreen(
-                    uiState = uiState,
-                    onSelectFilter = { filter ->
-                        if (appContainer == null) stateHolder.setFilter(filter) else liveFilter = filter
-                    },
-                    onToggleItemPause = ::toggleItemPause,
-                    onToggleSpeedLimit = ::toggleSpeedLimit,
-                    onTogglePauseAll = ::togglePauseAll,
-                    onOpenAddUrl = { showAddUrlDialog = true },
-                    onOpenCompletedItem = ::openDownloadedItem,
-                )
-
-                LunaTab.FILES -> FilesScreen(
-                    uiState = uiState,
-                    onOpenItem = ::openDownloadedItem,
-                    onOpenAddUrl = { showAddUrlDialog = true },
-                )
-
-                LunaTab.SETTINGS -> SettingsScreen(
-                    uiState = uiState,
-                    hasNotificationPermission = hasNotificationPermission,
-                    onRequestNotificationPermission = ::requestNotificationPermission,
-                    onSelectPhotoFormat = { format ->
-                        if (appContainer == null) stateHolder.setPhotoFormat(format)
-                        else appContainer.setPhotoFormat(format)
-                    },
-                    folders = folderSettings,
-                    onChangeFolders = { appContainer?.setFolderSettings(it) },
-                    currentIcon = currentIcon,
-                    customLogo = customLogo,
-                    iconNeedsRestart = iconNeedsRestart,
-                    onSelectIcon = { icon ->
-                        if (AppIconSwitcher.apply(context, icon)) {
-                            currentIcon = icon
-                            iconNeedsRestart = true
-                        } else {
-                            showInfo("Couldn't change the icon")
-                        }
-                    },
-                    onPickPhoto = { photoPicker.launch("image/*") },
-                    onRestart = {
-                        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
-                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                            context.startActivity(launch)
-                        }
-                        (context as? Activity)?.finishAffinity()
-                    },
-                    instagramSignedIn = instagramSignedIn,
-                    onSignInInstagram = { showInstagramLogin = true },
-                    onSignOutInstagram = {
-                        appContainer?.signOutInstagram()
-                        showInfo("Signed out of Instagram")
-                    },
-                    engineSupported = appContainer?.advancedEngine?.isSupported == true,
-                    engineEnabled = engineEnabled,
-                    engineVersion = engineVersion,
-                    engineUpdateStatus = engineUpdateStatus,
-                    engineUpdating = engineUpdating,
-                    onToggleEngine = {
-                        appContainer?.let { it.advancedEngineEnabled.value = !it.advancedEngineEnabled.value }
-                    },
-                    onUpdateEngine = {
-                        val engine = appContainer?.advancedEngine
-                        if (engine != null && !engineUpdating) {
-                            engineUpdating = true
-                            scope.launch {
-                                engineUpdateStatus = engine.updateEngine().fold({ it }, { "Update failed" })
-                                engineVersion = engine.versionLabel()
-                                engineUpdating = false
+    CompositionLocalProvider(
+        LocalHazeState provides hazeState,
+        LocalOverlayInsets provides PaddingValues(bottom = navOverlayBottom),
+    ) {
+        Box(modifier = Modifier.fillMaxSize().background(colors.panel)) {
+            // LiveQueueScreen marks its scrolling content so its control bar can sample it.
+            val screenBackdrop = if (selectedTab == LunaTab.LIVE) Modifier else Modifier.haze(hazeState)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(screenBackdrop)
+                    .statusBarsPadding(),
+            ) {
+                when (selectedTab) {
+                    LunaTab.HOME -> HomeScreen(
+                        uiState = uiState,
+                        onOpenAddUrl = { showAddUrlDialog = true },
+                        onOpenSniffer = {
+                            if (FlavorCapabilities.supportsSocialCapture) {
+                                showSnifferDialog = true
+                            } else {
+                                showAddUrlDialog = true
                             }
-                        }
-                    },
-                    onToggleWifiOnly = {
-                        if (appContainer == null) stateHolder.toggleWifiOnly()
-                        else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
-                    },
-                    onToggleDynamicIsland = {
-                        when {
-                            appContainer == null -> stateHolder.toggleDynamicIsland()
-                            appContainer.dynamicIslandOverlay.value -> appContainer.dynamicIslandOverlay.value = false
-                            IslandOverlayProvider.isAvailable(context) -> appContainer.dynamicIslandOverlay.value = true
-                            else -> {
-                                // The system screen grants "Display over other apps"; ON_RESUME finishes the switch.
-                                pendingIsland = true
-                                context.startActivity(
-                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
+                        },
+                        onOpenSettings = { selectedTab = LunaTab.SETTINGS },
+                        onOpenLiveQueue = { selectedTab = LunaTab.LIVE },
+                        onOpenFiles = { selectedTab = LunaTab.FILES },
+                        onTogglePauseAll = ::togglePauseAll,
+                        onTogglePrimaryPause = ::toggleItemPause,
+                    )
+
+                    LunaTab.LIVE -> LiveQueueScreen(
+                        uiState = uiState,
+                        onSelectFilter = { filter ->
+                            if (appContainer == null) stateHolder.setFilter(filter) else liveFilter = filter
+                        },
+                        onToggleItemPause = ::toggleItemPause,
+                        onToggleSpeedLimit = ::toggleSpeedLimit,
+                        onTogglePauseAll = ::togglePauseAll,
+                        onOpenAddUrl = { showAddUrlDialog = true },
+                        onOpenCompletedItem = ::openDownloadedItem,
+                    )
+
+                    LunaTab.FILES -> FilesScreen(
+                        uiState = uiState,
+                        onOpenItem = ::openDownloadedItem,
+                        onOpenAddUrl = { showAddUrlDialog = true },
+                    )
+
+                    LunaTab.SETTINGS -> SettingsScreen(
+                        uiState = uiState,
+                        hasNotificationPermission = hasNotificationPermission,
+                        onRequestNotificationPermission = ::requestNotificationPermission,
+                        onSelectPhotoFormat = { format ->
+                            if (appContainer == null) stateHolder.setPhotoFormat(format)
+                            else appContainer.setPhotoFormat(format)
+                        },
+                        folders = folderSettings,
+                        onChangeFolders = { appContainer?.setFolderSettings(it) },
+                        currentIcon = currentIcon,
+                        customLogo = customLogo,
+                        iconNeedsRestart = iconNeedsRestart,
+                        onSelectIcon = { icon ->
+                            if (AppIconSwitcher.apply(context, icon)) {
+                                currentIcon = icon
+                                iconNeedsRestart = true
+                            } else {
+                                showInfo("Couldn't change the icon")
                             }
-                        }
-                    },
-                    onToggleBackgroundClipboard = {
-                        if (appContainer == null) stateHolder.toggleBackgroundClipboard()
-                        else appContainer.backgroundClipboardMonitor.value = !appContainer.backgroundClipboardMonitor.value
-                    },
-                )
+                        },
+                        onPickPhoto = { photoPicker.launch("image/*") },
+                        onRestart = {
+                            context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
+                                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                context.startActivity(launch)
+                            }
+                            (context as? Activity)?.finishAffinity()
+                        },
+                        instagramSignedIn = instagramSignedIn,
+                        onSignInInstagram = { showInstagramLogin = true },
+                        onSignOutInstagram = {
+                            appContainer?.signOutInstagram()
+                            showInfo("Signed out of Instagram")
+                        },
+                        engineSupported = appContainer?.advancedEngine?.isSupported == true,
+                        engineEnabled = engineEnabled,
+                        engineVersion = engineVersion,
+                        engineUpdateStatus = engineUpdateStatus,
+                        engineUpdating = engineUpdating,
+                        onToggleEngine = {
+                            appContainer?.let { it.advancedEngineEnabled.value = !it.advancedEngineEnabled.value }
+                        },
+                        onUpdateEngine = {
+                            val engine = appContainer?.advancedEngine
+                            if (engine != null && !engineUpdating) {
+                                engineUpdating = true
+                                scope.launch {
+                                    engineUpdateStatus = engine.updateEngine().fold({ it }, { "Update failed" })
+                                    engineVersion = engine.versionLabel()
+                                    engineUpdating = false
+                                }
+                            }
+                        },
+                        onToggleWifiOnly = {
+                            if (appContainer == null) stateHolder.toggleWifiOnly()
+                            else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
+                        },
+                        onToggleDynamicIsland = {
+                            when {
+                                appContainer == null -> stateHolder.toggleDynamicIsland()
+                                appContainer.dynamicIslandOverlay.value -> appContainer.dynamicIslandOverlay.value = false
+                                IslandOverlayProvider.isAvailable(context) -> appContainer.dynamicIslandOverlay.value = true
+                                else -> {
+                                    // The system screen grants "Display over other apps"; ON_RESUME finishes the switch.
+                                    pendingIsland = true
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            }
+                        },
+                        onToggleBackgroundClipboard = {
+                            if (appContainer == null) stateHolder.toggleBackgroundClipboard()
+                            else appContainer.backgroundClipboardMonitor.value = !appContainer.backgroundClipboardMonitor.value
+                        },
+                    )
+                }
             }
+            // Soft fade under the nav so list rows do not show raw in the gap below the glass pill.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(navOverlayBottom + 24.dp)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, colors.panel.copy(alpha = 0.9f))),
+                    ),
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = navOverlayBottom),
+            )
+            LunaBottomNav(
+                selectedTab = selectedTab,
+                activeCount = uiState.activeCount,
+                onSelectTab = { selectedTab = it },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 
@@ -577,7 +611,6 @@ fun LunaApp(
                 selectedTab = LunaTab.LIVE
             },
         )
-    }
     }
 }
 

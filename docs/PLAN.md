@@ -47,6 +47,11 @@ Dokumen ini berisi roadmap pengembangan bertahap (M0–M5), rencana distribusi *
 - Build varian `play` (`./gradlew bundlePlayRelease` -> AAB, tanpa `yt-dlp`, verifikasi 100% kepatuhan kebijakan Play Store).
 - Pemenuhan seluruh syarat administrasi, deklarasi teknis, dan Closed Testing sebelum rilis publik.
 
+### Roadmap Opsional (setelah UI dan fungsi stabil)
+- **Verifikasi arm64 di perangkat fisik:** APK rilis sideload sudah arm64-only (~56 MB) dan hanya diperiksa isi paketnya; emulator di host x86 tidak bisa menjalankan image ARM64. Uji di ponsel arm64: start, unduhan yt-dlp, island dengan lubang kamera nyata, ganti ikon di launcher, migrasi database dari data unduhan asli.
+- Opsi ukuran APK: pertimbangkan App Bundle/split per ABI bila distribusi diperluas.
+- Pemantauan baterai dan RAM saat unduhan berjalan lama (profiling di perangkat nyata).
+
 ---
 
 ## 2. Rencana Sideload (Tahap Awal / Pribadi)
