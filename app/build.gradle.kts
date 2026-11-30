@@ -27,8 +27,8 @@ android {
         applicationId = "com.luna.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.4.5"
+        versionCode = 7
+        versionName = "0.5.0"
 
         resourceConfigurations += listOf("en", "in", "id")
 
@@ -137,8 +137,11 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
 }
 
-// Release APKs target real phones only: drop the x86_64 emulator libraries (about half of the yt-dlp payload).
-androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+// The sideload release targets modern phones only: drop the x86_64 emulator libraries (about half of the
+// yt-dlp payload). The Play build keeps every ABI so it still runs on 32-bit and x86 devices.
+androidComponents.onVariants(
+    androidComponents.selector().withBuildType("release").withFlavor("distribution" to "sideload"),
+) { variant ->
     variant.packaging.jniLibs.excludes.addAll("**/x86_64/**", "**/x86/**", "**/armeabi-v7a/**")
 }
 
