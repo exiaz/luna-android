@@ -13,7 +13,7 @@ class LunaGrabTileService : TileService() {
         super.onStartListening()
         qsTile?.let { tile ->
             tile.state = Tile.STATE_INACTIVE
-            tile.label = "Luna Grab"
+            tile.label = "Unduh via Luna"
             tile.updateTile()
         }
     }

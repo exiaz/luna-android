@@ -155,7 +155,7 @@ internal fun DetectedMediaCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = item.caption ?: if (item.isVideo) "Video stream siap diunduh" else "Gambar terdeteksi dari halaman",
+                text = item.caption ?: if (item.isVideo) "Video siap diunduh" else "Gambar terdeteksi dari halaman",
                 style = LunaTypography.Meta,
                 color = colors.muted,
                 maxLines = 1,
@@ -165,7 +165,7 @@ internal fun DetectedMediaCard(
                 if (item.width != null && item.height != null) {
                     append("${item.width} × ${item.height}")
                 } else {
-                    append(if (item.isVideo) "MP4 Stream" else "Foto")
+                    append(if (item.isVideo) "Video MP4" else "Foto")
                 }
                 if (item.sourceHost.isNotBlank()) {
                     append(" · ${item.sourceHost}")

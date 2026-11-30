@@ -171,7 +171,7 @@ fun WebViewSnifferDialog(
             isInspectingPost = false
             when {
                 mediaList.isEmpty() -> {
-                    inspectStatusMessage = "Gagal mengambil media HD. Buka post lalu cek tab Lihat Media."
+                    inspectStatusMessage = "Gagal mengambil media HD. Buka postingan lalu cek tab Lihat Media."
                 }
                 else -> {
                     val deduped = mediaList.distinctBy { canonicalMediaKey(it.url) }
@@ -557,7 +557,7 @@ fun WebViewSnifferDialog(
                                             contentColor = colors.onAccent,
                                         ),
                                     ) {
-                                        Text("Retry", fontWeight = FontWeight.SemiBold)
+                                        Text("Coba Lagi", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -584,7 +584,7 @@ fun WebViewSnifferDialog(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Link Post Terdeteksi",
+                                        text = "Tautan Postingan Terdeteksi",
                                         style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
                                         color = colors.text,
                                     )
@@ -604,7 +604,7 @@ fun WebViewSnifferDialog(
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
                                     Text(
-                                        text = "Unduh Post Ini",
+                                        text = "Unduh Postingan Ini",
                                         style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
                                         color = colors.onAccent,
                                     )
@@ -720,9 +720,9 @@ fun WebViewSnifferDialog(
                                     )
                                     Text(
                                         text = if (avatarCount > 0 && !showAvatars) {
-                                            "$avatarCount avatar disembunyikan · Copy link untuk grab"
+                                            "$avatarCount avatar disembunyikan · salin tautan untuk mengunduh"
                                         } else {
-                                            "Buka post atau salin tautan untuk Unduh Post Ini"
+                                            "Buka postingan atau salin tautannya"
                                         },
                                         style = LunaTypography.Meta.copy(fontSize = 11.sp),
                                         color = colors.muted,
@@ -746,7 +746,7 @@ fun WebViewSnifferDialog(
                                             .padding(horizontal = 10.dp, vertical = 8.dp),
                                     ) {
                                         Text(
-                                            text = "Unduh Post",
+                                            text = "Unduh Postingan",
                                             style = LunaTypography.Chip,
                                             color = colors.accent,
                                         )
@@ -936,7 +936,7 @@ fun WebViewSnifferDialog(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "Belum ada media di filter ini. Scroll postingan atau aktifkan Avatar.",
+                                        text = "Belum ada media untuk pilihan ini. Gulir postingan atau aktifkan Avatar.",
                                         style = LunaTypography.Meta,
                                         color = colors.muted,
                                     )

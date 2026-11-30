@@ -233,7 +233,7 @@ internal fun PostMediaPickerSheet(
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
-                                text = "Slide #${index + 1} · ${if (item.isVideo) "Video HD" else "Foto HD"}",
+                                text = "Media #${index + 1} · ${if (item.isVideo) "Video HD" else "Foto HD"}",
                                 style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
                                 color = colors.text,
                                 maxLines = 1,
@@ -243,7 +243,7 @@ internal fun PostMediaPickerSheet(
                                 if (item.width != null && item.height != null) {
                                     append("${item.width} × ${item.height}")
                                 } else {
-                                    append(if (item.isVideo) "MP4 HD" else "Original")
+                                    append(if (item.isVideo) "MP4 HD" else "Asli")
                                 }
                                 if (!item.author.isNullOrBlank()) {
                                     append(" · @${item.author}")

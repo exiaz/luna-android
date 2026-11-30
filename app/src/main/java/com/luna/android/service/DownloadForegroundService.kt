@@ -48,10 +48,10 @@ class DownloadForegroundService : Service() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             notifications.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Active Downloads", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL_ID, "Unduhan Aktif", NotificationManager.IMPORTANCE_LOW),
             )
             notifications.createNotificationChannel(
-                NotificationChannel(DONE_CHANNEL_ID, "Download Alerts", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(DONE_CHANNEL_ID, "Notifikasi Unduhan", NotificationManager.IMPORTANCE_DEFAULT),
             )
         }
         scope.launch {
@@ -142,9 +142,9 @@ class DownloadForegroundService : Service() {
                                     id = rawUrl.hashCode(),
                                     title = if (isGrabbable) "Gagal mengambil media publik" else "Buka postingan terlebih dahulu",
                                     message = if (isGrabbable) {
-                                        "Pastikan link atau akun bersifat publik, atau buka lewat WebView Sniffer untuk mengambil media langsung."
+                                        "Pastikan tautan atau akun bersifat publik, atau gunakan pendeteksi media di WebView."
                                     } else {
-                                        "Link halaman beranda tidak berisi media. Buka postingan, Reel, atau profil lalu coba lagi."
+                                        "Tautan halaman beranda tidak berisi media. Buka postingan, Reel, atau profil lalu coba lagi."
                                     },
                                 )
                             } else {
@@ -216,7 +216,7 @@ class DownloadForegroundService : Service() {
         val percent = if (hasDeterminate) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
         val text = when {
             extracting -> "Mengambil media tanpa login..."
-            isPausedOnly -> "Ketuk Resume All untuk melanjutkan"
+            isPausedOnly -> "Ketuk Lanjutkan Semua"
             hasDeterminate -> String.format(
                 java.util.Locale.US,
                 "%.1f / %.1f MB · %s MB/s",
@@ -237,11 +237,11 @@ class DownloadForegroundService : Service() {
             .setOngoing(true)
 
         if (isPausedOnly) {
-            builder.addAction(android.R.drawable.ic_media_play, "Resume All", notificationAction(ACTION_RESUME_ALL, 3))
+            builder.addAction(android.R.drawable.ic_media_play, "Lanjutkan Semua", notificationAction(ACTION_RESUME_ALL, 3))
         } else {
-            builder.addAction(android.R.drawable.ic_media_pause, "Pause All", notificationAction(ACTION_PAUSE_ALL, 1))
+            builder.addAction(android.R.drawable.ic_media_pause, "Jeda Semua", notificationAction(ACTION_PAUSE_ALL, 1))
         }
-        builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel All", notificationAction(ACTION_CANCEL_ALL, 2))
+        builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Batalkan Semua", notificationAction(ACTION_CANCEL_ALL, 2))
         return builder.build()
     }
 

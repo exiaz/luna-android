@@ -123,8 +123,8 @@ fun SettingsScreen(
                 FolderRow(kind = kind, path = folders.pathFor(kind), onChange = { editing = kind })
             }
             SettingSwitchRow(
-                title = "Platform subfolders",
-                subtitle = "e.g. Movies/Luna/Instagram",
+                title = "Subfolder per platform",
+                subtitle = "Contoh: Movies/Luna/Instagram",
                 checked = folders.platformSubfolders,
                 onCheckedChange = { onChangeFolders(folders.copy(platformSubfolders = !folders.platformSubfolders)) },
             )
@@ -339,7 +339,7 @@ private fun FolderRow(kind: MediaKind, path: String, onChange: () -> Unit) {
             Text(text = kind.label, style = LunaTypography.CardTitle, color = colors.text)
             Text(text = path, style = LunaTypography.Meta, color = colors.muted)
         }
-        Text(text = "Change", style = LunaTypography.Chip, color = colors.accent)
+        Text(text = "Ubah", style = LunaTypography.Chip, color = colors.accent)
     }
 }
 
@@ -357,7 +357,7 @@ private fun FolderDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.card,
-        title = { Text("${kind.label} folder", style = LunaTypography.CardTitle, color = colors.text) },
+        title = { Text("Folder ${kind.label}", style = LunaTypography.CardTitle, color = colors.text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -390,7 +390,7 @@ private fun FolderDialog(
                 Text(text = preview, style = LunaTypography.Meta, color = colors.muted)
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(root, sub) }) { Text("Save", color = colors.accent) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
+        confirmButton = { TextButton(onClick = { onSave(root, sub) }) { Text("Simpan", color = colors.accent) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = colors.muted) } },
     )
 }
