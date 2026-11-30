@@ -94,6 +94,66 @@ class IslandModelTest {
         assertEquals(IslandState(), islandStateFrom(QueueSnapshot(items = listOf(item)), completed = null))
     }
 
+    @Test
+    fun failedTakesPriorityOverActive() {
+        val failed = download(100L, 0L).copy(status = EngineStatus.FAILED, errorMessage = "HTTP 403")
+        val active = download(100L, 50L).copy(id = "second")
+        val state = islandStateFrom(
+            QueueSnapshot(items = listOf(failed, active), activeCount = 1),
+            completed = null,
+            failed = failed,
+        )
+
+        assertEquals(IslandMode.FAILED, state.mode)
+        assertEquals("video.mp4", state.title)
+        assertEquals("HTTP 403", state.subtitle)
+        assertTrue(state.canRetry)
+    }
+
+    @Test
+    fun failedTitleFallsBackToHostThenDownload() {
+        fun title(fileName: String, url: String): String {
+            val failed = download(0L, 0L).copy(status = EngineStatus.FAILED, fileName = fileName, url = url)
+            return islandStateFrom(QueueSnapshot(items = listOf(failed)), null, failed).title
+        }
+
+        assertEquals("example.com", title("", "https://www.example.com/a.mp4"))
+        assertEquals("Download", title("", "not a url"))
+    }
+
+    @Test
+    fun failedSubtitleIsTruncatedOrDefaulted() {
+        fun subtitle(message: String?): String {
+            val failed = download(0L, 0L).copy(status = EngineStatus.FAILED, errorMessage = message)
+            return islandStateFrom(QueueSnapshot(items = listOf(failed)), null, failed).subtitle
+        }
+
+        assertEquals("a".repeat(60) + "…", subtitle("a".repeat(80)))
+        assertEquals("first", subtitle("first\nsecond"))
+        assertEquals("Download failed", subtitle("  "))
+        assertEquals("Download failed", subtitle(null))
+    }
+
+    @Test
+    fun failedExternalItemCannotRetry() {
+        val failed = download(0L, 0L).copy(status = EngineStatus.FAILED, externalProgress = 0.4f)
+        val state = islandStateFrom(QueueSnapshot(items = listOf(failed)), null, failed)
+
+        assertEquals(IslandMode.FAILED, state.mode)
+        assertEquals(false, state.canRetry)
+    }
+
+    @Test
+    fun staleFailedIsIgnored() {
+        val failed = download(100L, 0L).copy(status = EngineStatus.FAILED)
+        val requeued = failed.copy(status = EngineStatus.QUEUED)
+
+        assertEquals(
+            IslandMode.ACTIVE,
+            islandStateFrom(QueueSnapshot(items = listOf(requeued), queuedCount = 1), null, failed).mode,
+        )
+    }
+
     private fun download(totalBytes: Long, downloadedBytes: Long) = TrackedDownload(
         id = "first",
         url = "https://example.com/video.mp4",

@@ -6,7 +6,7 @@ import com.luna.android.service.TrackedDownload
 import java.util.Locale
 import kotlin.math.roundToInt
 
-enum class IslandMode { HIDDEN, ACTIVE, COMPLETE }
+enum class IslandMode { HIDDEN, ACTIVE, COMPLETE, FAILED }
 
 data class IslandState(
     val mode: IslandMode = IslandMode.HIDDEN,
@@ -16,12 +16,14 @@ data class IslandState(
     val speedLabel: String = "",
     val paused: Boolean = false,
     val activeCount: Int = 0,
+    val canRetry: Boolean = false,
 )
 
 class IslandCallbacks(
     val onTogglePause: () -> Unit,
     val onCancel: () -> Unit,
     val onOpen: () -> Unit,
+    val onRetry: () -> Unit = {},
 )
 
 interface IslandOverlay {
@@ -30,7 +32,27 @@ interface IslandOverlay {
     fun release()
 }
 
-fun islandStateFrom(snapshot: QueueSnapshot, completed: TrackedDownload?): IslandState {
+fun islandStateFrom(
+    snapshot: QueueSnapshot,
+    completed: TrackedDownload?,
+    failed: TrackedDownload? = null,
+): IslandState {
+    if (failed != null && snapshot.items.any { it.id == failed.id && it.status == EngineStatus.FAILED }) {
+        val host = runCatching { java.net.URI(failed.url).host }.getOrNull()
+            ?.removePrefix("www.")?.takeIf { it.isNotBlank() }
+        val reason = failed.errorMessage.orEmpty().lineSequence().firstOrNull().orEmpty().trim()
+        return IslandState(
+            mode = IslandMode.FAILED,
+            title = failed.fileName.ifBlank { host ?: "Download" },
+            subtitle = when {
+                reason.isEmpty() -> "Download failed"
+                reason.length > MAX_REASON_CHARS -> reason.take(MAX_REASON_CHARS) + "…"
+                else -> reason
+            },
+            canRetry = failed.externalProgress == null,
+        )
+    }
+
     if (snapshot.activeCount > 0) {
         val active = snapshot.items.filter {
             it.status == EngineStatus.PROBING || it.status == EngineStatus.DOWNLOADING
@@ -105,4 +127,5 @@ fun islandStateFrom(snapshot: QueueSnapshot, completed: TrackedDownload?): Islan
     return IslandState()
 }
 
+private const val MAX_REASON_CHARS = 60
 private const val BYTES_PER_MB = 1024.0 * 1024.0

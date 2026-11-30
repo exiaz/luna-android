@@ -53,6 +53,7 @@ data class DownloadItem(
     val savedFolder: String,
     val localFilePath: String? = null,
     val isExternal: Boolean = false,
+    val contentUri: String? = null,
 )
 
 internal fun DownloadItem.externalProgressLabel(): String = buildString {

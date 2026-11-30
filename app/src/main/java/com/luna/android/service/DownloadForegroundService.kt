@@ -47,6 +47,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
+private class IslandInputs(
+    val snapshot: QueueSnapshot,
+    val enabled: Boolean,
+    val completed: TrackedDownload?,
+    val failed: TrackedDownload?,
+)
+
 class DownloadForegroundService : Service() {
     private val appContainer get() = (application as LunaApplication).container
     private val controller get() = appContainer.controller
@@ -61,6 +68,8 @@ class DownloadForegroundService : Service() {
     private var islandOverlay: IslandOverlay? = null
     private val completedFlash = MutableStateFlow<TrackedDownload?>(null)
     private var completedFlashTimer: Job? = null
+    private val failedFlash = MutableStateFlow<TrackedDownload?>(null)
+    private var failedFlashTimer: Job? = null
     private var awaitingIslandWhileIdle = false
 
     override fun onCreate() {
@@ -82,17 +91,25 @@ class DownloadForegroundService : Service() {
             } catch (_: Exception) {
             }
             scope.launch {
-                combine(controller.state, appContainer.dynamicIslandOverlay, completedFlash) { snapshot, enabled, flash ->
-                    Triple(snapshot, enabled, flash)
-                }.collect { (snapshot, enabled, flash) -> updateIsland(snapshot, enabled, flash) }
+                combine(
+                    controller.state, appContainer.dynamicIslandOverlay, completedFlash, failedFlash,
+                ) { snapshot, enabled, flash, failed -> IslandInputs(snapshot, enabled, flash, failed) }
+                    .collect { updateIsland(it.snapshot, it.enabled, it.completed, it.failed) }
             }
             var previousCompletedIds: Set<String>? = null
+            var previousFailedIds: Set<String>? = null
             controller.state.collect { snapshot ->
                 val completed = snapshot.items.filter { it.status == EngineStatus.COMPLETED }
                 val lastCompletedIds = previousCompletedIds
                 previousCompletedIds = completed.mapTo(mutableSetOf()) { it.id }
                 if (lastCompletedIds != null) {
                     completed.lastOrNull { it.id !in lastCompletedIds }?.let(::flashCompleted)
+                }
+                val failedItems = snapshot.items.filter { it.status == EngineStatus.FAILED }
+                val lastFailedIds = previousFailedIds
+                previousFailedIds = failedItems.mapTo(mutableSetOf()) { it.id }
+                if (lastFailedIds != null) {
+                    failedItems.lastOrNull { it.id !in lastFailedIds }?.let(::flashFailed)
                 }
 
                 if (!seededInitialTerminal) {
@@ -196,9 +213,8 @@ class DownloadForegroundService : Service() {
                 }
                 if (result != null && result.file.isFile) {
                     if (!controller.isExternal(id)) return@launch
-                    var finalFile = result.file
-                    val folder = appContainer.finalizeExternalFile(result.file, rawUrl) { finalFile = it }
-                    controller.completeExternal(id, finalFile, folder)
+                    val finalized = appContainer.finalizeAndPublish(result.file, rawUrl)
+                    controller.completeExternal(id, finalized.file, finalized.folder, finalized.contentUri)
                 } else {
                     withContext(Dispatchers.Main.immediate) {
                         if (!controller.isExternal(id)) return@withContext
@@ -288,9 +304,23 @@ class DownloadForegroundService : Service() {
         }
     }
 
-    private fun updateIsland(snapshot: QueueSnapshot, enabled: Boolean, flash: TrackedDownload?) {
+    private fun flashFailed(item: TrackedDownload) {
+        failedFlash.value = item
+        failedFlashTimer?.cancel()
+        failedFlashTimer = scope.launch {
+            delay(6_000L)
+            failedFlash.value = null
+        }
+    }
+
+    private fun updateIsland(
+        snapshot: QueueSnapshot,
+        enabled: Boolean,
+        flash: TrackedDownload?,
+        failed: TrackedDownload?,
+    ) {
         val state = if (enabled && IslandOverlayProvider.isAvailable(this)) {
-            islandStateFrom(snapshot, flash)
+            islandStateFrom(snapshot, flash, failed)
         } else {
             null
         }
@@ -323,6 +353,13 @@ class DownloadForegroundService : Service() {
                             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             ?.let { startActivity(it) }
                     },
+                    onRetry = {
+                        failedFlash.value?.let { item ->
+                            if (awaitingIslandWhileIdle) startDownloadForeground()
+                            controller.resume(item.id, appContainer.downloadDir)
+                            failedFlash.value = null
+                        }
+                    },
                 ),
             )
         }
@@ -346,7 +383,9 @@ class DownloadForegroundService : Service() {
         throttler.reset()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         // Keep the overlay available after the download notification is removed.
-        awaitingIslandWhileIdle = (completedFlash.value != null || controller.state.value.pausedCount > 0) &&
+        awaitingIslandWhileIdle = (
+            completedFlash.value != null || failedFlash.value != null || controller.state.value.pausedCount > 0
+            ) &&
             appContainer.dynamicIslandOverlay.value && IslandOverlayProvider.isAvailable(this)
         if (!awaitingIslandWhileIdle) stopSelf(latestStartId)
     }

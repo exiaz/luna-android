@@ -28,6 +28,7 @@ data class DownloadRecord(
     val createdAtMs: Long,
     val updatedAtMs: Long,
     val publishedFolder: String? = null,
+    val contentUri: String? = null,
 )
 
 data class SegmentRecord(
@@ -115,13 +116,13 @@ class RoomDownloadStore(private val dao: DownloadDao) : DownloadStore {
     private fun DownloadEntity.toRecord() = DownloadRecord(
         id, url, fileName, partFilePath, finalFilePath, totalBytes, downloadedBytes,
         supportsRange, segmentCount, etag, lastModified, EngineStatus.valueOf(status),
-        errorMessage, createdAtMs, updatedAtMs, publishedFolder,
+        errorMessage, createdAtMs, updatedAtMs, publishedFolder, contentUri,
     )
 
     private fun DownloadRecord.toEntity() = DownloadEntity(
         id, url, fileName, partFilePath, finalFilePath, totalBytes, downloadedBytes,
         supportsRange, segmentCount, etag, lastModified, status.name, errorMessage, createdAtMs, updatedAtMs,
-        publishedFolder,
+        publishedFolder, contentUri,
     )
 }
 

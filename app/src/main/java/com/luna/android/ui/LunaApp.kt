@@ -62,6 +62,7 @@ import com.luna.android.ui.components.LunaBottomNav
 import com.luna.android.ui.components.PostMediaPickerDialog
 import com.luna.android.ui.components.WebViewSnifferDialog
 import java.io.File
+import java.io.FileNotFoundException
 import com.luna.android.ui.model.DownloadItem
 import com.luna.android.ui.model.DownloadStatus
 import com.luna.android.ui.model.LunaStateHolder
@@ -217,32 +218,52 @@ fun LunaApp(
     }
 
     fun openDownloadedItem(item: DownloadItem) {
-        val path = item.localFilePath
-        if (path.isNullOrBlank()) {
-            showInfo("${item.name} saved to ${item.savedFolder}")
-            return
+        val contentUri = item.contentUri
+        val file = if (contentUri == null) {
+            val path = item.localFilePath
+            if (path.isNullOrBlank()) {
+                showInfo("${item.name} saved to ${item.savedFolder}")
+                return
+            }
+            File(path).also {
+                if (!it.exists()) {
+                    showInfo("File not found: ${item.name}")
+                    return
+                }
+            }
+        } else {
+            null
         }
-        val file = File(path)
-        if (!file.exists()) {
-            showInfo("File not found: ${item.name}")
-            return
-        }
-        val ext = file.extension.lowercase(Locale.ROOT)
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: when (item.category) {
-            MediaCategory.VIDEO -> "video/*"
-            MediaCategory.PHOTO -> "image/*"
-            else -> "*/*"
-        }
-        val opened = runCatching {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        runCatching {
+            val uri = if (contentUri != null) {
+                Uri.parse(contentUri).also {
+                    context.contentResolver.openFileDescriptor(it, "r")?.close()
+                        ?: throw FileNotFoundException(item.name)
+                }
+            } else {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", checkNotNull(file))
+            }
+            val ext = (file?.extension ?: item.name.substringAfterLast('.', "")).lowercase(Locale.ROOT)
+            val mime = contentUri?.let { context.contentResolver.getType(uri) }
+                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                ?: when (item.category) {
+                    MediaCategory.VIDEO -> "video/*"
+                    MediaCategory.PHOTO -> "image/*"
+                    else -> "*/*"
+                }
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-        }.isSuccess
-        if (!opened) {
-            showInfo("No app can open ${item.name}")
+        }.onFailure { failure ->
+            showInfo(
+                when {
+                    contentUri != null && failure is FileNotFoundException -> "File not found: ${item.name}"
+                    contentUri != null && failure is SecurityException -> "${item.name} saved to ${item.savedFolder}"
+                    else -> "No app can open ${item.name}"
+                },
+            )
         }
     }
 
@@ -628,5 +649,6 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
         savedFolder = folder,
         localFilePath = finalFilePath.takeIf { it.isNotBlank() },
         isExternal = isExternal,
+        contentUri = contentUri,
     )
 }

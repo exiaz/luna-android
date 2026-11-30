@@ -82,6 +82,28 @@ class ExternalDownloadsTest {
     }
 
     @Test
+    fun externalCompletionWithContentUriDeletesPrivateFile() = withController { controller, store ->
+        val id = controller.startExternal(url, "Video")
+        val file = Files.createTempFile("luna-external", ".mp4").toFile()
+        val contentUri = "content://media/external/video/media/42"
+        try {
+            file.writeBytes(byteArrayOf(1, 2, 3))
+            controller.completeExternal(id, file, "Movies/Luna", contentUri)
+            val completed = withTimeout(5_000L) {
+                controller.state.first { it.isIdle }.items.single()
+            }
+            assertEquals(EngineStatus.COMPLETED, completed.status)
+            assertEquals(3L, completed.totalBytes)
+            assertEquals(contentUri, completed.contentUri)
+            assertEquals(contentUri, store.getDownload(id)?.contentUri)
+            assertEquals(contentUri, store.getHistory(id)?.contentUri)
+            assertFalse(file.exists())
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun externalFailureRemovalAndActiveCancellationUpdateQueue() = withController { controller, _ ->
         val failed = controller.startExternal(url, "Video")
         controller.failExternal(failed, "Download failed")

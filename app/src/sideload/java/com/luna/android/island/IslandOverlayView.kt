@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -59,6 +60,7 @@ internal fun IslandOverlayContent(
                     state, callbacks, expanded, onToggleExpanded = { expanded = !expanded },
                 )
                 IslandMode.COMPLETE -> CompleteIsland(state, callbacks.onOpen)
+                IslandMode.FAILED -> FailedIsland(state, callbacks.onOpen, callbacks.onRetry)
                 IslandMode.HIDDEN -> Unit
             }
         }
@@ -206,6 +208,52 @@ private fun CompleteIsland(state: IslandState, onOpen: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             Text("Open", color = colors.onAccent, style = LunaTypography.CardTitle)
+        }
+    }
+}
+
+@Composable
+private fun FailedIsland(state: IslandState, onOpen: () -> Unit, onRetry: () -> Unit) {
+    val colors = LunaTheme.colors
+    Row(
+        modifier = Modifier
+            .width(330.dp)
+            .heightIn(min = 60.dp)
+            .islandSurface(30)
+            .clickable(onClickLabel = "Open Luna", onClick = onOpen)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(32.dp).background(colors.err, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Warning, contentDescription = null, tint = colors.panel)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Failed", color = colors.text, style = LunaTypography.CardTitle)
+            Text(
+                text = listOf(state.title, state.subtitle).filter { it.isNotBlank() }.joinToString(" · "),
+                color = colors.muted,
+                style = LunaTypography.Meta,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (state.canRetry) {
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 48.dp)
+                    .heightIn(min = 48.dp)
+                    .clip(CircleShape)
+                    .background(colors.accent)
+                    .clickable(role = Role.Button, onClick = onRetry)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Retry", color = colors.onAccent, style = LunaTypography.CardTitle)
+            }
         }
     }
 }

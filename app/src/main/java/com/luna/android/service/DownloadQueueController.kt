@@ -7,6 +7,7 @@ import com.luna.android.engine.DownloadStore
 import com.luna.android.engine.EngineStatus
 import com.luna.android.engine.SegDownloadEngine
 import com.luna.android.engine.TokenBucketRateLimiter
+import com.luna.android.storage.sharedContentUriOrNull
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
@@ -43,6 +44,7 @@ data class TrackedDownload(
     val publishedFolder: String? = null,
     val externalEtaSeconds: Long = 0L,
     val externalProgress: Float? = null,
+    val contentUri: String? = null,
 )
 
 @Immutable
@@ -139,7 +141,7 @@ class DownloadQueueController(
         }
     }
 
-    fun completeExternal(id: String, file: File, publishedFolder: String?) {
+    fun completeExternal(id: String, file: File, publishedFolder: String?, contentUri: String? = null) {
         synchronized(lock) {
             val entry = entries[id] ?: return
             val item = entry.item
@@ -153,9 +155,11 @@ class DownloadQueueController(
                     val record = DownloadRecord(
                         id, item.url, file.name, "", file.absolutePath, bytes, bytes, false, 0,
                         null, null, EngineStatus.COMPLETED, null, now, now, publishedFolder,
+                        sharedContentUriOrNull(contentUri),
                     )
-                    store.savePlan(record, emptyList())
+                    store.savePlan(record.copy(contentUri = null), emptyList())
                     store.complete(record)
+                    if (record.contentUri != null) runCatching { file.delete() }
                     synchronized(lock) {
                         if (entries[id] === entry) {
                             entry.item = record.toTracked().copy(externalProgress = 1f)
@@ -218,6 +222,7 @@ class DownloadQueueController(
                         val path = store.getDownload(id)?.partFilePath ?: entry.item.partFilePath
                         if (path.isNotEmpty()) Files.deleteIfExists(File(path).toPath())
                     }
+                    // A completed file belongs to the user even after its queue entry is removed.
                     store.deleteDownload(id)
                 } catch (failure: CancellationException) {
                     throw failure
@@ -458,5 +463,6 @@ class DownloadQueueController(
         id, url, fileName, partFilePath, finalFilePath, totalBytes, downloadedBytes,
         0L, 0, segmentCount, status, errorMessage,
         publishedFolder = publishedFolder,
+        contentUri = contentUri,
     )
 }

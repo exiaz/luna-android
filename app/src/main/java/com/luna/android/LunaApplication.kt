@@ -20,6 +20,7 @@ import com.luna.android.storage.MediaStoragePublisher
 import com.luna.android.storage.PhotoDownloadFormat
 import com.luna.android.storage.SessionVault
 import com.luna.android.storage.isInstagramSession
+import com.luna.android.storage.sharedContentUriOrNull
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -55,6 +56,8 @@ internal val instagramRedirectGuard = Interceptor { chain ->
     }
     chain.proceed(safeRequest)
 }
+
+data class FinalizedFile(val file: File, val folder: String, val contentUri: String?)
 
 class AppContainer(context: Context) {
     private val prefs = context.getSharedPreferences("luna_prefs", Context.MODE_PRIVATE)
@@ -142,26 +145,30 @@ class AppContainer(context: Context) {
         maxParallel = 3,
         rateLimiter = rateLimiter,
         onDownloadCompleted = { record ->
-            var latest = File(record.finalFilePath)
-            val folder = finalizeExternalFile(latest, record.url) { latest = it }
+            val finalized = finalizeAndPublish(File(record.finalFilePath), record.url)
+            val latest = finalized.file
             if (!latest.exists()) {
                 record
             } else {
+                val bytes = latest.length()
                 val updated = record.copy(
                     fileName = latest.name,
                     finalFilePath = latest.absolutePath,
-                    downloadedBytes = latest.length(),
-                    totalBytes = latest.length(),
+                    downloadedBytes = bytes,
+                    totalBytes = bytes,
                     updatedAtMs = System.currentTimeMillis(),
-                    publishedFolder = folder,
+                    publishedFolder = finalized.folder,
+                    contentUri = finalized.contentUri,
                 )
                 try {
                     store.complete(updated)
+                    if (updated.contentUri != null) runCatching { latest.delete() }
+                    updated
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
+                    updated.copy(contentUri = null)
                 }
-                updated
             }
         },
     )
@@ -182,11 +189,7 @@ class AppContainer(context: Context) {
         }
     }
 
-    suspend fun finalizeExternalFile(
-        file: File,
-        sourceUrl: String,
-        onFinalFile: (File) -> Unit = {},
-    ): String {
+    suspend fun finalizeAndPublish(file: File, sourceUrl: String): FinalizedFile {
         val processed = try {
             mediaPostProcessor.process(file, photoFormat.value)
         } catch (cancelled: CancellationException) {
@@ -195,10 +198,13 @@ class AppContainer(context: Context) {
             null
         }
         val latest = processed?.takeIf { it.exists() } ?: file
-        onFinalFile(latest)
-        if (!latest.exists()) return "App storage"
+        if (!latest.exists()) return FinalizedFile(latest, "App storage", null)
         val published = runCatching { mediaPublisher.publish(latest, folderSettings.value, sourceUrl) }.getOrNull()
-        return published?.relativeFolder ?: "App storage"
+        return FinalizedFile(
+            latest,
+            published?.relativeFolder ?: "App storage",
+            sharedContentUriOrNull(published?.uri?.toString()),
+        )
     }
 
     /** Returns true when a valid session was found and stored. */

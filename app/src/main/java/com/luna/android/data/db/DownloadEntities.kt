@@ -23,6 +23,7 @@ data class DownloadEntity(
     val createdAtMs: Long,
     val updatedAtMs: Long,
     val publishedFolder: String? = null,
+    val contentUri: String? = null,
 )
 
 @Entity(

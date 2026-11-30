@@ -11,6 +11,8 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 
+internal fun sharedContentUriOrNull(uri: String?): String? = uri?.takeIf { it.startsWith("content://") }
+
 data class PublishedMedia(
     val uri: Uri?,
     val relativeFolder: String,
