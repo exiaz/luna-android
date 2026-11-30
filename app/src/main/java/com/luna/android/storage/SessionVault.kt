@@ -75,9 +75,17 @@ class SessionVault(private val prefs: SharedPreferences, private val box: Secret
         return try {
             val encoded = prefs.getString(host, null) ?: return null
             box.decrypt(Base64.getDecoder().decode(encoded)).toString(Charsets.UTF_8)
-        } catch (_: Exception) {
-            clear(host)
+        } catch (_: javax.crypto.AEADBadTagException) {
+            clear(host) // data is corrupt or the key changed: unrecoverable
             null
+        } catch (_: IllegalArgumentException) {
+            clear(host) // not valid base64 or too short
+            null
+        } catch (_: IllegalStateException) {
+            clear(host) // key permanently missing
+            null
+        } catch (_: Exception) {
+            null // transient Keystore failure: keep the entry and try again later
         }
     }
 

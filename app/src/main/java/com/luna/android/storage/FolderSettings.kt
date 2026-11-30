@@ -6,7 +6,7 @@ enum class MediaKind(val label: String, val defaultPath: String, val allowedRoot
     VIDEO("Video", "Movies/Luna", listOf("Movies", "DCIM", "Pictures")),
     PHOTO("Photos", "Pictures/Luna", listOf("Pictures", "DCIM")),
     AUDIO("Audio", "Music/Luna", listOf("Music", "Podcasts", "Audiobooks")),
-    FILE("Files", "Download/Luna", listOf("Download", "Documents")),
+    FILE("Files", "Download/Luna", listOf("Download")),
     ;
 
     companion object {
@@ -73,9 +73,9 @@ data class FolderSettings(
         fun platformOf(url: String?): String? {
             val host = url?.substringAfter("://", "")?.substringBefore('/')?.lowercase(Locale.ROOT).orEmpty()
             return when {
-                host.contains("instagram") || host.contains("fbcdn") -> "Instagram"
+                host.contains("instagram") -> "Instagram"
                 host.contains("tiktok") -> "TikTok"
-                host.contains("twimg") || host.endsWith("x.com") || host.contains("twitter") -> "X"
+                host.contains("twimg") || host == "x.com" || host.endsWith(".x.com") || host.contains("twitter") -> "X"
                 else -> null
             }
         }

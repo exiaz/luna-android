@@ -11,14 +11,21 @@ enum class AppIcon(val aliasName: String, val label: String) {
 }
 
 object AppIconSwitcher {
+    // Alias classes live in the namespace, not in the applicationId (the sideload flavor adds a suffix).
+    private const val NAMESPACE = "com.luna.android"
+
+    fun aliasClassName(icon: AppIcon): String = "$NAMESPACE.${icon.aliasName}"
+
     @Synchronized
-    fun current(context: Context): AppIcon {
+    fun current(context: Context): AppIcon = try {
         val packageManager = context.packageManager
         val states = AppIcon.values().associateWith { icon ->
             packageManager.getComponentEnabledSetting(component(context, icon))
         }
-        return states.entries.firstOrNull { it.value == PackageManager.COMPONENT_ENABLED_STATE_ENABLED }
+        states.entries.firstOrNull { it.value == PackageManager.COMPONENT_ENABLED_STATE_ENABLED }
             ?.key ?: AppIcon.LILAC
+    } catch (_: IllegalArgumentException) {
+        AppIcon.LILAC
     }
 
     @Synchronized
@@ -47,5 +54,5 @@ object AppIconSwitcher {
     }
 
     private fun component(context: Context, icon: AppIcon): ComponentName =
-        ComponentName(context.packageName, "${context.packageName}.${icon.aliasName}")
+        ComponentName(context.packageName, aliasClassName(icon))
 }

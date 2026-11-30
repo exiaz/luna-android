@@ -37,11 +37,15 @@ private const val INSTAGRAM_URL = "https://www.instagram.com"
 private fun HttpUrl.canSendInstagramSession(): Boolean =
     isHttps && (host == INSTAGRAM_HOST || host.endsWith(".$INSTAGRAM_HOST"))
 
-private val instagramRedirectGuard = Interceptor { chain ->
+// "api.x.com" and "x.com" share a key; "instagram.com" and "cdninstagram.com" do not.
+internal fun siteKey(host: String): String =
+    if (host.none { it.isLetter() }) host else host.split('.').takeLast(2).joinToString(".")
+
+// Cookies are added for the first request only; OkHttp copies headers onto redirects, so drop
+// the Cookie header whenever a redirect leaves the site the cookie was meant for.
+internal val instagramRedirectGuard = Interceptor { chain ->
     val request = chain.request()
-    val safeRequest = if (chain.call().request().url.canSendInstagramSession() &&
-        !request.url.canSendInstagramSession()
-    ) {
+    val safeRequest = if (siteKey(chain.call().request().url.host) != siteKey(request.url.host)) {
         request.newBuilder().removeHeader("Cookie").build()
     } else {
         request
@@ -55,13 +59,7 @@ class AppContainer(context: Context) {
         context.getSharedPreferences("luna_vault", Context.MODE_PRIVATE),
         KeystoreSecretBox(),
     )
-    val instagramSignedIn: MutableStateFlow<Boolean> = MutableStateFlow(sessionVault.has(INSTAGRAM_HOST))
-
-    init {
-        if (instagramSignedIn.value) {
-            restoreInstagramSession()
-        }
-    }
+    val instagramSignedIn: MutableStateFlow<Boolean> = MutableStateFlow(false)
 
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor { chain ->
@@ -171,13 +169,25 @@ class AppContainer(context: Context) {
         },
     )
 
-    fun onInstagramLoginFinished() {
+    init {
+        // Keystore and CookieManager work stays off the main thread and cannot crash startup.
+        appScope.launch {
+            val signedIn = runCatching {
+                sessionVault.has(INSTAGRAM_HOST).also { if (it) restoreInstagramSession() }
+            }.getOrDefault(false)
+            instagramSignedIn.value = signedIn
+        }
+    }
+
+    /** Returns true when a valid session was found and stored. */
+    fun onInstagramLoginFinished(): Boolean {
         val cookies = CookieManager.getInstance()
-        val cookie = cookies.getCookie(INSTAGRAM_URL) ?: return
-        if (!isInstagramSession(cookie)) return
-        if (runCatching { sessionVault.save(INSTAGRAM_HOST, cookie) }.isFailure) return
+        val cookie = cookies.getCookie(INSTAGRAM_URL) ?: return false
+        if (!isInstagramSession(cookie)) return false
+        if (runCatching { sessionVault.save(INSTAGRAM_HOST, cookie) }.isFailure) return false
         cookies.flush()
         instagramSignedIn.value = true
+        return true
     }
 
     fun signOutInstagram() {
@@ -216,7 +226,7 @@ class AppContainer(context: Context) {
             val pair = rawPair.trim()
             if (pair.indexOf('=') <= 0) continue
             val httpOnly = if (pair.startsWith("sessionid=")) "; HttpOnly" else ""
-            cookies.setCookie(INSTAGRAM_URL, "$pair; Path=/; Secure$httpOnly")
+            cookies.setCookie(INSTAGRAM_URL, "$pair; Domain=.$INSTAGRAM_HOST; Path=/; Secure$httpOnly")
         }
         cookies.flush()
     }

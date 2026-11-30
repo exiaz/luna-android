@@ -12,4 +12,10 @@ class AppIconTest {
         assertEquals(icons.size, icons.map { it.aliasName }.toSet().size)
         assertEquals(AppIcon.LILAC, icons.first())
     }
+
+    @Test
+    fun aliasClassNamesUseTheNamespaceNotTheApplicationId() {
+        assertEquals("com.luna.android.icon.IconLilac", AppIconSwitcher.aliasClassName(AppIcon.LILAC))
+        assertEquals("com.luna.android.icon.IconGlow", AppIconSwitcher.aliasClassName(AppIcon.GLOW))
+    }
 }

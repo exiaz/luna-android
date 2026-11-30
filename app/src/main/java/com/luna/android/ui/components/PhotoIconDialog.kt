@@ -15,6 +15,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,6 +30,7 @@ import com.luna.android.appearance.CustomLogo
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -39,6 +42,7 @@ fun PhotoIconDialog(
     uri: Uri,
     onDismiss: () -> Unit,
     onDone: (shortcutRequested: Boolean) -> Unit,
+    onError: () -> Unit = onDismiss,
 ) {
     val context = LocalContext.current
     val colors = LunaTheme.colors
@@ -46,6 +50,8 @@ fun PhotoIconDialog(
         value = withContext(Dispatchers.IO) { CustomLogo.decodeFromUri(context, uri) }
     }
     var zoom by remember { mutableFloatStateOf(1f) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val bitmap = source
 
     AlertDialog(
@@ -82,12 +88,21 @@ fun PhotoIconDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = bitmap != null,
+                enabled = bitmap != null && !saving,
                 onClick = {
                     val src = bitmap ?: return@TextButton
-                    val logo = CustomLogo.cropToSquare(src, zoom)
-                    CustomLogo.save(context, logo)
-                    onDone(CustomLogo.requestPinnedShortcut(context, logo))
+                    saving = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val logo = CustomLogo.cropToSquare(src, zoom)
+                                CustomLogo.save(context, logo)
+                                CustomLogo.requestPinnedShortcut(context, logo)
+                            }
+                        }
+                        saving = false
+                        result.fold(onSuccess = onDone, onFailure = { onError() })
+                    }
                 },
             ) { Text("Apply", color = colors.accent) }
         },

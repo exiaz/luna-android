@@ -52,6 +52,21 @@ class FolderSettingsTest {
     }
 
     @Test
+    fun platformDetectionIgnoresLookAlikeHosts() {
+        assertNull(FolderSettings.platformOf("https://dl.dropbox.com/a.zip"))
+        assertNull(FolderSettings.platformOf("https://www.netflix.com/a"))
+        assertNull(FolderSettings.platformOf("https://scontent.xx.fbcdn.net/a.jpg"))
+        assertEquals("X", FolderSettings.platformOf("https://x.com/a"))
+        assertEquals("X", FolderSettings.platformOf("https://video.twimg.com/a.mp4"))
+    }
+
+    @Test
+    fun documentsRootIsNotAllowedForFiles() {
+        assertFalse(FolderSettings.isValid(MediaKind.FILE, "Documents/Luna"))
+        assertEquals(FolderSettings(), FolderSettings().with(MediaKind.FILE, "Documents", "Luna"))
+    }
+
+    @Test
     fun kindAndPlatformDetection() {
         assertEquals(MediaKind.AUDIO, MediaKind.of("song.M4A"))
         assertEquals(MediaKind.FILE, MediaKind.of("noext"))

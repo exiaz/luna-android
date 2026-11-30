@@ -158,10 +158,10 @@ fun LunaApp(
     var selectedTab by rememberSaveable { mutableStateOf(LunaTab.HOME) }
     BackHandler(enabled = selectedTab != LunaTab.HOME) { selectedTab = LunaTab.HOME }
     var showAddUrlDialog by rememberSaveable { mutableStateOf(false) }
-    var showInstagramLogin by remember { mutableStateOf(false) }
-    var photoUri by remember { mutableStateOf<Uri?>(null) }
+    var showInstagramLogin by rememberSaveable { mutableStateOf(false) }
+    var photoUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var currentIcon by remember { mutableStateOf(AppIconSwitcher.current(context)) }
-    var iconNeedsRestart by remember { mutableStateOf(false) }
+    var iconNeedsRestart by rememberSaveable { mutableStateOf(false) }
     var customLogo by remember { mutableStateOf(CustomLogo.load(context)?.asImageBitmap()) }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> photoUri = uri }
     val instagramSignedIn = if (appContainer == null) false else {
@@ -412,9 +412,9 @@ fun LunaApp(
     if (showInstagramLogin) {
         InstagramLoginDialog(
             onSignedIn = {
-                appContainer?.onInstagramLoginFinished()
+                val stored = appContainer?.onInstagramLoginFinished() == true
                 showInstagramLogin = false
-                showInfo("Signed in to Instagram")
+                showInfo(if (stored) "Signed in to Instagram" else "Couldn't save the Instagram session")
             },
             onDismiss = { showInstagramLogin = false },
         )
@@ -428,6 +428,10 @@ fun LunaApp(
                 customLogo = CustomLogo.load(context)?.asImageBitmap()
                 photoUri = null
                 showInfo(if (shortcutRequested) "Logo saved. Confirm the shortcut." else "Logo saved")
+            },
+            onError = {
+                photoUri = null
+                showInfo("Couldn't save the logo")
             },
         )
     }
