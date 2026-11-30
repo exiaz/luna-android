@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Luna v5 — UI/UX overhaul mockup</title>
+<style>
+:root{
+ --ground:#0E0B0F;--card:#110E13;--tile:#1C181E;--hover:#251F28;--board:#070508;
+ --accent:#D8B4E8;--accent-2:#BB89D2;--on-accent:#1A0F1F;
+ --text:#F5F1F7;--muted:#BFB6C3;--faint:#9C91A1;
+ --ok:#6FE0A0;--warn:#F0CE85;--err:#EF8197;--photo:#A9D0FA;--hole:#000000;
+ --line:rgba(255,255,255,.08);--hl:rgba(255,255,255,.12);
+ --accent-soft:rgba(216,180,232,.16);--ok-soft:rgba(111,224,160,.14);--warn-soft:rgba(240,206,133,.14);--err-soft:rgba(239,129,151,.14);
+ --glass:rgba(28,24,30,.58);--glass-solid:rgba(34,29,37,.97);
+ --glass-sheet:rgba(17,14,19,.74);--glass-sheet-solid:rgba(17,14,19,.99);
+ --blur:blur(24px) saturate(1.5);--scrim:rgba(5,3,6,.62);--shadow:0 10px 30px rgba(0,0,0,.45);
+ --mask:#000;--font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+ --pill:999px;--r-card:28px;--r-sheet:20px;--ease:cubic-bezier(.22,1,.36,1);
+}
+body.no-blur{--blur:none;--glass:var(--glass-solid);--glass-sheet:var(--glass-sheet-solid)}
+@media (prefers-reduced-transparency:reduce){:root{--blur:none;--glass:var(--glass-solid);--glass-sheet:var(--glass-sheet-solid)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important;scroll-behavior:auto!important}}
+*{box-sizing:border-box;margin:0;padding:0}
+html{color-scheme:dark}
+body{background:var(--board);color:var(--text);font:400 14px/1.45 var(--font);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;touch-action:manipulation;transition:transform .1s var(--ease)}
+button:active{transform:scale(.97)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h1,h3{font-size:24px;font-weight:650;letter-spacing:0}
+h2{font-size:18px;font-weight:650}h4,.h4s{font-size:15px;font-weight:600}
+small,.sm{font-size:12px;color:var(--muted)}
+.ic{width:20px;height:20px;flex:none}.ic.big{width:32px;height:32px;color:var(--accent)}
+/* board */
+.board{max-width:1800px;margin:0 auto;padding:32px 24px 96px}
+.btop{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between}
+.btop h1{font-size:32px}
+.btop p{color:var(--muted);max-width:68ch;margin-top:6px}
+.rowsec{margin-top:56px}
+.rowsec>h2{font-size:22px}
+.rowsec>p{color:var(--muted);max-width:72ch;margin:4px 0 20px}
+.frames{display:flex;flex-wrap:wrap;gap:32px;align-items:flex-start}
+.fig{max-width:100%}
+.fig>.frame{max-width:none}
+figcaption{margin-top:12px;color:var(--muted);font-size:13px;max-width:390px}
+.fig:has(.wide) figcaption{max-width:840px}
+.bswitch{display:flex;align-items:center;gap:8px;background:var(--card);border-radius:var(--pill);padding:4px 8px 4px 20px;min-height:56px;box-shadow:inset 0 0 0 1px var(--line)}
+.notes{margin-top:56px;background:var(--card);border-radius:var(--r-card);padding:24px 28px;max-width:980px}
+.notes h2{margin-bottom:12px}
+.notes ul{padding-left:20px;display:grid;gap:10px;color:var(--muted)}
+.notes li b{color:var(--text)}
+/* frame */
+.frame{position:relative;width:390px;height:844px;flex:none;background:var(--ground);border-radius:44px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line),var(--shadow);isolation:isolate;
+ background-image:radial-gradient(60% 34% at 85% 0%,var(--accent-soft),transparent 70%),radial-gradient(50% 30% at 0% 55%,var(--accent-soft),transparent 70%)}
+.frame.wide{width:840px;height:620px}
+.sb{position:absolute;top:0;left:0;right:0;height:44px;display:flex;justify-content:space-between;align-items:center;padding:6px 30px 0;font-size:13px;font-weight:600;z-index:60;pointer-events:none}
+.hole{position:absolute;left:50%;top:12px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:var(--hole);box-shadow:0 0 0 1.5px var(--line);z-index:70;pointer-events:none}
+.scr{position:absolute;left:0;right:0;top:44px;bottom:98px;padding:0 16px;display:flex;flex-direction:column;overflow:hidden}
+.has-bar .scr{bottom:166px}
+.scr>*{flex:none}
+.scl{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px 0 10px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,transparent 0,var(--mask) 10px,var(--mask) calc(100% - 22px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,var(--mask) 10px,var(--mask) calc(100% - 22px),transparent 100%)}
+.scl::-webkit-scrollbar{display:none}
+#main .panel{display:none}#main .panel.on{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+/* glass: floating chrome only */
+.glass{background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);box-shadow:inset 0 1px 0 var(--hl),inset 0 0 0 1px var(--line),var(--shadow)}
+.glass-sheet{background:var(--glass-sheet);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);box-shadow:inset 0 1px 0 var(--hl)}
+.nav{position:absolute;left:16px;right:16px;bottom:14px;height:68px;border-radius:var(--pill);padding:6px;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;z-index:20}
+.nav button{min-height:48px;border-radius:var(--pill);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;color:var(--muted)}
+.nav button[aria-current=page]{background:var(--accent);color:var(--on-accent);font-weight:600}
+.gbar.home-hide{display:none}
+.gbar{position:absolute;left:16px;right:16px;bottom:92px;min-height:64px;border-radius:var(--pill);padding:8px 8px 8px 20px;display:flex;align-items:center;gap:8px;z-index:19}
+.gtxt{display:flex;flex-direction:column;flex:1;line-height:1.2}.gtxt b{font-size:14px}.gtxt span{font-size:12px;color:var(--muted)}
+.undo{display:flex;align-items:center;justify-content:space-between;min-height:56px;padding:4px 8px 4px 20px;border-radius:var(--pill);background:var(--tile);color:var(--muted)}
+.link{min-height:48px;padding:0 16px;color:var(--accent);font-weight:600;border-radius:var(--pill)}
+/* controls */
+.btn{min-height:48px;padding:0 20px;border-radius:var(--pill);background:var(--accent);color:var(--on-accent);font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:none}
+.btn.ghost{background:var(--tile);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
+.btn.danger{color:var(--err)}
+.btn.small{padding:0 16px;font-size:14px}
+.btn.block{width:100%;min-height:52px;margin-top:12px}
+.btnrow{display:flex;gap:10px;margin-top:12px}.btnrow .btn{flex:1}
+.ib{width:48px;height:48px;border-radius:50%;background:var(--tile);display:grid;place-items:center;flex:none}
+.pill{min-height:48px;padding:0 18px;border-radius:var(--pill);background:var(--tile);display:inline-flex;align-items:center;gap:6px;font-size:14px}
+.pill.sm{min-height:48px;padding:0 14px;font-size:13px;background:var(--tile)}
+.pill[aria-checked=true]{background:var(--accent);color:var(--on-accent);font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:2px 12px;border-radius:var(--pill);background:var(--tile);font-size:12px;color:var(--muted)}
+.chip .ic{width:14px;height:14px}
+.chip.ok{background:var(--ok-soft);color:var(--ok)}.chip.warn{background:var(--warn-soft);color:var(--warn)}.chip.err{background:var(--err-soft);color:var(--err)}
+.chip.q{background:var(--accent-soft);color:var(--accent)}
+.chip.path{background:var(--tile);color:var(--text);font-size:13px}.chip.wrap{white-space:normal;border-radius:20px}
+.seg{display:flex;padding:4px;border-radius:var(--pill);margin:4px 0 8px}
+.seg button{flex:1;min-height:48px;border-radius:var(--pill);font-size:14px;color:var(--muted)}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--on-accent);font-weight:600}
+.sw{width:56px;min-height:48px;display:grid;place-items:center;flex:none;border-radius:var(--pill)}
+.trk{width:48px;height:28px;border-radius:var(--pill);background:var(--hover);position:relative;box-shadow:inset 0 0 0 1px var(--line)}
+.trk::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:var(--muted);transition:transform .18s var(--ease)}
+.sw[aria-checked=true] .trk{background:var(--accent-soft)}
+.sw[aria-checked=true] .trk::after{transform:translateX(20px);background:var(--accent)}
+/* content */
+.ph{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;margin-bottom:4px}
+.ph h3{flex:1}
+.gt{font-size:13px;color:var(--muted);margin:20px 4px 8px}
+.gap{height:10px}.gapt{margin-top:12px}
+.lbl{font-size:13px;color:var(--muted);margin:2px 4px 8px}
+.hint{font-size:13px;color:var(--muted);margin:10px 4px 0;display:flex;gap:8px;align-items:flex-start}.hint .ic{width:16px;height:16px;margin-top:2px;color:var(--accent)}.hint.pad{padding:0 4px;margin-top:16px}
+.warnline{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--warn);margin:12px 4px 0}.warnline .ic{width:16px;height:16px;margin-top:2px}
+.card{background:var(--card);border-radius:var(--r-card);padding:4px 16px}
+.card.padded{padding:16px}
+.card.off{opacity:.78}
+.field{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 16px;border-radius:var(--pill);background:var(--tile);box-shadow:inset 0 0 0 1px var(--line)}
+.field input{flex:1;background:none;border:0;min-width:0;font-size:15px;outline-offset:6px}
+.detect{margin-top:10px;min-height:32px}
+.row{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 0;border-top:1px solid var(--line)}
+.row:first-child,.row.first{border-top:0}
+.row .t{flex:1;min-width:0}.row .t b{display:block;font-size:15px;font-weight:600}.row .t small{display:block;font-size:13px}
+.trow{display:flex;align-items:center;gap:12px;padding:12px 12px 12px 14px}.trow .t{flex:1;min-width:0}.trow .t b{display:block;margin-bottom:4px}
+.acct{display:flex;align-items:center;gap:12px}.acct b{display:block;font-size:16px}.acct small{display:block;font-size:13px}
+/* queue cards: tone-step surface, no live blur */
+.qlist{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.qcard{background:var(--card);border-radius:var(--r-card);padding:10px 10px 14px 6px;box-shadow:inset 0 1px 0 var(--line)}
+.qtop{display:flex;align-items:center;gap:6px}
+.grip{width:48px;margin:0 -10px 0 -10px;height:48px;display:grid;place-items:center;color:var(--faint);flex:none;border-radius:var(--pill)}
+.th{width:52px;height:52px;border-radius:var(--r-sheet);display:grid;place-items:center;flex:none;color:var(--on-accent)}
+.th .ic{width:24px;height:24px}
+.th-a{background:var(--accent)}.th-b{background:var(--photo)}.th-c{background:var(--warn)}.th-d{background:var(--ok)}
+.th.big{width:96px;height:96px;border-radius:var(--r-card)}.th.big .ic{width:44px;height:44px}
+.qbody{flex:1;min-width:0}
+.qbody h3,.qbody h4{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.qact{display:flex;gap:4px;flex:none}
+.bar{height:6px;border-radius:var(--pill);background:var(--tile);overflow:hidden;margin:10px 8px 0 12px}
+.bar i{display:block;height:100%;width:100%;background:var(--accent);transform-origin:left center;transform:scaleX(var(--p))}
+.s-paused .bar i{background:var(--warn)}.s-failed .bar i{background:var(--err)}.s-done .bar i{background:var(--ok)}.s-wait .bar i{background:var(--faint)}
+.qfoot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:8px 8px 0 12px;font-size:13px;color:var(--muted)}
+.errtxt{color:var(--err)}
+.qwrap.sel .qcard{box-shadow:inset 0 0 0 2px var(--accent)}
+.swipe{position:relative;border-radius:var(--r-card);overflow:hidden;background:var(--err-soft)}
+.swipe .under{position:absolute;right:0;top:0;bottom:0;width:100px;display:flex;align-items:center;justify-content:center;gap:6px;color:var(--err);font-weight:600;font-size:13px}
+.swipe .qcard{transform:translateX(-84px);position:relative}
+.frow{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:var(--r-card);padding:10px 10px 10px 12px;margin-bottom:10px}
+/* sheets */
+.layer{position:absolute;inset:0;z-index:50}
+.layer:not(.open){pointer-events:none;visibility:hidden;transition:visibility 0s .26s}
+.scrim{position:absolute;inset:0;background:var(--scrim);transition:opacity .22s var(--ease)}
+.layer:not(.open) .scrim{opacity:0}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:88%;overflow-y:auto;border-radius:var(--r-sheet) var(--r-sheet) 0 0;padding:6px 16px 24px;transition:transform .26s var(--ease);scrollbar-width:none}
+.layer:not(.open) .sheet{transform:translateY(100%)}
+.grab{width:40px;height:4px;border-radius:var(--pill);background:var(--faint);margin:6px auto 14px}
+.shead{margin:0 4px 10px}.shead p{color:var(--muted);font-size:13px}.sysl{display:block;margin-bottom:2px}
+.car{display:flex;gap:10px;overflow-x:auto;padding:4px 0 10px;scroll-snap-type:x mandatory;scrollbar-width:none}
+.cthumb{flex:none;width:104px;height:132px;border-radius:var(--r-sheet);position:relative;scroll-snap-align:start;background:linear-gradient(160deg,var(--accent-2),var(--tile));text-align:left}
+.cthumb.c2{background:linear-gradient(160deg,var(--photo),var(--tile))}.cthumb.c3{background:linear-gradient(160deg,var(--warn),var(--tile))}.cthumb.c4{background:linear-gradient(160deg,var(--ok),var(--tile))}
+.cthumb .bx{position:absolute;top:8px;right:8px;width:28px;height:28px;border-radius:50%;background:var(--scrim);display:grid;place-items:center;box-shadow:inset 0 0 0 2px var(--hl)}
+.cthumb .bx .ic{width:16px;height:16px;opacity:0}
+.cthumb[aria-checked=true] .bx{background:var(--accent);color:var(--on-accent);box-shadow:none}
+.cthumb[aria-checked=true] .bx .ic{opacity:1}
+.cthumb[aria-checked=false]{opacity:.7}
+.cl{position:absolute;left:8px;right:8px;bottom:8px;font-size:12px;font-weight:600;background:var(--scrim);border-radius:var(--pill);padding:2px 8px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dest{display:flex;align-items:center;gap:12px;margin:14px 0 4px;padding:8px 8px 8px 14px;background:var(--tile);border-radius:var(--r-card)}
+.dest>div{flex:1;min-width:0}.dest small{display:block}
+.crumb{background:var(--tile);border-radius:var(--pill);padding:10px 16px;font-size:13px;color:var(--muted);margin-bottom:8px}.crumb b{color:var(--text)}
+.plist{display:grid;gap:6px}
+.prow{display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 16px;border-radius:var(--r-sheet);background:var(--tile);text-align:left;width:100%}
+.prow>div{flex:1}.prow b{display:block;font-size:15px}.prow small{display:block;font-size:12px}
+.prow.sel{box-shadow:inset 0 0 0 2px var(--accent)}.prow.dis{opacity:.55}
+.prow .ic:last-child{color:var(--accent)}
+.wv{background:var(--card);border-radius:var(--r-sheet);padding:12px;display:grid;gap:10px}
+.wv .url{display:flex;gap:8px;align-items:center;background:var(--tile);border-radius:var(--pill);padding:8px 14px;font-size:13px;color:var(--muted)}.wv .url .ic{width:14px;height:14px;color:var(--ok)}
+.sk{height:44px;border-radius:var(--pill);background:var(--tile)}.sk.short{width:60%}
+.priv{list-style:none;display:grid;gap:10px;margin:14px 4px 0}
+.priv li{display:flex;gap:10px;align-items:flex-start;font-size:14px}.priv .ic{color:var(--ok);margin-top:1px}
+/* icon tiles */
+.icons{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.itile{display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 4px;min-height:112px;border-radius:var(--r-sheet);background:var(--tile);font-size:13px}
+.itile[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--accent)}
+.app{width:60px;height:60px;border-radius:var(--r-sheet);display:grid;place-items:center}
+.app .ic{width:30px;height:30px}.app.sm{width:24px;height:24px;border-radius:50%}.app.sm .ic{width:14px;height:14px}
+.app-lilac{background:var(--accent);color:var(--on-accent)}
+.app-photo{background:var(--accent-2);color:var(--on-accent)}
+.app-mono{background:var(--text);color:var(--ground)}
+.app-glow{background:radial-gradient(circle at 50% 30%,var(--accent),var(--accent-2) 55%,var(--ground));color:var(--on-accent)}
+.restart{margin-top:4px}.restart .btn{margin:10px 4px 6px}.restart[hidden]{display:none}
+/* photo icon sheet */
+.ptiles{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:6px 0 10px}
+.ptile{min-height:48px;border-radius:var(--r-sheet);display:grid;place-items:center;color:var(--on-accent)}
+.ptile[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--text)}
+.pc1{background:var(--accent-2)}.pc2{background:var(--photo)}.pc3{background:var(--warn)}.pc4{background:var(--ok)}.pc5{background:var(--accent)}.pc6{background:var(--err)}
+.crop{width:190px;height:190px;margin:0 auto;border-radius:var(--r-sheet);background:var(--tile);overflow:hidden;position:relative}
+.crop .pimg{position:absolute;inset:0;display:grid;place-items:center;color:var(--on-accent);transform:scale(var(--z,1));transition:transform .1s var(--ease)}
+.crop .pimg .ic{width:64px;height:64px}
+.crop::after{content:"";position:absolute;inset:14px;border-radius:50%;box-shadow:0 0 0 999px var(--scrim),inset 0 0 0 2px var(--hl)}
+.zoom{display:flex;align-items:center;gap:12px;margin:12px 4px 4px;color:var(--muted)}.zoom input{flex:1;min-height:48px;accent-color:var(--accent)}
+.prev{display:flex;gap:12px;align-items:center;justify-content:center;margin:6px 0 4px}
+.prev .app{overflow:hidden}.prev .app .ic{transform:scale(var(--z,1))}.prev .app.s2{width:40px;height:40px;border-radius:50%}
+/* igs */
+#f-ig[data-signed=out] .ig-in,#f-ig[data-signed=in] .ig-out{display:none}
+/* island */
+.stage{position:absolute;top:0;left:0;right:0;height:230px;z-index:65;pointer-events:none}
+.slot{position:absolute;top:8px;left:0;right:0;display:flex;justify-content:center;transition:opacity .2s var(--ease);opacity:0;visibility:hidden}
+.slot.on{opacity:1;visibility:visible;pointer-events:auto}
+.slot[data-k=n]{top:56px}
+.isl{background:var(--hole);color:var(--text);box-shadow:inset 0 0 0 1px var(--line);transform-origin:50% 0}
+.slot .isl{transform:scale(.9);transition:transform .22s var(--ease)}.slot.on .isl{transform:scale(1)}
+.isl-c{width:236px;height:40px;border-radius:var(--pill);display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-size:13px;font-weight:600;cursor:pointer}
+.ig{width:44px;flex:none}
+.ring{width:26px;height:26px;transform:rotate(-90deg)}.ring circle{fill:none;stroke:var(--tile);stroke-width:3}.ring .v{stroke:var(--accent);stroke-dasharray:62 100;stroke-linecap:round}
+.isl-e{width:358px;height:184px;border-radius:var(--r-card);padding:46px 14px 10px}
+.ihead{display:flex;gap:10px;align-items:center}.ihead .th{width:40px;height:40px;border-radius:20px}.ihead .th .ic{width:20px;height:20px}
+.isl-e .bar{margin:10px 0 0}
+.irow{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:2px}.iact{display:flex;gap:4px}
+.isl-d{width:330px;height:60px;border-radius:var(--pill);display:flex;align-items:center;padding:0 6px 0 14px;gap:8px;font-size:13px;font-weight:600}
+.isl-d .ig{flex:1}
+.okc{width:28px;height:28px;border-radius:50%;background:var(--ok);color:var(--on-accent);display:grid;place-items:center;flex:none}.okc .ic{width:16px;height:16px}
+.isl-n{width:358px;border-radius:var(--r-card);background:var(--glass-solid);padding:12px 16px 8px;box-shadow:inset 0 1px 0 var(--hl),var(--shadow)}
+.isl-n .bar{margin:8px 0 0}.nhead{display:flex;align-items:center;gap:8px;margin-bottom:4px}.nhead small{flex:1}.nhead .tag{flex:none;background:var(--accent-soft);color:var(--accent);border-radius:var(--pill);padding:0 10px}
+.isl.spec{transform:none}
+.island-scr{padding-top:188px}
+.wall{position:absolute;inset:0;z-index:-1}
+.speccard{width:390px;background:var(--card);border-radius:var(--r-card);padding:20px 16px;display:grid;gap:8px;box-shadow:inset 0 0 0 1px var(--line)}
+.specrow{display:flex;justify-content:center;padding:6px 0 10px}
+.speccard h4,.speccard .h4s{margin-bottom:4px}
+/* tablet */
+.tab{position:absolute;inset:0;display:grid;grid-template-columns:340px 1fr;gap:20px;padding:52px 20px 110px}
+.tab>div{overflow-y:auto;min-height:0;scrollbar-width:none}.tab>.tl{display:flex;flex-direction:column;overflow:hidden}.tab>.tl>*{flex:none}.tab>.tl>.scl{flex:1 1 auto}
+.tr{background:var(--card);border-radius:var(--r-card);padding:20px}
+.hero{display:grid;place-items:center;height:150px;border-radius:var(--r-card);background:var(--tile);margin-bottom:14px}
+.tr h2{font-size:22px}.tr .bar{margin:14px 0 0}
+.info{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.info>div{background:var(--tile);border-radius:var(--r-sheet);padding:10px 14px}.info small{display:block}.info b{font-size:15px}
+.tnav{position:absolute;left:50%;bottom:0;width:440px;margin-left:-220px;height:90px}.tnav .nav{left:0;right:0}
+.cnt{font-variant-numeric:tabular-nums}
+@media (max-width:430px){.board{padding:20px 12px 64px}.fig{overflow-x:auto}}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol><symbol id="i-queue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></symbol><symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol><symbol id="i-folderplus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10.5v5M9.5 13h5"/></symbol><symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 7m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M8 17m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></symbol><symbol id="i-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14M16 5v14"/></symbol><symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l13 8-13 8z"/></symbol><symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></symbol><symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></symbol><symbol id="i-grip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></symbol><symbol id="i-retry" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5"/></symbol><symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol><symbol id="i-clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6v3H9zM7 6H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-1"/></symbol><symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol><symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></symbol><symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></symbol><symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5z"/></symbol><symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></symbol><symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></symbol><symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"/></symbol><symbol id="i-chip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h8v8H8zM4 10h2M4 14h2M18 10h2M18 14h2M10 4v2M14 4v2M10 18v2M14 18v2"/></symbol><symbol id="i-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol><symbol id="i-film" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM8 5v14M16 5v14M4 10h4M4 14h4M16 10h4M16 14h4"/></symbol><symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01"/></symbol><symbol id="i-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM19 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z"/></symbol><symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l5 5v13H6zM14 3v5h5"/></symbol><symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8h.01M11 12h1v5h1M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"/></symbol><symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3zM12 10v4M12 17h.01"/></symbol><symbol id="i-gauge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17a8 8 0 1 1 16 0M12 17l4-5"/></symbol><symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol></defs></svg>
+<main class="board">
+<header class="btop"><div><h1>Luna v5 — UI/UX overhaul mockup</h1><p>Sample data only. Glass on floating chrome; lists stay solid.</p></div>
+<div class="bswitch"><span id="nbl">No-blur fallback</span><button class="sw" id="bnb" role="switch" aria-checked="false" aria-labelledby="nbl"><span class="trk"></span></button></div></header>
+
+<section class="rowsec"><h2>1. Home + analyze</h2><p>Paste, analyze, download. Best quality by default.</p><div class="frames"><figure class="fig"><div class="frame " id="main" ><div class="sb"><span>9:41</span><span>5G · 87%</span></div><span class="hole" aria-hidden="true"></span><div class="scr"><section class="panel on" data-panel="home">
+  <header class="ph"><h3>Home</h3></header><div class="scl">
+  <div class="card padded">
+    <label class="lbl" for="url-main">Paste link</label>
+    <div class="field"><svg class="ic " aria-hidden="true"><use href="#i-link"/></svg><input id="url-main" type="text" value="instagram.com/p/sample123/" readonly></div>
+    <div class="chip ok detect"><svg class="ic " aria-hidden="true"><use href="#i-check"/></svg>Instagram · 4 items</div>
+    <div class="btnrow"><button class="btn ghost"><svg class="ic " aria-hidden="true"><use href="#i-clip"/></svg>Paste</button><button class="btn" data-open><svg class="ic " aria-hidden="true"><use href="#i-bolt"/></svg>Analyze</button></div>
+  </div>
+  <p class="gt">Active</p>
+  <article class="qcard s-active" data-state="aktif">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div>
+    <div class="qbody"><h4>Morning coffee reel</h4><p class="meta"><span class="chip q">2160p · MP4</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Pause"><svg class="ic " aria-hidden="true"><use href="#i-pause"/></svg></button><button class="ib" aria-label="Cancel"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+    <div class="bar"><i style="--p:0.62"></i></div><div class="qfoot tn"><span>62% · 8.2 MB/s · 0:41 left</span><span>52 / 84 MB</span></div></article>
+  <div class="gap"></div>
+  <article class="qcard s-paused" data-state="aktif">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-b"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></div>
+    <div class="qbody"><h4>Weekend carousel (4 photos)</h4><p class="meta"><span class="chip q">Original · JPG</span><span class="chip warn">Paused</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Resume"><svg class="ic " aria-hidden="true"><use href="#i-play"/></svg></button><button class="ib" aria-label="Cancel"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+    <div class="bar"><i style="--p:0.34"></i></div><div class="qfoot tn"><span>34% · paused</span><span>3 / 9 MB</span></div></article>
+</div></section>
+<section class="panel" data-panel="queue"></section><section class="panel" data-panel="files"></section><section class="panel" data-panel="settings"></section></div><div class="gbar home-hide glass" ><div class="gtxt"><b>3 active</b><span class="tn">12.4 MB/s</span></div><button class="pill sm" aria-label="Set speed limit"><svg class="ic " aria-hidden="true"><use href="#i-gauge"/></svg>Limit 5 MB/s</button><button class="btn"><svg class="ic " aria-hidden="true"><use href="#i-pause"/></svg>Pause all</button></div><nav class="nav glass" aria-label="Main navigation"><button data-tab="home" aria-current="page"><svg class="ic " aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button><button data-tab="queue" ><svg class="ic " aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span></button><button data-tab="files" ><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><span>Files</span></button><button data-tab="settings" ><svg class="ic " aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button></nav><div class="layer open"><div class="scrim" data-close></div><div class="sheet glass-sheet" role="dialog" aria-modal="true"><div class="grab"></div>
+<div class="shead"><h2>Result</h2><p>4 items · @sample_user</p></div>
+<div class="car" aria-label="Detected items">
+ <button class="cthumb " role="checkbox" aria-checked="true" aria-label="Item 1: Video 0:24"><span class="bx"><svg class="ic " aria-hidden="true"><use href="#i-check"/></svg></span><span class="cl tn">1/4 · Video 0:24</span></button><button class="cthumb c2" role="checkbox" aria-checked="true" aria-label="Item 2: Photo 2"><span class="bx"><svg class="ic " aria-hidden="true"><use href="#i-check"/></svg></span><span class="cl tn">2/4 · Photo 2</span></button><button class="cthumb c3" role="checkbox" aria-checked="true" aria-label="Item 3: Photo 3"><span class="bx"><svg class="ic " aria-hidden="true"><use href="#i-check"/></svg></span><span class="cl tn">3/4 · Photo 3</span></button><button class="cthumb c4" role="checkbox" aria-checked="false" aria-label="Item 4: Photo 4"><span class="bx"><svg class="ic " aria-hidden="true"><use href="#i-check"/></svg></span><span class="cl tn">4/4 · Photo 4</span></button>
+</div>
+<p class="lbl">Quality</p>
+<div class="chips" role="radiogroup" aria-label="Quality">
+ <button class="pill" role="radio" aria-checked="true">Best</button><button class="pill" role="radio" aria-checked="false">1080p</button><button class="pill" role="radio" aria-checked="false">720p</button><button class="pill" role="radio" aria-checked="false">Audio</button>
+</div>
+<p class="hint">Up to source quality.</p>
+<div class="dest"><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><div><small>Save to</small><span class="chip path tn">Movies/Luna/Instagram</span></div><button class="btn ghost small">Change</button></div>
+<button class="btn block" data-go-queue><svg class="ic " aria-hidden="true"><use href="#i-download"/></svg>Download <span class="cnt">3</span></button></div></div></div><figcaption>Interactive: tabs, analyze, checkboxes, quality.</figcaption></figure><figure class="fig"><div class="frame has-bar" id="f-queue" ><div class="sb"><span>9:41</span><span>5G · 87%</span></div><span class="hole" aria-hidden="true"></span><div class="scr"><header class="ph"><h3>Queue</h3><button class="pill sm" aria-label="Speed limit 5 MB/s"><svg class="ic " aria-hidden="true"><use href="#i-gauge"/></svg>Limit 5 MB/s</button></header>
+  <div class="seg glass " role="group" aria-label="Filter"><button aria-pressed="true" data-f="semua">All</button><button aria-pressed="false" data-f="aktif">Active</button><button aria-pressed="false" data-f="selesai">Done</button><button aria-pressed="false" data-f="gagal">Failed</button></div>
+  <div class="scl"><div class="qlist">
+  <div class="qwrap"><article class="qcard s-active" data-state="aktif">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div>
+    <div class="qbody"><h4>Morning coffee reel</h4><p class="meta"><span class="chip q">2160p · MP4</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Pause"><svg class="ic " aria-hidden="true"><use href="#i-pause"/></svg></button><button class="ib" aria-label="Cancel"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+    <div class="bar"><i style="--p:0.62"></i></div><div class="qfoot tn"><span>62% · 8.2 MB/s · 0:41 left</span><span>52 / 84 MB</span></div></article></div>
+  <div class="qwrap"><article class="qcard s-paused" data-state="aktif">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-b"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></div>
+    <div class="qbody"><h4>Weekend carousel (4 photos)</h4><p class="meta"><span class="chip q">Original · JPG</span><span class="chip warn">Paused</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Resume"><svg class="ic " aria-hidden="true"><use href="#i-play"/></svg></button><button class="ib" aria-label="Cancel"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+    <div class="bar"><i style="--p:0.34"></i></div><div class="qfoot tn"><span>34% · paused</span><span>3 / 9 MB</span></div></article></div>
+  <div class="qwrap"><article class="qcard s-wait" data-state="aktif">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-c"><svg class="ic " aria-hidden="true"><use href="#i-music"/></svg></div>
+    <div class="qbody"><h4>Podcast episode 12</h4><p class="meta"><span class="chip q">Audio · M4A</span><span class="chip">Waiting</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Start now"><svg class="ic " aria-hidden="true"><use href="#i-play"/></svg></button><button class="ib" aria-label="Cancel"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+    <div class="bar"><i style="--p:0"></i></div><div class="qfoot tn"><span>Queue #3</span><span>38 MB</span></div></article></div>
+  <div class="qwrap"><article class="qcard s-failed" data-state="gagal">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div>
+    <div class="qbody"><h4>Cooking tutorial</h4><p class="meta"><span class="chip q">1080p · MP4</span><span class="chip err">Failed</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Remove"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+    <div class="bar"><i style="--p:0.18"></i></div><div class="qfoot"><span class="errtxt">Network lost</span><button class="btn small"><svg class="ic " aria-hidden="true"><use href="#i-retry"/></svg>Retry</button></div></article></div>
+  <div class="swipe qwrap" data-swipe><div class="under"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg>Cancel</div><article class="qcard s-wait" data-state="aktif">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-b"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></div>
+    <div class="qbody"><h4>Holiday photos (12)</h4><p class="meta"><span class="chip q">Original · JPG</span><span class="chip">Waiting</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Start now"><svg class="ic " aria-hidden="true"><use href="#i-play"/></svg></button><button class="ib" aria-label="Cancel"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+    <div class="bar"><i style="--p:0"></i></div><div class="qfoot tn"><span>Swiped to cancel</span><span>38 MB</span></div></article></div>
+  <div class="qwrap"><article class="qcard s-done" data-state="selesai">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div>
+    <div class="qbody"><h4>Concert clip</h4><p class="meta"><span class="chip q">1080p · MP4</span><span class="chip ok">Done</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Open"><svg class="ic " aria-hidden="true"><use href="#i-open"/></svg></button></div></div>
+    <div class="bar"><i style="--p:1"></i></div><div class="qfoot tn"><span>Done · Movies/Luna</span><span>84.2 MB</span></div></article></div>
+  <div class="undo" role="status"><span>Cancelled</span><button class="link">Undo</button></div>
+  </div></div></div>
+  <div class="gbar glass" ><div class="gtxt"><b>3 active</b><span class="tn">12.4 MB/s</span></div><button class="pill sm" aria-label="Set speed limit"><svg class="ic " aria-hidden="true"><use href="#i-gauge"/></svg>Limit 5 MB/s</button><button class="btn"><svg class="ic " aria-hidden="true"><use href="#i-pause"/></svg>Pause all</button></div><nav class="nav glass" aria-label="Main navigation"><button  ><svg class="ic " aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button><button  aria-current="page"><svg class="ic " aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><span>Files</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button></nav></div><figcaption>All states, pause bar, swipe to cancel.</figcaption></figure></div></section>
+<section class="rowsec"><h2>2. Queue + Files</h2><p>Pill cards, glass pause bar, per-type folders.</p><div class="frames"><figure class="fig"><div class="frame " id="f-files" ><div class="sb"><span>9:41</span><span>5G · 87%</span></div><span class="hole" aria-hidden="true"></span><div class="scr"><header class="ph"><h3>Files</h3><button class="pill sm"><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg>Storage</button></header>
+  <div class="seg glass " role="group" aria-label="Filter"><button aria-pressed="true" data-f="semua">All</button><button aria-pressed="false" data-f="video">Video</button><button aria-pressed="false" data-f="foto">Photos</button><button aria-pressed="false" data-f="audio">Audio</button></div>
+  <div class="scl"><p class="gt">Today</p>
+  <div class="frow"><div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div><div class="qbody"><h4>Concert clip.mp4</h4><p class="tn sm">84.2 MB · Movies/Luna/Instagram</p></div><button class="ib" aria-label="Open Concert clip.mp4"><svg class="ic " aria-hidden="true"><use href="#i-chev"/></svg></button></div>
+  <div class="frow"><div class="th th-b"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></div><div class="qbody"><h4>Trip 1–4.jpg</h4><p class="tn sm">9.1 MB · Pictures/Luna/Instagram</p></div><button class="ib" aria-label="Open Trip 1–4.jpg"><svg class="ic " aria-hidden="true"><use href="#i-chev"/></svg></button></div>
+  <div class="frow"><div class="th th-c"><svg class="ic " aria-hidden="true"><use href="#i-music"/></svg></div><div class="qbody"><h4>Podcast episode 12.m4a</h4><p class="tn sm">38 MB · Music/Luna</p></div><button class="ib" aria-label="Open Podcast episode 12.m4a"><svg class="ic " aria-hidden="true"><use href="#i-chev"/></svg></button></div>
+  <div class="frow"><div class="th th-d"><svg class="ic " aria-hidden="true"><use href="#i-file"/></svg></div><div class="qbody"><h4>Lecture slides.pdf</h4><p class="tn sm">2.4 MB · Download/Luna</p></div><button class="ib" aria-label="Open Lecture slides.pdf"><svg class="ic " aria-hidden="true"><use href="#i-chev"/></svg></button></div>
+  <p class="gt">Yesterday</p>
+  <div class="frow"><div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div><div class="qbody"><h4>Video tutorial.mp4</h4><p class="tn sm">121 MB · Movies/Luna/TikTok</p></div><button class="ib" aria-label="Open Video tutorial.mp4"><svg class="ic " aria-hidden="true"><use href="#i-chev"/></svg></button></div>
+  <div class="frow"><div class="th th-b"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></div><div class="qbody"><h4>Event poster.png</h4><p class="tn sm">1.8 MB · Pictures/Luna</p></div><button class="ib" aria-label="Open Event poster.png"><svg class="ic " aria-hidden="true"><use href="#i-chev"/></svg></button></div>
+  </div></div><nav class="nav glass" aria-label="Main navigation"><button  ><svg class="ic " aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span></button><button  aria-current="page"><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><span>Files</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button></nav></div><figcaption>Files by type, with folder.</figcaption></figure><figure class="fig"><div class="frame " id="f-storage" ><div class="sb"><span>9:41</span><span>5G · 87%</span></div><span class="hole" aria-hidden="true"></span><div class="scr"><header class="ph"><button class="ib" aria-label="Back"><svg class="ic " aria-hidden="true"><use href="#i-back"/></svg></button><h3>Storage</h3></header>
+  <div class="scl"><p class="gt">Default folders</p>
+  <div class="card trow"><div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div><div class="t"><b>Video</b><span class="chip path tn">Movies/Luna</span></div><button class="btn ghost small" data-open>Change</button></div><div class="gap"></div><div class="card trow"><div class="th th-b"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></div><div class="t"><b>Photos</b><span class="chip path tn">Pictures/Luna</span></div><button class="btn ghost small" data-open>Change</button></div><div class="gap"></div><div class="card trow"><div class="th th-d"><svg class="ic " aria-hidden="true"><use href="#i-file"/></svg></div><div class="t"><b>Files</b><span class="chip path tn">Download/Luna</span></div><button class="btn ghost small" data-open>Change</button></div><div class="gap"></div><div class="card trow"><div class="th th-c"><svg class="ic " aria-hidden="true"><use href="#i-music"/></svg></div><div class="t"><b>Audio</b><span class="chip path tn">Music/Luna</span></div><button class="btn ghost small" data-open>Change</button></div>
+  <div class="card gapt"><div class="row"><div class="t"><b>Platform subfolders</b><small>e.g. Luna/Instagram</small></div><button class="sw" role="switch" aria-checked="true" aria-label="Platform subfolders"><span class="trk"></span></button></div></div>
+  <div class="card padded gapt"><p class="lbl">Path preview</p><span class="chip path tn wrap">Movies/Luna/Instagram/coffee-reel.mp4</span></div>
+  </div></div><nav class="nav glass" aria-label="Main navigation"><button  ><svg class="ic " aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><span>Files</span></button><button  aria-current="page"><svg class="ic " aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button></nav><div class="layer open"><div class="scrim" data-close></div><div class="sheet glass-sheet" role="dialog" aria-modal="true"><div class="grab"></div>
+<div class="shead"><small class="sysl">System picker (mock)</small><h2>Folder for Files</h2></div>
+<div class="crumb tn">Internal storage › Download › <b>Luna</b></div>
+<div class="plist">
+ <div class="prow dis" aria-disabled="true"><svg class="ic " aria-hidden="true"><use href="#i-lock"/></svg><div><b>Download (root)</b><small>Blocked on Android 11+</small></div></div>
+ <button class="prow sel"><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><div><b>Luna</b><small>Selected</small></div><svg class="ic " aria-hidden="true"><use href="#i-check"/></svg></button>
+ <button class="prow"><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><div><b>Study</b><small>Subfolder</small></div></button>
+</div>
+<p class="hint">Pick or create a subfolder.</p>
+<div class="btnrow"><button class="btn ghost"><svg class="ic " aria-hidden="true"><use href="#i-folderplus"/></svg>New folder</button><button class="btn">Use folder</button></div></div></div></div><figcaption>Per-type folders, SAF picker.</figcaption></figure></div></section>
+<section class="rowsec"><h2>3. Settings</h2><p>App icon, local Instagram session, yt-dlp engine.</p><div class="frames"><figure class="fig"><div class="frame " id="f-settings" ><div class="sb"><span>9:41</span><span>5G · 87%</span></div><span class="hole" aria-hidden="true"></span><div class="scr"><header class="ph"><h3>Settings</h3></header>
+  <div class="scl"><p class="gt">Appearance</p>
+  <div class="card padded"><p class="lbl">App icon</p>
+   <div class="icons" role="group" aria-label="App icon"><button class="itile" data-icon="lilac" aria-pressed="false"><span class="app app-lilac"><svg class="ic " aria-hidden="true"><use href="#i-moon"/></svg></span><span>Lilac</span></button><button class="itile" data-icon="mono" aria-pressed="true"><span class="app app-mono"><svg class="ic " aria-hidden="true"><use href="#i-moon"/></svg></span><span>Mono</span></button><button class="itile" data-icon="glow" aria-pressed="false"><span class="app app-glow"><svg class="ic " aria-hidden="true"><use href="#i-moon"/></svg></span><span>Glow</span></button><button class="itile" data-icon="photo" data-photo aria-pressed="false"><span class="app app-photo"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></span><span>Photo</span></button></div>
+   <div class="restart"><p class="hint">Restart app to apply.</p><button class="btn small"><svg class="ic " aria-hidden="true"><use href="#i-retry"/></svg>Restart</button></div>
+   <div class="row" data-noblur><div class="t"><b>Glass blur</b><small>Real blur on Android 12+</small></div><button class="sw" role="switch" aria-checked="true" aria-label="Glass blur"><span class="trk"></span></button></div>
+  </div>
+  <p class="gt">Account</p>
+  <div class="card padded"><div class="acct"><svg class="ic big" aria-hidden="true"><use href="#i-user"/></svg><div><b>@sample_user</b><small>Signed in · Instagram</small></div></div>
+   <p class="hint"><svg class="ic " aria-hidden="true"><use href="#i-lock"/></svg> Only the session cookie is stored, encrypted on this device. Never your password.</p>
+   <button class="btn ghost danger block">Sign out</button></div>
+  </div></div><nav class="nav glass" aria-label="Main navigation"><button  ><svg class="ic " aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><span>Files</span></button><button  aria-current="page"><svg class="ic " aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button></nav><div class="layer photo"><div class="scrim" data-close></div><div class="sheet glass-sheet" role="dialog" aria-modal="true" aria-label="Icon from photo"><div class="grab"></div>
+<div class="shead"><h2>Icon from photo</h2></div>
+<div class="ptiles" role="group" aria-label="Photos"><button class="ptile pc1" aria-pressed="true" aria-label="Photo 1"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></button><button class="ptile pc2" aria-pressed="false" aria-label="Photo 2"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></button><button class="ptile pc3" aria-pressed="false" aria-label="Photo 3"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></button><button class="ptile pc4" aria-pressed="false" aria-label="Photo 4"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></button><button class="ptile pc5" aria-pressed="false" aria-label="Photo 5"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></button><button class="ptile pc6" aria-pressed="false" aria-label="Photo 6"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></button></div>
+<div class="crop"><div class="pimg pc1"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></div></div>
+<label class="zoom"><span>Zoom</span><input type="range" min="100" max="200" value="100" aria-label="Zoom"></label>
+<div class="prev"><span class="app app-photo pc1"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></span><span class="app app-photo s2 pc1"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></span></div>
+<div class="card"><div class="row first"><div class="t"><b>In-app logo</b><small>Updates instantly</small></div><span class="chip ok">Ready</span></div><div class="row"><div class="t"><b>Home-screen shortcut</b><small>Android can't change the launcher icon</small></div><button class="btn ghost small">Add</button></div></div>
+<div class="btnrow"><button class="btn ghost" data-close>Cancel</button><button class="btn" data-close>Apply</button></div></div></div></div><figcaption>Icon presets, photo icon, account.</figcaption></figure><figure class="fig"><div class="frame " id="f-engine" ><div class="sb"><span>9:41</span><span>5G · 87%</span></div><span class="hole" aria-hidden="true"></span><div class="scr"><header class="ph"><button class="ib" aria-label="Back"><svg class="ic " aria-hidden="true"><use href="#i-back"/></svg></button><h3>Download engine</h3></header>
+  <div class="scl"><div class="card"><div class="row"><div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-chip"/></svg></div><div class="t"><b>yt-dlp engine</b><small>Sideload build only</small></div><button class="sw" role="switch" aria-checked="true" aria-label="yt-dlp engine"><span class="trk"></span></button></div>
+   <div class="row"><div class="t"><b>Extra size</b><small class="tn">~35–45 MB · loads on demand</small></div></div>
+   <div class="row"><div class="t"><b>yt-dlp</b><small>Stable channel</small></div><button class="btn ghost small"><svg class="ic " aria-hidden="true"><use href="#i-retry"/></svg>Update</button></div></div>
+  <p class="gt">Format</p>
+  <div class="card padded"><span class="chip path tn">bv*+ba/b</span><p class="hint">Best video + best audio, merged to MP4.</p></div>
+  <p class="gt">Build</p>
+  <div class="card padded off"><div class="acct"><svg class="ic big" aria-hidden="true"><use href="#i-info"/></svg><div><b>Not in Play build</b><small>Play policy unverified.</small></div></div></div>
+  <p class="hint pad">arm64-v8a only. Throttled to protect your account.</p>
+  </div></div><nav class="nav glass" aria-label="Main navigation"><button  ><svg class="ic " aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><span>Files</span></button><button  aria-current="page"><svg class="ic " aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button></nav></div><figcaption>yt-dlp is sideload only.</figcaption></figure><figure class="fig"><div class="frame " id="f-ig" data-signed="out"><div class="sb"><span>9:41</span><span>5G · 87%</span></div><span class="hole" aria-hidden="true"></span><div class="scr"><header class="ph"><button class="ib" aria-label="Back"><svg class="ic " aria-hidden="true"><use href="#i-back"/></svg></button><h3>Account</h3></header>
+  <div class="scl"><div class="card padded">
+   <div class="ig-out"><div class="acct"><svg class="ic big" aria-hidden="true"><use href="#i-user"/></svg><div><b>Signed out</b><small>Instagram</small></div></div>
+    <p class="hint">Sign in for private accounts you follow.</p>
+    <button class="btn block" data-open>Sign in to Instagram</button></div>
+   <div class="ig-in"><div class="acct"><svg class="ic big" aria-hidden="true"><use href="#i-user"/></svg><div><b>@sample_user</b><small>Signed in · encrypted</small></div></div>
+    <p class="warnline"><svg class="ic " aria-hidden="true"><use href="#i-warn"/></svg>Use a spare account.</p>
+    <button class="btn ghost danger block" data-ig="out">Sign out</button></div>
+  </div></div></div><nav class="nav glass" aria-label="Main navigation"><button  ><svg class="ic " aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><span>Files</span></button><button  aria-current="page"><svg class="ic " aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button></nav><div class="layer open"><div class="scrim" data-close></div><div class="sheet glass-sheet" role="dialog" aria-modal="true"><div class="grab"></div>
+<div class="shead"><h2>Instagram sign-in</h2><p>Official login page.</p></div>
+<div class="wv"><div class="url tn"><svg class="ic " aria-hidden="true"><use href="#i-lock"/></svg>instagram.com/accounts/login</div><div class="sk"></div><div class="sk"></div><div class="sk short"></div></div>
+<ul class="priv">
+ <li><svg class="ic " aria-hidden="true"><use href="#i-shield"/></svg>Only the session cookie is stored, encrypted on this device.</li>
+ <li><svg class="ic " aria-hidden="true"><use href="#i-lock"/></svg>Your password is never stored.</li>
+ <li><svg class="ic " aria-hidden="true"><use href="#i-info"/></svg>Nothing leaves your device.</li>
+</ul>
+<p class="warnline"><svg class="ic " aria-hidden="true"><use href="#i-warn"/></svg>Use a spare account.</p>
+<div class="btnrow"><button class="btn ghost" data-close>Cancel</button><button class="btn" data-ig="in">Sign in</button></div></div></div></div><figcaption>Sign in and out are simulated.</figcaption></figure></div></section>
+<section class="rowsec"><h2>4. Dynamic island</h2><p>Tap the island to cycle states.</p><div class="frames"><figure class="fig"><div class="frame island" id="f-island" ><div class="sb"><span>9:41</span><span>5G · 87%</span></div><span class="hole" aria-hidden="true"></span><div class="stage" data-stage aria-live="polite"><div class="slot on" data-k="c"><div class="isl isl-c " tabindex="0" role="button" aria-label="Compact island: 62%, 8.2 MB/s"><svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle class="v" cx="12" cy="12" r="9" pathLength="100"/></svg><span class="ig"></span><span class="tn">8.2 MB/s</span></div></div><div class="slot " data-k="e"><div class="isl isl-e "><div class="ihead"><div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div><div class="qbody"><h3 class="h4s">Morning coffee reel</h3><p class="tn sm">2160p · MP4</p></div></div>
+    <div class="bar"><i style="--p:.62"></i></div><div class="irow"><span class="tn sm">62% · 8.2 MB/s · 0:41 left</span><span class="iact"><button class="ib" aria-label="Pause"><svg class="ic " aria-hidden="true"><use href="#i-pause"/></svg></button><button class="ib" aria-label="Cancel"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></span></div></div></div><div class="slot " data-k="d"><div class="isl isl-d "><span class="okc"><svg class="ic " aria-hidden="true"><use href="#i-check"/></svg></span><span class="tn">Done · 84.2 MB</span><span class="ig"></span><button class="btn small">Open</button></div></div><div class="slot " data-k="n"><div class="isl isl-n "><div class="nhead"><span class="app app-lilac sm"><svg class="ic " aria-hidden="true"><use href="#i-moon"/></svg></span><small>Luna · now</small><small class="tag">Live Update</small></div><b>Morning coffee reel</b><div class="bar"><i style="--p:.62"></i></div><div class="irow"><span class="tn sm">62% · 8.2 MB/s</span><span class="iact"><button class="btn ghost small">Pause</button><button class="btn ghost small">Cancel</button></span></div></div></div></div>
+  <div class="scr island-scr"><div class="wall"></div>
+   <div data-islseg class="seg glass " role="group" aria-label="Filter"><button aria-pressed="true" >Compact</button><button aria-pressed="false" >Expanded</button><button aria-pressed="false" >Done</button><button aria-pressed="false" >Native</button></div>
+   <div class="scl"><div class="card padded gapt"><div class="row first"><div class="t"><b>Dynamic island</b><small>Sideload only</small></div><button class="sw" role="switch" aria-checked="true" aria-label="Dynamic island"><span class="trk"></span></button></div>
+    <p class="hint"><svg class="ic " aria-hidden="true"><use href="#i-info"/></svg> Needs <b>Display over other apps</b>. Active only while downloading.</p>
+    <div class="btnrow"><button class="btn ghost">Grant</button><button class="btn" data-cycle>Next state</button></div></div>
+   <p class="hint pad">Falls back to a native notification without permission.</p>
+  </div></div><nav class="nav glass" aria-label="Main navigation"><button  aria-current="page"><svg class="ic " aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><span>Files</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button></nav></div><figcaption>Tap the island or Next state.</figcaption></figure><figure class="fig"><div class="speccard"><h3 class="h4s">All states</h3>
+ <p class="sm">1. Compact</p><div class="specrow"><div class="isl isl-c spec" tabindex="0" role="button" aria-label="Compact island: 62%, 8.2 MB/s"><svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle class="v" cx="12" cy="12" r="9" pathLength="100"/></svg><span class="ig"></span><span class="tn">8.2 MB/s</span></div></div>
+ <p class="sm">2. Expanded</p><div class="specrow"><div class="isl isl-e spec"><div class="ihead"><div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div><div class="qbody"><h3 class="h4s">Morning coffee reel</h3><p class="tn sm">2160p · MP4</p></div></div>
+    <div class="bar"><i style="--p:.62"></i></div><div class="irow"><span class="tn sm">62% · 8.2 MB/s · 0:41 left</span><span class="iact"><button class="ib" aria-label="Pause"><svg class="ic " aria-hidden="true"><use href="#i-pause"/></svg></button><button class="ib" aria-label="Cancel"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></span></div></div></div>
+ <p class="sm">3. Done</p><div class="specrow"><div class="isl isl-d spec"><span class="okc"><svg class="ic " aria-hidden="true"><use href="#i-check"/></svg></span><span class="tn">Done · 84.2 MB</span><span class="ig"></span><button class="btn small">Open</button></div></div>
+ <p class="sm">4. Fallback: native notification</p><div class="specrow"><div class="isl isl-n spec"><div class="nhead"><span class="app app-lilac sm"><svg class="ic " aria-hidden="true"><use href="#i-moon"/></svg></span><small>Luna · now</small><small class="tag">Live Update</small></div><b>Morning coffee reel</b><div class="bar"><i style="--p:.62"></i></div><div class="irow"><span class="tn sm">62% · 8.2 MB/s</span><span class="iact"><button class="btn ghost small">Pause</button><button class="btn ghost small">Cancel</button></span></div></div></div></div><figcaption>Specimens at 1×.</figcaption></figure></div></section>
+<section class="rowsec"><h2>5. Tablet</h2><p>Two panes, floating glass nav.</p><div class="frames"><figure class="fig"><div class="frame wide" id="f-tablet" ><div class="sb"><span>9:41</span><span>5G · 87%</span></div><span class="hole" aria-hidden="true"></span><div class="tab"><div class="tl"><header class="ph"><h3>Queue</h3></header><div class="seg glass " role="group" aria-label="Filter"><button aria-pressed="true" data-f="semua">All</button><button aria-pressed="false" data-f="aktif">Active</button><button aria-pressed="false" data-f="selesai">Done</button><button aria-pressed="false" data-f="gagal">Failed</button></div>
+   <div class="scl"><div class="qlist"><div class="qwrap sel"><article class="qcard s-active" data-state="aktif">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div>
+    <div class="qbody"><h3>Morning coffee reel</h3><p class="meta"><span class="chip q">2160p · MP4</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Pause"><svg class="ic " aria-hidden="true"><use href="#i-pause"/></svg></button><button class="ib" aria-label="Cancel"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+    <div class="bar"><i style="--p:0.62"></i></div><div class="qfoot tn"><span>62% · 8.2 MB/s · 0:41 left</span><span>52 / 84 MB</span></div></article></div><div class="qwrap"><article class="qcard s-paused" data-state="aktif">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-b"><svg class="ic " aria-hidden="true"><use href="#i-image"/></svg></div>
+    <div class="qbody"><h4>Weekend carousel (4 photos)</h4><p class="meta"><span class="chip q">Original · JPG</span><span class="chip warn">Paused</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Resume"><svg class="ic " aria-hidden="true"><use href="#i-play"/></svg></button><button class="ib" aria-label="Cancel"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+    <div class="bar"><i style="--p:0.34"></i></div><div class="qfoot tn"><span>34% · paused</span><span>3 / 9 MB</span></div></article></div><div class="qwrap"><article class="qcard s-failed" data-state="gagal">
+    <div class="qtop"><button class="grip" aria-label="Reorder"><svg class="ic " aria-hidden="true"><use href="#i-grip"/></svg></button>
+    <div class="th th-a"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></div>
+    <div class="qbody"><h4>Cooking tutorial</h4><p class="meta"><span class="chip q">1080p · MP4</span><span class="chip err">Failed</span></p></div>
+    <div class="qact"><button class="ib" aria-label="Remove"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg></button></div></div>
+    <div class="bar"><i style="--p:0.18"></i></div><div class="qfoot"><span class="errtxt">Network lost</span><button class="btn small"><svg class="ic " aria-hidden="true"><use href="#i-retry"/></svg>Retry</button></div></article></div></div></div></div>
+   <div class="tr"><div class="hero"><span class="th th-a big"><svg class="ic " aria-hidden="true"><use href="#i-film"/></svg></span></div>
+    <h2>Morning coffee reel</h2><p class="meta"><span class="chip q">2160p · MP4</span><span class="chip">Active</span></p>
+    <div class="bar"><i style="--p:.62"></i></div>
+    <div class="info tn"><div><small>Speed</small><b>8.2 MB/s</b></div><div><small>Time left</small><b>0:41</b></div><div><small>Size</small><b>52 / 84 MB</b></div><div><small>Save to</small><b>Movies/Luna/Instagram</b></div></div>
+    <div class="btnrow"><button class="btn"><svg class="ic " aria-hidden="true"><use href="#i-pause"/></svg>Pause</button><button class="btn ghost danger"><svg class="ic " aria-hidden="true"><use href="#i-x"/></svg>Cancel</button></div></div></div>
+   <div class="tnav"><nav class="nav glass" aria-label="Main navigation"><button  ><svg class="ic " aria-hidden="true"><use href="#i-home"/></svg><span>Home</span></button><button  aria-current="page"><svg class="ic " aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-folder"/></svg><span>Files</span></button><button  ><svg class="ic " aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button></nav></div></div><figcaption>840 px: queue left, detail right.</figcaption></figure></div></section>
+
+<section class="notes" aria-labelledby="nh"><h2 id="nh">Feasibility notes</h2><ul>
+<li><b>yt-dlp:</b> youtubedl-android (README lists 0.18.1, unverified). arm64-v8a only; sideload only. Play policy unverified.</li>
+<li><b>Instagram cookies:</b> may flag the account. Throttle and suggest a spare account. bv*+ba/b is the right selector.</li>
+<li><b>Dynamic island:</b> no good open-source overlay. Use SYSTEM_ALERT_WINDOW with DisplayCutout, opt-in. Live Updates need targetSdk 36.</li>
+<li><b>Folders:</b> SAF tree picker, persisted. Download root is blocked on API 30+; MediaStore RELATIVE_PATH covers public folders.</li>
+<li><b>Glass:</b> Haze gives real blur on API 31+. API 26–30 gets a translucent scrim.</li>
+<li><b>Icon:</b> activity-alias swaps lag up to ~10 s and some launchers restart the app. Keep 3–4. A photo cannot become the launcher icon; use a pinned shortcut. Test on Samsung, Xiaomi, Pixel.</li>
+<li><b>Login:</b> store the session cookie with DataStore + Keystore (Tink). Never the password. Some sources unverified.</li>
+</ul></section>
+</main>
+<script>
+(function(){
+ var $=function(s,r){return (r||document).querySelector(s)},$$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
+ var main=$('#main');
+ [['queue','#f-queue'],['files','#f-files'],['settings','#f-settings']].forEach(function(a){var p=$('[data-panel="'+a[0]+'"]',main),s=$(a[1]+' .scr');if(p&&s)p.innerHTML=s.innerHTML;});
+ var pl=$('#f-settings .layer.photo');if(pl)main.appendChild(pl.cloneNode(true));
+ function sheet(fr,open,sel){if(!open){$$('.layer',fr).forEach(function(l){l.classList.remove('open')});return;}var l=$(sel||'.layer:not(.photo)',fr);if(l)l.classList.add('open');}
+ function tab(k){$$('.panel',main).forEach(function(p){p.classList.toggle('on',p.getAttribute('data-panel')===k)});
+  $$('.nav button',main).forEach(function(b){if(b.getAttribute('data-tab')===k)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+  sheet(main,false);$$('.scl',main).forEach(function(x){x.scrollTop=0});main.classList.toggle('has-bar',k==='queue');var g=$('.gbar',main);if(g)g.style.display=(k==='queue')?'flex':'none';}
+ tab('home');sheet(main,true);
+ var isl=0,order=['c','e','d','n'];
+ function island(i){isl=(i+4)%4;$$('.slot').forEach(function(s){s.classList.toggle('on',s.getAttribute('data-k')===order[isl])});
+  $$('[data-islseg] button').forEach(function(b,j){b.setAttribute('aria-pressed',j===isl)})}
+ function count(fr){var n=$$('.cthumb[aria-checked="true"]',fr).length,c=$('.cnt',fr);if(c)c.textContent=n;}
+ document.addEventListener('input',function(e){var r=e.target;if(r.type==='range'){var L=r.closest('.layer');if(L)L.style.setProperty('--z',r.value/100);}});
+ document.addEventListener('click',function(e){
+  var t=e.target,fr=t.closest('.frame');
+  var b;
+  if((b=t.closest('[data-tab]'))&&main.contains(b)){tab(b.getAttribute('data-tab'));return;}
+  if(t.closest('[data-go-queue]')){tab('queue');return;}
+  if(t.closest('[data-open]')){sheet(fr,true);return;}
+  if(t.closest('[data-close]')){sheet(fr,false);return;}
+  if((b=t.closest('[data-ig]'))){fr.setAttribute('data-signed',b.getAttribute('data-ig'));sheet(fr,false);return;}
+  if((b=t.closest('.seg button'))){var sg=b.parentNode;if(sg.hasAttribute('data-islseg')){island($$('button',sg).indexOf(b));return;}
+   $$('button',sg).forEach(function(x){x.setAttribute('aria-pressed',x===b)});var f=b.getAttribute('data-f');
+   $$('.qwrap',fr).forEach(function(w){var q=$('.qcard',w);w.style.display=(f==='semua'||!q||q.getAttribute('data-state')===f)?'':'none'});return;}
+  if((b=t.closest('[data-photo]'))){sheet(fr,true,'.layer.photo');return;}
+  if((b=t.closest('.itile'))){$$('.itile',b.parentNode).forEach(function(x){x.setAttribute('aria-pressed',x===b)});
+   var r=$('.restart',fr);if(r)r.hidden=b.getAttribute('data-icon')==='lilac';return;}
+  if((b=t.closest('.restart .btn'))){b.lastChild.textContent='Restarting…';return;}
+  if((b=t.closest('[role=checkbox]'))){b.setAttribute('aria-checked',b.getAttribute('aria-checked')!=='true');count(fr);return;}
+  if((b=t.closest('.ptile'))){var pc=b.className.match(/pc\d/)[0];$$('.ptile',b.parentNode).forEach(function(x){x.setAttribute('aria-pressed',x===b)});var L=b.closest('.layer');$$('.pimg,.prev .app',L).forEach(function(x){x.className=x.className.replace(/pc\d/,pc)});return;}
+  if((b=t.closest('[role=radio]'))){$$('[role=radio]',b.parentNode).forEach(function(x){x.setAttribute('aria-checked',x===b)});return;}
+  if((b=t.closest('.sw'))){var on=b.getAttribute('aria-checked')!=='true';b.setAttribute('aria-checked',on);
+   if(b.id==='bnb')document.body.classList.toggle('no-blur',on);else if(b.closest('[data-noblur]'))document.body.classList.toggle('no-blur',!on);return;}
+  if(t.closest('[data-cycle]')||t.closest('.slot.on .isl-c')||t.closest('.slot.on .isl-e')||t.closest('.slot.on .isl-d')){island(isl+1);}
+ });
+})();
+</script></body></html>
