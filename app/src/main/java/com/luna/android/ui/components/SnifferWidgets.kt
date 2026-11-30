@@ -135,7 +135,7 @@ internal fun DetectedMediaCard(
                     .padding(horizontal = 5.dp, vertical = 1.dp),
             ) {
                 Text(
-                    text = if (item.isVideo) "VIDEO" else if (item.isAvatar) "AVATAR" else "FOTO",
+                    text = if (item.isVideo) "VIDEO" else if (item.isAvatar) "AVATAR" else "PHOTO",
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (item.isVideo) colors.accent else colors.photo,
@@ -148,14 +148,14 @@ internal fun DetectedMediaCard(
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
-                text = item.author ?: item.sourceHost.ifBlank { "Media Web" },
+                text = item.author ?: item.sourceHost.ifBlank { "Web media" },
                 style = LunaTypography.CardTitle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
                 color = colors.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = item.caption ?: if (item.isVideo) "Video siap diunduh" else "Gambar terdeteksi dari halaman",
+                text = item.caption ?: if (item.isVideo) "Video ready to download" else "Image detected on this page",
                 style = LunaTypography.Meta,
                 color = colors.muted,
                 maxLines = 1,
@@ -165,7 +165,7 @@ internal fun DetectedMediaCard(
                 if (item.width != null && item.height != null) {
                     append("${item.width} × ${item.height}")
                 } else {
-                    append(if (item.isVideo) "Video MP4" else "Foto")
+                    append(if (item.isVideo) "Video MP4" else "Photos")
                 }
                 if (item.sourceHost.isNotBlank()) {
                     append(" · ${item.sourceHost}")
@@ -201,7 +201,7 @@ internal fun DetectedMediaCard(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = if (isQueued) "Antrean" else "Unduh",
+                    text = if (isQueued) "Queue" else "Download",
                     style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
                     color = if (isQueued) colors.ok else colors.onAccent,
                 )

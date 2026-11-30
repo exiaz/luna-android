@@ -28,8 +28,8 @@ private val SNIFFER_RESERVED_HANDLES = setOf(
 internal const val CHROME_MOBILE_UA =
     "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.200 Mobile Safari/537.36"
 enum class SnifferMediaFilter(val label: String) {
-    ALL("Semua"),
-    PHOTO("Foto"),
+    ALL("All"),
+    PHOTO("Photos"),
     VIDEO("Video"),
 }
 

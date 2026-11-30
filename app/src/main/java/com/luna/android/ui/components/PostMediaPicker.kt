@@ -121,13 +121,13 @@ internal fun PostMediaPickerSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Pilih Media ($selectedCount/${items.size})",
+                    text = "Select media ($selectedCount/${items.size})",
                     style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
                     color = colors.text,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = if (allSelected) "Hapus Semua" else "Pilih Semua",
+                        text = if (allSelected) "Deselect All" else "Select All",
                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.accent,
                         modifier = Modifier.clickable {
@@ -136,7 +136,7 @@ internal fun PostMediaPickerSheet(
                         },
                     )
                     Text(
-                        text = "Tutup",
+                        text = "Close",
                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.muted,
                         modifier = Modifier.clickable(onClick = onDismiss),
@@ -220,7 +220,7 @@ internal fun PostMediaPickerSheet(
                                     .padding(horizontal = 4.dp, vertical = 1.dp),
                             ) {
                                 Text(
-                                    text = if (item.isVideo) "VIDEO" else "FOTO",
+                                    text = if (item.isVideo) "VIDEO" else "PHOTO",
                                     fontSize = 8.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (item.isVideo) colors.accent else colors.photo,
@@ -233,7 +233,7 @@ internal fun PostMediaPickerSheet(
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
-                                text = "Media #${index + 1} · ${if (item.isVideo) "Video HD" else "Foto HD"}",
+                                text = "Media #${index + 1} · ${if (item.isVideo) "Video HD" else "HD Photo"}",
                                 style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
                                 color = colors.text,
                                 maxLines = 1,
@@ -243,7 +243,7 @@ internal fun PostMediaPickerSheet(
                                 if (item.width != null && item.height != null) {
                                     append("${item.width} × ${item.height}")
                                 } else {
-                                    append(if (item.isVideo) "MP4 HD" else "Asli")
+                                    append(if (item.isVideo) "MP4 HD" else "Original")
                                 }
                                 if (!item.author.isNullOrBlank()) {
                                     append(" · @${item.author}")
@@ -281,7 +281,7 @@ internal fun PostMediaPickerSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Batal",
+                        text = "Cancel",
                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.text,
                         maxLines = 1,
@@ -300,7 +300,7 @@ internal fun PostMediaPickerSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Unduh Terpilih ($selectedCount)",
+                        text = "Download Selected ($selectedCount)",
                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.Bold),
                         color = if (selectedCount > 0) colors.onAccent else colors.muted,
                         maxLines = 1,

@@ -75,16 +75,16 @@ fun FilesScreen(
         ) {
             Text(
                 text = buildAnnotatedString {
-                    append("Berkas ")
+                    append("Saved ")
                     withStyle(SpanStyle(color = colors.accent)) {
-                        append("tersimpan")
+                        append("files")
                     }
                 },
                 style = LunaTypography.PageTitle,
                 color = colors.text,
             )
             Text(
-                text = "${uiState.completedItems.size} berkas",
+                text = "${uiState.completedItems.size} files",
                 style = LunaTypography.Meta,
                 color = colors.muted,
             )
@@ -115,12 +115,12 @@ fun FilesScreen(
                 }
                 Column {
                     Text(
-                        text = "Folder Luna",
+                        text = "Luna folders",
                         style = LunaTypography.CardTitle,
                         color = colors.text,
                     )
                     Text(
-                        text = "Folder penyimpanan Luna",
+                        text = "Where Luna saves downloads",
                         style = LunaTypography.Meta,
                         color = colors.muted,
                     )
@@ -135,22 +135,22 @@ fun FilesScreen(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CategoryFilterChip("Semua", selectedCategory == null) { selectedCategory = null }
+            CategoryFilterChip("All", selectedCategory == null) { selectedCategory = null }
             CategoryFilterChip("Video", selectedCategory == MediaCategory.VIDEO) {
                 selectedCategory = MediaCategory.VIDEO
             }
-            CategoryFilterChip("Foto", selectedCategory == MediaCategory.PHOTO) {
+            CategoryFilterChip("Photos", selectedCategory == MediaCategory.PHOTO) {
                 selectedCategory = MediaCategory.PHOTO
             }
-            CategoryFilterChip("Berkas", selectedCategory == MediaCategory.FILE) {
+            CategoryFilterChip("Files", selectedCategory == MediaCategory.FILE) {
                 selectedCategory = MediaCategory.FILE
             }
         }
 
         if (completed.isEmpty()) {
             LunaEmptyState(
-                text = "Belum ada berkas selesai di kategori ini.",
-                ctaLabel = "Tambah unduhan",
+                text = "No completed files in this category.",
+                ctaLabel = "Add download",
                 onCta = onOpenAddUrl,
             )
         } else {

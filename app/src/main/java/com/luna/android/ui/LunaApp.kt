@@ -167,12 +167,12 @@ fun LunaApp(
     fun openDownloadedItem(item: DownloadItem) {
         val path = item.localFilePath
         if (path.isNullOrBlank()) {
-            showInfo("${item.name} tersimpan di ${item.savedFolder}")
+            showInfo("${item.name} saved to ${item.savedFolder}")
             return
         }
         val file = File(path)
         if (!file.exists()) {
-            showInfo("File tidak ditemukan: ${item.name}")
+            showInfo("File not found: ${item.name}")
             return
         }
         val ext = file.extension.lowercase(Locale.ROOT)
@@ -190,7 +190,7 @@ fun LunaApp(
             context.startActivity(intent)
         }.isSuccess
         if (!opened) {
-            showInfo("Tidak ada aplikasi untuk membuka ${item.name}")
+            showInfo("No app can open ${item.name}")
         }
     }
 
@@ -205,13 +205,13 @@ fun LunaApp(
             if (FlavorCapabilities.supportsSocialCapture &&
                 UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT
             ) {
-                showInfo("Mengambil media HD...")
+                showInfo("Fetching HD media...")
                 scope.launch {
                     val extracted = runCatching { appContainer.socialExtractor.extract(url) }
                         .getOrDefault(emptyList())
                     when {
                         extracted.isEmpty() -> {
-                            showInfo("Gagal mengambil media publik. Coba buka lewat Peramban Media.")
+                            showInfo("Couldn't fetch public media. Try the Media Browser.")
                         }
                         else -> {
                             pendingPickerMedia = extracted
@@ -224,7 +224,7 @@ fun LunaApp(
             }
         } else if (stateHolder.addUrl(url)) {
             selectedTab = LunaTab.LIVE
-            showInfo("Ditambahkan ke antrean ")
+            showInfo("Added to queue")
         }
     }
 
@@ -432,7 +432,7 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
         runCatching { URI(url).path.trimEnd('/').substringAfterLast('/') }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: "Unduhan"
+            ?: "Download"
     }
     val lower = name.lowercase(Locale.ROOT)
     val category = when {
@@ -452,9 +452,9 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
     }
     val progress = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
     val eta = when {
-        uiStatus == DownloadStatus.PAUSED -> "Dijeda"
-        uiStatus == DownloadStatus.COMPLETED -> "Selesai"
-        uiStatus == DownloadStatus.FAILED -> errorMessage ?: "Gagal"
+        uiStatus == DownloadStatus.PAUSED -> "Paused"
+        uiStatus == DownloadStatus.COMPLETED -> "Done"
+        uiStatus == DownloadStatus.FAILED -> errorMessage ?: "Failed"
         speedBytesPerSec > 0L && totalBytes > downloadedBytes -> {
             val secs = (totalBytes - downloadedBytes) / speedBytesPerSec
             String.format(Locale.US, "%02d:%02d", secs / 60, secs % 60)

@@ -171,7 +171,7 @@ fun WebViewSnifferDialog(
             isInspectingPost = false
             when {
                 mediaList.isEmpty() -> {
-                    inspectStatusMessage = "Gagal mengambil media HD. Buka postingan lalu cek tab Lihat Media."
+                    inspectStatusMessage = "Couldn't get HD media. Open the post, then tap View Media."
                 }
                 else -> {
                     val deduped = mediaList.distinctBy { canonicalMediaKey(it.url) }
@@ -251,8 +251,8 @@ fun WebViewSnifferDialog(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmClear = false },
             containerColor = colors.card,
-            title = { Text("Bersihkan media terdeteksi?", color = colors.text) },
-            text = { Text("Semua media yang terdeteksi akan dihapus dari daftar.", color = colors.muted) },
+            title = { Text("Clear detected media?", color = colors.text) },
+            text = { Text("This clears all detected media from the list.", color = colors.muted) },
             confirmButton = {
                 androidx.compose.material3.TextButton(
                     onClick = {
@@ -262,11 +262,11 @@ fun WebViewSnifferDialog(
                         showMediaSheet = false
                         confirmClear = false
                     },
-                ) { Text("Bersihkan", color = colors.accent) }
+                ) { Text("Clear", color = colors.accent) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { confirmClear = false }) {
-                    Text("Batal", color = colors.muted)
+                    Text("Cancel", color = colors.muted)
                 }
             },
         )
@@ -302,7 +302,7 @@ fun WebViewSnifferDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Kembali",
+                                contentDescription = "Back",
                                 tint = colors.text,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -315,7 +315,7 @@ fun WebViewSnifferDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Muat ulang",
+                                contentDescription = "Reload",
                                 tint = colors.text,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -346,7 +346,7 @@ fun WebViewSnifferDialog(
                         SnifferIconButton(onClick = onDismiss) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Tutup",
+                                contentDescription = "Close",
                                 tint = colors.text,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -471,7 +471,7 @@ fun WebViewSnifferDialog(
                                                 isLoading = false
                                                 pageError = error?.description?.toString()
                                                     ?.takeIf { it.isNotBlank() }
-                                                    ?: "Gagal memuat halaman"
+                                                    ?: "Couldn't load the page"
                                             }
                                         }
 
@@ -537,7 +537,7 @@ fun WebViewSnifferDialog(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Text(
-                                        text = "Halaman gagal dimuat",
+                                        text = "Page failed to load",
                                         style = LunaTypography.CardTitle,
                                         color = colors.text,
                                     )
@@ -557,7 +557,7 @@ fun WebViewSnifferDialog(
                                             contentColor = colors.onAccent,
                                         ),
                                     ) {
-                                        Text("Coba Lagi", fontWeight = FontWeight.SemiBold)
+                                        Text("Retry", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -584,7 +584,7 @@ fun WebViewSnifferDialog(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Tautan Postingan Terdeteksi",
+                                        text = "Post link detected",
                                         style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
                                         color = colors.text,
                                     )
@@ -604,14 +604,14 @@ fun WebViewSnifferDialog(
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
                                     Text(
-                                        text = "Unduh Postingan Ini",
+                                        text = "Download This Post",
                                         style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
                                         color = colors.onAccent,
                                     )
                                 }
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Tutup",
+                                    contentDescription = "Close",
                                     tint = colors.muted,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
@@ -645,7 +645,7 @@ fun WebViewSnifferDialog(
                                         color = colors.accent,
                                     )
                                     Text(
-                                        text = "Mengambil media HD...",
+                                        text = "Getting HD media...",
                                         style = LunaTypography.Meta,
                                         color = colors.text,
                                         modifier = Modifier.weight(1f),
@@ -659,7 +659,7 @@ fun WebViewSnifferDialog(
                                     )
                                     if (inspectStatusMessage?.startsWith("✓") == true) {
                                         Text(
-                                            text = "Lihat Antrean",
+                                            text = "View Queue",
                                             style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
                                             color = colors.accent,
                                             modifier = Modifier.clickable {
@@ -670,7 +670,7 @@ fun WebViewSnifferDialog(
                                     }
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Tutup",
+                                        contentDescription = "Close",
                                         tint = colors.muted,
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
@@ -708,7 +708,7 @@ fun WebViewSnifferDialog(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     val headline = buildString {
-                                        append(if (nonAvatarCount > 0) "$nonAvatarCount media" else "Belum ada media")
+                                        append(if (nonAvatarCount > 0) "$nonAvatarCount media" else "No media yet")
                                         if (!activeAccount.isNullOrBlank()) append(" · $activeAccount")
                                     }
                                     Text(
@@ -720,9 +720,9 @@ fun WebViewSnifferDialog(
                                     )
                                     Text(
                                         text = if (avatarCount > 0 && !showAvatars) {
-                                            "$avatarCount avatar disembunyikan · salin tautan untuk mengunduh"
+                                            "$avatarCount avatars hidden · copy the link to download"
                                         } else {
-                                            "Buka postingan atau salin tautannya"
+                                            "Open the post or copy its link"
                                         },
                                         style = LunaTypography.Meta.copy(fontSize = 11.sp),
                                         color = colors.muted,
@@ -746,7 +746,7 @@ fun WebViewSnifferDialog(
                                             .padding(horizontal = 10.dp, vertical = 8.dp),
                                     ) {
                                         Text(
-                                            text = "Unduh Postingan",
+                                            text = "Download Post",
                                             style = LunaTypography.Chip,
                                             color = colors.accent,
                                         )
@@ -763,7 +763,7 @@ fun WebViewSnifferDialog(
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
                                     Text(
-                                        text = "Lihat ($nonAvatarCount)",
+                                        text = "View Media ($nonAvatarCount)",
                                         style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
                                         color = if (detectedItems.isNotEmpty()) colors.onAccent else colors.muted,
                                     )
@@ -823,13 +823,13 @@ fun WebViewSnifferDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "Media Terdeteksi (${filteredItems.size})",
+                                    text = "Detected media (${filteredItems.size})",
                                     style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
                                     color = colors.text,
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
-                                        text = "Bersihkan",
+                                        text = "Clear",
                                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.muted,
                                         modifier = Modifier
@@ -837,7 +837,7 @@ fun WebViewSnifferDialog(
                                             .clickable { confirmClear = true },
                                     )
                                     Text(
-                                        text = "Tutup",
+                                        text = "Close",
                                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.accent,
                                         modifier = Modifier.clickable { showMediaSheet = false },
@@ -854,12 +854,12 @@ fun WebViewSnifferDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 SnifferFilterChip(
-                                    label = "Semua (${photoCount + videoCount})",
+                                    label = "All (${photoCount + videoCount})",
                                     selected = selectedFilter == SnifferMediaFilter.ALL,
                                     onClick = { selectedFilter = SnifferMediaFilter.ALL },
                                 )
                                 SnifferFilterChip(
-                                    label = "Foto ($photoCount)",
+                                    label = "Photos ($photoCount)",
                                     selected = selectedFilter == SnifferMediaFilter.PHOTO,
                                     onClick = { selectedFilter = SnifferMediaFilter.PHOTO },
                                 )
@@ -887,7 +887,7 @@ fun WebViewSnifferDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = "Format Foto:",
+                                    text = "Photo format:",
                                     style = LunaTypography.Meta,
                                     color = colors.muted,
                                 )
@@ -936,7 +936,7 @@ fun WebViewSnifferDialog(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "Belum ada media untuk pilihan ini. Gulir postingan atau aktifkan Avatar.",
+                                        text = "No media in this view. Scroll through the post or turn on Avatar.",
                                         style = LunaTypography.Meta,
                                         color = colors.muted,
                                     )
@@ -983,7 +983,7 @@ fun WebViewSnifferDialog(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "Lihat Antrean",
+                                        text = "View Queue",
                                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.text,
                                     )
@@ -1005,7 +1005,7 @@ fun WebViewSnifferDialog(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "Unduh Semua (${filteredItems.size})",
+                                        text = "Download All (${filteredItems.size})",
                                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.Bold),
                                         color = if (filteredItems.isNotEmpty()) colors.onAccent else colors.muted,
                                     )
@@ -1048,7 +1048,7 @@ fun WebViewSnifferDialog(
                                 onDownloadDetected(media.url, media.fileName)
                             }
                             inspectedPostMedia = emptyList()
-                            inspectStatusMessage = "✓ ${chosen.size} media ditambahkan ke antrean"
+                            inspectStatusMessage = "✓ ${chosen.size} media items added to the queue"
                         },
                     )
                 }

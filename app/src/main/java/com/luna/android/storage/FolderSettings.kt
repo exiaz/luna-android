@@ -4,9 +4,9 @@ import java.util.Locale
 
 enum class MediaKind(val label: String, val defaultPath: String, val allowedRoots: List<String>) {
     VIDEO("Video", "Movies/Luna", listOf("Movies", "DCIM", "Pictures")),
-    PHOTO("Foto", "Pictures/Luna", listOf("Pictures", "DCIM")),
+    PHOTO("Photos", "Pictures/Luna", listOf("Pictures", "DCIM")),
     AUDIO("Audio", "Music/Luna", listOf("Music", "Podcasts", "Audiobooks")),
-    FILE("Berkas", "Download/Luna", listOf("Download", "Documents")),
+    FILE("Files", "Download/Luna", listOf("Download", "Documents")),
     ;
 
     companion object {

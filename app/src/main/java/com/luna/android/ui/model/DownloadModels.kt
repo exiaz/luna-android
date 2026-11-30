@@ -23,17 +23,17 @@ enum class DownloadStatus {
 }
 
 enum class QueueFilter(val label: String) {
-    ALL("Semua"),
-    DOWNLOADING("Mengunduh"),
-    PAUSED("Dijeda"),
-    DONE("Selesai"),
+    ALL("All"),
+    DOWNLOADING("Downloading"),
+    PAUSED("Paused"),
+    DONE("Done"),
 }
 
 enum class LunaTab(val label: String) {
-    HOME("Beranda"),
-    LIVE("Antrean"),
-    FILES("Berkas"),
-    SETTINGS("Setelan"),
+    HOME("Home"),
+    LIVE("Queue"),
+    FILES("Files"),
+    SETTINGS("Settings"),
 }
 
 @Immutable
@@ -110,7 +110,7 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
                     DownloadStatus.DOWNLOADING -> item.copy(
                         status = DownloadStatus.PAUSED,
                         speedBytesPerSec = 0L,
-                        etaLabel = "Dijeda",
+                        etaLabel = "Paused",
                     )
                     DownloadStatus.PAUSED, DownloadStatus.FAILED -> item.copy(
                         status = DownloadStatus.DOWNLOADING,
@@ -131,7 +131,7 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
                 hasActive && item.status == DownloadStatus.DOWNLOADING -> item.copy(
                     status = DownloadStatus.PAUSED,
                     speedBytesPerSec = 0L,
-                    etaLabel = "Dijeda",
+                    etaLabel = "Paused",
                 )
                 !hasActive && item.status == DownloadStatus.PAUSED -> item.copy(
                     status = DownloadStatus.DOWNLOADING,
@@ -157,7 +157,7 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
         if (trimmed.isEmpty()) return false
 
         val parsed = runCatching { URI(trimmed) }.getOrNull()
-        val host = parsed?.host?.removePrefix("www.") ?: "Tautan langsung"
+        val host = parsed?.host?.removePrefix("www.") ?: "Direct link"
         val lastSegment = parsed?.path
             ?.trimEnd('/')
             ?.substringAfterLast('/')
@@ -251,7 +251,7 @@ fun defaultSampleItems(): List<DownloadItem> = listOf(
     DownloadItem(
         id = "sample-1",
         name = "4K_Trip_Tokyo_Raw.mp4",
-        sourceLabel = "CDN langsung",
+        sourceLabel = "Direct CDN",
         category = MediaCategory.VIDEO,
         status = DownloadStatus.DOWNLOADING,
         downloadedBytes = 1_524_713_390L,
@@ -285,7 +285,7 @@ fun defaultSampleItems(): List<DownloadItem> = listOf(
         downloadedBytes = 1_181_116_006L,
         totalBytes = 6_120_328_396L,
         speedBytesPerSec = 0L,
-        etaLabel = "Dijeda",
+        etaLabel = "Paused",
         segments = 8,
         progress = 0.19f,
         savedFolder = "Download/Luna",
@@ -299,7 +299,7 @@ fun defaultSampleItems(): List<DownloadItem> = listOf(
         downloadedBytes = 14_889_779L,
         totalBytes = 14_889_779L,
         speedBytesPerSec = 0L,
-        etaLabel = "Selesai",
+        etaLabel = "Done",
         segments = 1,
         progress = 1f,
         savedFolder = "Pictures/Luna",

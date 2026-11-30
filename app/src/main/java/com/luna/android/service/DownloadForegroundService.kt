@@ -48,10 +48,10 @@ class DownloadForegroundService : Service() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             notifications.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Unduhan Aktif", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL_ID, "Active downloads", NotificationManager.IMPORTANCE_LOW),
             )
             notifications.createNotificationChannel(
-                NotificationChannel(DONE_CHANNEL_ID, "Notifikasi Unduhan", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(DONE_CHANNEL_ID, "Download alerts", NotificationManager.IMPORTANCE_DEFAULT),
             )
         }
         scope.launch {
@@ -140,11 +140,11 @@ class DownloadForegroundService : Service() {
                                 val isGrabbable = UrlExtractor.isGrabbableSocialUrl(rawUrl)
                                 postAlertNotification(
                                     id = rawUrl.hashCode(),
-                                    title = if (isGrabbable) "Gagal mengambil media publik" else "Buka postingan terlebih dahulu",
+                                    title = if (isGrabbable) "Couldn't get public media" else "Open the post first",
                                     message = if (isGrabbable) {
-                                        "Pastikan tautan atau akun bersifat publik, atau gunakan pendeteksi media di WebView."
+                                        "Make sure the link or account is public, or use the media detector in WebView."
                                     } else {
-                                        "Tautan halaman beranda tidak berisi media. Buka postingan, Reel, atau profil lalu coba lagi."
+                                        "Home page links have no media. Open a post, Reel, or profile and try again."
                                     },
                                 )
                             } else {
@@ -201,13 +201,13 @@ class DownloadForegroundService : Service() {
         val activeItems = snapshot.items.filter { it.status == EngineStatus.DOWNLOADING }
         val isPausedOnly = !extracting && snapshot.activeCount == 0 && snapshot.pausedCount > 0
         val title = when {
-            extracting -> "Luna · Mengekstrak media publik..."
-            isPausedOnly -> "Luna · ${snapshot.pausedCount} unduhan dijeda"
+            extracting -> "Luna · Extracting public media..."
+            isPausedOnly -> "Luna · ${snapshot.pausedCount} paused downloads"
             snapshot.activeCount == 1 -> {
-                val singleName = activeItems.firstOrNull()?.fileName?.takeIf { it.isNotBlank() } ?: "Mengunduh"
+                val singleName = activeItems.firstOrNull()?.fileName?.takeIf { it.isNotBlank() } ?: "Downloading"
                 "Luna · $singleName"
             }
-            else -> "Luna · ${snapshot.activeCount} unduhan aktif"
+            else -> "Luna · ${snapshot.activeCount} active downloads"
         }
         val sizedActive = activeItems.filter { it.totalBytes > 0L }
         val total = sizedActive.sumOf { it.totalBytes }
@@ -215,8 +215,8 @@ class DownloadForegroundService : Service() {
         val hasDeterminate = total > 0L && snapshot.activeCount > 0
         val percent = if (hasDeterminate) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
         val text = when {
-            extracting -> "Mengambil media tanpa login..."
-            isPausedOnly -> "Ketuk Lanjutkan Semua"
+            extracting -> "Getting media without signing in..."
+            isPausedOnly -> "Tap Resume all"
             hasDeterminate -> String.format(
                 java.util.Locale.US,
                 "%.1f / %.1f MB · %s MB/s",
@@ -237,22 +237,22 @@ class DownloadForegroundService : Service() {
             .setOngoing(true)
 
         if (isPausedOnly) {
-            builder.addAction(android.R.drawable.ic_media_play, "Lanjutkan Semua", notificationAction(ACTION_RESUME_ALL, 3))
+            builder.addAction(android.R.drawable.ic_media_play, "Resume all", notificationAction(ACTION_RESUME_ALL, 3))
         } else {
-            builder.addAction(android.R.drawable.ic_media_pause, "Jeda Semua", notificationAction(ACTION_PAUSE_ALL, 1))
+            builder.addAction(android.R.drawable.ic_media_pause, "Pause all", notificationAction(ACTION_PAUSE_ALL, 1))
         }
-        builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Batalkan Semua", notificationAction(ACTION_CANCEL_ALL, 2))
+        builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel all", notificationAction(ACTION_CANCEL_ALL, 2))
         return builder.build()
     }
 
     private fun postTerminalNotification(item: TrackedDownload) {
         val isDone = item.status == EngineStatus.COMPLETED
         val folder = appContainer.folderSettings.value.resolve(item.fileName, item.url)
-        val title = if (isDone) "Unduhan selesai" else "Unduhan gagal"
+        val title = if (isDone) "Download complete" else "Download failed"
         val message = if (isDone) {
             "${item.fileName.ifBlank { "File" }} · $folder"
         } else {
-            item.errorMessage ?: item.fileName.ifBlank { "Terjadi kesalahan" }
+            item.errorMessage ?: item.fileName.ifBlank { "Something went wrong" }
         }
         val icon = if (isDone) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error
         val builder = NotificationCompat.Builder(this, DONE_CHANNEL_ID)
@@ -272,7 +272,7 @@ class DownloadForegroundService : Service() {
                 retryIntent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            builder.addAction(android.R.drawable.ic_menu_rotate, "Coba Lagi", retryPending)
+            builder.addAction(android.R.drawable.ic_menu_rotate, "Retry", retryPending)
         }
         safeNotify(item.id.hashCode(), builder.build())
     }

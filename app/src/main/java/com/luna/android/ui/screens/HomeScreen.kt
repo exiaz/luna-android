@@ -133,7 +133,7 @@ fun HomeScreen(
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
-                    text = "Tempel tautan",
+                    text = "Paste link",
                     style = LunaTypography.Body,
                     color = colors.faint,
                     maxLines = 1,
@@ -143,12 +143,12 @@ fun HomeScreen(
 
             TopHeaderIconButton(
                 icon = LunaIcons.Language,
-                contentDescription = "Peramban Media",
+                contentDescription = "Media Browser",
                 onClick = onOpenSniffer,
             )
             TopHeaderIconButton(
                 icon = Icons.Rounded.Settings,
-                contentDescription = "Setelan",
+                contentDescription = "Settings",
                 onClick = onOpenSettings,
             )
         }
@@ -165,13 +165,13 @@ fun HomeScreen(
             ) {
                 Column {
                     Text(
-                        text = "Kecepatan Aktif",
+                        text = "Active speed",
                         style = LunaTypography.CardTitle,
                         color = colors.text,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "${uiState.activeCount} unduhan berjalan · ${uiState.totalSegments} segmen",
+                        text = "${uiState.activeCount} downloading · ${uiState.totalSegments} segments",
                         style = LunaTypography.Meta,
                         color = colors.muted,
                     )
@@ -188,7 +188,7 @@ fun HomeScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "Tambah tautan",
+                        contentDescription = "Add link",
                         tint = colors.text,
                         modifier = Modifier.size(18.dp),
                     )
@@ -222,7 +222,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (freeBytes >= 0) "${formatBytes(freeBytes)} tersisa" else "Penyimpanan",
+                    text = if (freeBytes >= 0) "${formatBytes(freeBytes)} free" else "Storage",
                     style = LunaTypography.Meta,
                     color = colors.muted,
                 )
@@ -234,7 +234,7 @@ fun HomeScreen(
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
                     Text(
-                        text = if (isRunning) "Berjalan" else "Dijeda",
+                        text = if (isRunning) "Running" else "Paused",
                         style = LunaTypography.Chip,
                         color = if (isRunning) colors.ok else colors.warn,
                     )
@@ -253,13 +253,13 @@ fun HomeScreen(
                 onClick = onOpenFiles,
             ) {
                 Text(
-                    text = "Penyimpanan",
+                    text = "Storage",
                     style = LunaTypography.CardTitle,
                     color = colors.text,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${formatBytes(doneBytes)} terunduh",
+                    text = "${formatBytes(doneBytes)} downloaded",
                     style = LunaTypography.Meta,
                     color = colors.muted,
                 )
@@ -291,13 +291,13 @@ fun HomeScreen(
                 onClick = onOpenFiles,
             ) {
                 Text(
-                    text = "Kategori",
+                    text = "Categories",
                     style = LunaTypography.CardTitle,
                     color = colors.text,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Video · Foto · Berkas",
+                    text = "Video · Photos · Files",
                     style = LunaTypography.Meta,
                     color = colors.muted,
                 )
@@ -330,7 +330,7 @@ fun HomeScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (uiState.activeCount > 0) LunaIcons.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (uiState.activeCount > 0) "Jeda semua" else "Lanjutkan semua",
+                            contentDescription = if (uiState.activeCount > 0) "Pause all" else "Resume all",
                             tint = colors.accent,
                             modifier = Modifier.size(20.dp),
                         )
@@ -348,7 +348,7 @@ fun HomeScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Tambah tautan",
+                            contentDescription = "Add link",
                             tint = colors.text,
                             modifier = Modifier.size(20.dp),
                         )
@@ -378,13 +378,13 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Antrean",
+                    text = "Queue",
                     style = LunaTypography.CardTitle,
                     color = colors.text,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${uiState.activeCount} aktif · ${uiState.pausedCount} dijeda",
+                    text = "${uiState.activeCount} active · ${uiState.pausedCount} paused",
                     style = LunaTypography.Meta,
                     color = colors.muted,
                 )
@@ -412,13 +412,13 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Media Sosial",
+                    text = "Social media",
                     style = LunaTypography.CardTitle,
                     color = colors.text,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Buka Peramban Media",
+                    text = "Open Media Browser",
                     style = LunaTypography.Meta,
                     color = colors.muted,
                     maxLines = 1,
@@ -450,7 +450,7 @@ fun HomeScreen(
                         val speedOrState = if (item.status == DownloadStatus.DOWNLOADING) {
                             "${formatSpeedMb(item.speedBytesPerSec)} MB/s · ${item.etaLabel}"
                         } else {
-                            "Dijeda"
+                            "Paused"
                         }
                         Text(
                             text = "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)} · $speedOrState",
@@ -472,7 +472,7 @@ fun HomeScreen(
                                     .padding(horizontal = 14.dp, vertical = 7.dp),
                             ) {
                                 Text(
-                                    text = if (item.status == DownloadStatus.DOWNLOADING) "Jeda" else "Lanjutkan",
+                                    text = if (item.status == DownloadStatus.DOWNLOADING) "Pause" else "Resume",
                                     style = LunaTypography.Chip,
                                     color = colors.onAccent,
                                 )
@@ -487,7 +487,7 @@ fun HomeScreen(
                                     .padding(horizontal = 14.dp, vertical = 7.dp),
                             ) {
                                 Text(
-                                    text = "Detail",
+                                    text = "Details",
                                     style = LunaTypography.Chip,
                                     color = colors.text,
                                 )

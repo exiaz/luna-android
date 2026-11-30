@@ -29,9 +29,9 @@ class SilentCaptureActivity : Activity() {
             val text = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
             val url = UrlExtractor.extractFirstHttpUrl(text)
             if (url != null) {
-                dispatchCapturedUrl(url, "Luna: mengunduh dari papan klip")
+                dispatchCapturedUrl(url, "Luna: downloading from clipboard")
             } else {
-                Toast.makeText(this, "Luna: tidak ada tautan di papan klip", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Luna: no link in clipboard", Toast.LENGTH_SHORT).show()
             }
             finish()
         }
@@ -47,9 +47,9 @@ class SilentCaptureActivity : Activity() {
         }
         val url = UrlExtractor.extractFirstHttpUrl(raw)
         if (url != null) {
-            dispatchCapturedUrl(url, "Luna: unduhan dimulai di latar belakang")
+            dispatchCapturedUrl(url, "Luna: download started in the background")
         } else {
-            Toast.makeText(this, "Luna: tautan tidak ditemukan", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Luna: no link found", Toast.LENGTH_SHORT).show()
         }
         finish()
     }

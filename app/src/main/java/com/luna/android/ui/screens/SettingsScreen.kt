@@ -88,7 +88,7 @@ fun SettingsScreen(
                 text = buildAnnotatedString {
                     append("Luna ")
                     withStyle(SpanStyle(color = colors.accent)) {
-                        append("setelan")
+                        append("settings")
                     }
                 },
                 style = LunaTypography.PageTitle,
@@ -114,7 +114,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
         ) {
             Text(
-                text = "Mesin & Penyimpanan",
+                text = "Engine & storage",
                 style = LunaTypography.CardTitle,
                 color = colors.accent,
             )
@@ -123,8 +123,8 @@ fun SettingsScreen(
                 FolderRow(kind = kind, path = folders.pathFor(kind), onChange = { editing = kind })
             }
             SettingSwitchRow(
-                title = "Subfolder per platform",
-                subtitle = "Contoh: Movies/Luna/Instagram",
+                title = "Platform subfolders",
+                subtitle = "e.g. Movies/Luna/Instagram",
                 checked = folders.platformSubfolders,
                 onCheckedChange = { onChangeFolders(folders.copy(platformSubfolders = !folders.platformSubfolders)) },
             )
@@ -135,7 +135,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Format foto",
+                    text = "Photo format",
                     style = LunaTypography.Body,
                     color = colors.muted,
                 )
@@ -163,16 +163,16 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Info (hanya baca)",
+                text = "Info (read-only)",
                 style = LunaTypography.Meta,
                 color = colors.faint,
             )
             Spacer(Modifier.height(6.dp))
-            SettingInfoRow(label = "Format video", value = "MP4")
+            SettingInfoRow(label = "Video format", value = "MP4")
             Spacer(Modifier.height(8.dp))
-            SettingInfoRow(label = "Unduhan paralel maks.", value = "3")
+            SettingInfoRow(label = "Max parallel downloads", value = "3")
             Spacer(Modifier.height(8.dp))
-            SettingInfoRow(label = "Segmen per berkas", value = "8 (1–16 adaptif)")
+            SettingInfoRow(label = "Segments per file", value = "8 (1–16 adaptive)")
         }
 
         // Network & Notifications Card
@@ -181,7 +181,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
         ) {
             Text(
-                text = "Baterai & Notifikasi",
+                text = "Battery & notifications",
                 style = LunaTypography.CardTitle,
                 color = colors.accent,
             )
@@ -195,13 +195,13 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
-                        text = "Izin notifikasi",
+                        text = "Notification permission",
                         style = LunaTypography.CardTitle,
                         color = colors.text,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Diperlukan untuk progres dan pemberitahuan unduhan selesai",
+                        text = "Needed for progress and completion alerts",
                         style = LunaTypography.Meta,
                         color = colors.muted,
                     )
@@ -213,7 +213,7 @@ fun SettingsScreen(
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = if (hasNotificationPermission) "Diizinkan" else "Ketuk untuk izinkan",
+                        text = if (hasNotificationPermission) "Allowed" else "Tap to allow",
                         style = LunaTypography.Chip,
                         color = if (hasNotificationPermission) colors.ok else colors.warn,
                     )
@@ -221,16 +221,16 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(10.dp))
             SettingSwitchRow(
-                title = "Hanya Wi-Fi",
-                subtitle = "Jeda unduhan aktif saat memakai data seluler",
+                title = "Wi-Fi only",
+                subtitle = "Pause active downloads on mobile data",
                 checked = uiState.wifiOnly,
                 onCheckedChange = onToggleWifiOnly,
             )
             if (FlavorCapabilities.supportsDynamicIslandOverlay) {
                 Spacer(Modifier.height(8.dp))
                 SettingSwitchRow(
-                    title = "Overlay Dynamic Island (opsional)",
-                    subtitle = "Tampilkan pil melayang saat unduhan aktif (tanpa beban baterai saat diam)",
+                    title = "Dynamic Island overlay (optional)",
+                    subtitle = "Floating pill while downloading; no battery cost when idle",
                     checked = uiState.dynamicIslandOverlay,
                     onCheckedChange = onToggleDynamicIsland,
                 )
@@ -244,14 +244,14 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(16.dp),
             ) {
                 Text(
-                    text = "Ambil Cepat (Sideload)",
+                    text = "Quick grab (sideload)",
                     style = LunaTypography.CardTitle,
                     color = colors.accent,
                 )
                 Spacer(Modifier.height(8.dp))
                 SettingSwitchRow(
-                    title = "Pemantau Papan Klip Latar Belakang",
-                    subtitle = "Memakai ADB / Shizuku READ_CLIPBOARD_IN_BACKGROUND (tanpa Aksesibilitas)",
+                    title = "Background clipboard monitor",
+                    subtitle = "Uses ADB / Shizuku READ_CLIPBOARD_IN_BACKGROUND (no Accessibility)",
                     checked = uiState.backgroundClipboardMonitor,
                     onCheckedChange = onToggleBackgroundClipboard,
                 )
@@ -339,7 +339,7 @@ private fun FolderRow(kind: MediaKind, path: String, onChange: () -> Unit) {
             Text(text = kind.label, style = LunaTypography.CardTitle, color = colors.text)
             Text(text = path, style = LunaTypography.Meta, color = colors.muted)
         }
-        Text(text = "Ubah", style = LunaTypography.Chip, color = colors.accent)
+        Text(text = "Change", style = LunaTypography.Chip, color = colors.accent)
     }
 }
 
@@ -357,7 +357,7 @@ private fun FolderDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.card,
-        title = { Text("Folder ${kind.label}", style = LunaTypography.CardTitle, color = colors.text) },
+        title = { Text("${kind.label} folder", style = LunaTypography.CardTitle, color = colors.text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -390,7 +390,7 @@ private fun FolderDialog(
                 Text(text = preview, style = LunaTypography.Meta, color = colors.muted)
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(root, sub) }) { Text("Simpan", color = colors.accent) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = colors.muted) } },
+        confirmButton = { TextButton(onClick = { onSave(root, sub) }) { Text("Save", color = colors.accent) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
     )
 }
