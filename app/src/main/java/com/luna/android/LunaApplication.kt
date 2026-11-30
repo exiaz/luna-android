@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -120,7 +121,7 @@ class AppContainer(context: Context) {
     val mediaPostProcessor: MediaPostProcessor = MediaPostProcessor()
     val speedLimitEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val wifiOnly: MutableStateFlow<Boolean> = MutableStateFlow(true)
-    val dynamicIslandOverlay: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val dynamicIslandOverlay: MutableStateFlow<Boolean> = MutableStateFlow(prefs.getBoolean("island_overlay", false))
     val backgroundClipboardMonitor: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val photoFormat: MutableStateFlow<PhotoDownloadFormat> = MutableStateFlow(
         PhotoDownloadFormat.fromName(prefs.getString("photo_format", null)),
@@ -172,6 +173,9 @@ class AppContainer(context: Context) {
     )
 
     init {
+        appScope.launch {
+            dynamicIslandOverlay.drop(1).collect { prefs.edit().putBoolean("island_overlay", it).apply() }
+        }
         // Keystore and CookieManager work stays off the main thread and cannot crash startup.
         appScope.launch {
             val signedIn = runCatching {

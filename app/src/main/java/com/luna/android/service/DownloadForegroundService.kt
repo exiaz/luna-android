@@ -21,13 +21,21 @@ import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
 import com.luna.android.flavor.FlavorCapabilities
+import com.luna.android.island.IslandCallbacks
+import com.luna.android.island.IslandMode
+import com.luna.android.island.IslandOverlay
+import com.luna.android.island.IslandOverlayProvider
+import com.luna.android.island.islandStateFrom
 import com.luna.android.ui.model.formatSpeedMb
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -43,6 +51,10 @@ class DownloadForegroundService : Service() {
     private var seededInitialTerminal = false
     private var sawActiveWork = false
     private var latestStartId = 0
+    private var islandOverlay: IslandOverlay? = null
+    private val completedFlash = MutableStateFlow<TrackedDownload?>(null)
+    private var completedFlashTimer: Job? = null
+    private var awaitingIslandWhileIdle = false
 
     override fun onCreate() {
         super.onCreate()
@@ -62,7 +74,20 @@ class DownloadForegroundService : Service() {
                 throw cancelled
             } catch (_: Exception) {
             }
+            scope.launch {
+                combine(controller.state, appContainer.dynamicIslandOverlay, completedFlash) { snapshot, enabled, flash ->
+                    Triple(snapshot, enabled, flash)
+                }.collect { (snapshot, enabled, flash) -> updateIsland(snapshot, enabled, flash) }
+            }
+            var previousCompletedIds: Set<String>? = null
             controller.state.collect { snapshot ->
+                val completed = snapshot.items.filter { it.status == EngineStatus.COMPLETED }
+                val lastCompletedIds = previousCompletedIds
+                previousCompletedIds = completed.mapTo(mutableSetOf()) { it.id }
+                if (lastCompletedIds != null) {
+                    completed.lastOrNull { it.id !in lastCompletedIds }?.let(::flashCompleted)
+                }
+
                 if (!seededInitialTerminal) {
                     seededInitialTerminal = true
                     snapshot.items
@@ -107,9 +132,7 @@ class DownloadForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
-        ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-        )
+        startDownloadForeground()
         val destination = appContainer.downloadDir
         if (intent == null) {
             scope.launch {
@@ -178,7 +201,70 @@ class DownloadForegroundService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        islandOverlay?.hide()
+        islandOverlay?.release()
         super.onDestroy()
+    }
+
+    private fun startDownloadForeground() {
+        ServiceCompat.startForeground(
+            this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
+    }
+
+    private fun flashCompleted(item: TrackedDownload) {
+        completedFlash.value = item
+        completedFlashTimer?.cancel()
+        completedFlashTimer = scope.launch {
+            delay(4_000L)
+            completedFlash.value = null
+        }
+    }
+
+    private fun updateIsland(snapshot: QueueSnapshot, enabled: Boolean, flash: TrackedDownload?) {
+        val state = if (enabled && IslandOverlayProvider.isAvailable(this)) {
+            islandStateFrom(snapshot, flash)
+        } else {
+            null
+        }
+        val visible = state != null && state.mode != IslandMode.HIDDEN
+        if (visible && islandOverlay == null) {
+            islandOverlay = IslandOverlayProvider.create(
+                this,
+                IslandCallbacks(
+                    onTogglePause = {
+                        if (controller.state.value.activeCount > 0) {
+                            controller.pauseAll()
+                        } else {
+                            if (awaitingIslandWhileIdle && controller.state.value.pausedCount > 0) {
+                                startDownloadForeground()
+                            }
+                            controller.resumeAll(appContainer.downloadDir)
+                        }
+                    },
+                    onCancel = {
+                        controller.state.value.items.forEach { item ->
+                            when (item.status) {
+                                EngineStatus.PROBING, EngineStatus.DOWNLOADING,
+                                EngineStatus.QUEUED, EngineStatus.PAUSED -> controller.cancel(item.id)
+                                else -> Unit
+                            }
+                        }
+                    },
+                    onOpen = {
+                        packageManager.getLaunchIntentForPackage(packageName)
+                            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            ?.let { startActivity(it) }
+                    },
+                ),
+            )
+        }
+        if (state != null) islandOverlay?.update(state) else islandOverlay?.hide()
+
+        if (awaitingIslandWhileIdle) {
+            if (!snapshot.isIdle) awaitingIslandWhileIdle = false
+            else if (!visible) checkStopIfIdle()
+        }
     }
 
     private fun checkStopIfIdle() {
@@ -192,7 +278,10 @@ class DownloadForegroundService : Service() {
         sawActiveWork = false
         throttler.reset()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf(latestStartId)
+        // Keep the overlay available after the download notification is removed.
+        awaitingIslandWhileIdle = (completedFlash.value != null || controller.state.value.pausedCount > 0) &&
+            appContainer.dynamicIslandOverlay.value && IslandOverlayProvider.isAvailable(this)
+        if (!awaitingIslandWhileIdle) stopSelf(latestStartId)
     }
 
     private fun buildNotification(): Notification {

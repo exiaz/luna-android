@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import com.luna.android.appearance.AppIcon
 import com.luna.android.appearance.AppIconSwitcher
+import com.luna.android.island.IslandOverlayProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.luna.android.appearance.CustomLogo
@@ -91,11 +92,16 @@ fun LunaApp(
         hasNotificationPermission = granted || checkNotificationPermission(context)
     }
     var liveFilter by rememberSaveable { mutableStateOf(QueueFilter.ALL) }
+    var pendingIsland by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = checkNotificationPermission(context)
+                if (pendingIsland) {
+                    pendingIsland = false
+                    if (IslandOverlayProvider.isAvailable(context)) appContainer?.dynamicIslandOverlay?.value = true
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -412,8 +418,19 @@ fun LunaApp(
                         else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
                     },
                     onToggleDynamicIsland = {
-                        if (appContainer == null) stateHolder.toggleDynamicIsland()
-                        else appContainer.dynamicIslandOverlay.value = !appContainer.dynamicIslandOverlay.value
+                        when {
+                            appContainer == null -> stateHolder.toggleDynamicIsland()
+                            appContainer.dynamicIslandOverlay.value -> appContainer.dynamicIslandOverlay.value = false
+                            IslandOverlayProvider.isAvailable(context) -> appContainer.dynamicIslandOverlay.value = true
+                            else -> {
+                                // The system screen grants "Display over other apps"; ON_RESUME finishes the switch.
+                                pendingIsland = true
+                                context.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                        }
                     },
                     onToggleBackgroundClipboard = {
                         if (appContainer == null) stateHolder.toggleBackgroundClipboard()
