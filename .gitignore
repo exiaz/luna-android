@@ -27,3 +27,6 @@ design/**/*.png
 
 # Built APKs copied by app/build.gradle.kts (copy*ApkToDist)
 dist/
+
+# Impeccable local cache
+.impeccable/hook.cache.json
