@@ -282,10 +282,11 @@ class Tier1SocialExtractor(
         val height: Int? = null,
     ) {
         val pixels: Long get() = (width ?: 0).toLong() * (height ?: 0).toLong()
-        val effectiveWidth: Int
+        val knownWidth: Int?
             get() = width?.takeIf { it > 0 }
                 ?: SIZE_TOKEN.find(url)?.groupValues?.get(1)?.toIntOrNull()
-                ?: if (CROPPED_STP_REGEX.containsMatchIn(url)) 0 else Int.MAX_VALUE
+        val effectiveWidth: Int
+            get() = knownWidth ?: if (CROPPED_STP_REGEX.containsMatchIn(url)) 0 else Int.MAX_VALUE
         val effectiveHeight: Int
             get() = height?.takeIf { it > 0 }
                 ?: SIZE_TOKEN.find(url)?.groupValues?.get(2)?.toIntOrNull()
@@ -295,7 +296,7 @@ class Tier1SocialExtractor(
     internal fun isCroppedThumbnailUrl(url: String): Boolean =
         CROPPED_STP_REGEX.containsMatchIn(url)
 
-    private fun pickBestJsonCandidate(array: JSONArray?): MediaCandidate? {
+    private fun pickBestJsonCandidate(array: JSONArray?, isVideo: Boolean): MediaCandidate? {
         if (array == null || array.length() == 0) return null
         val raw = (0 until array.length()).mapNotNull { i ->
             val obj = array.optJSONObject(i) ?: return@mapNotNull null
@@ -313,7 +314,15 @@ class Tier1SocialExtractor(
         if (raw.isEmpty()) return null
         val nonCropped = raw.filterNot { isCroppedThumbnailUrl(it.url) }
         val pool = if (nonCropped.isNotEmpty()) nonCropped else raw
-        return pool.maxWithOrNull(compareBy<MediaCandidate>({ it.effectiveWidth.toLong() }, { it.effectiveHeight.toLong() }))
+        return if (isVideo) {
+            pool.maxWithOrNull(compareBy<MediaCandidate>({ it.effectiveWidth }, { it.effectiveHeight }))
+        } else {
+            pool.maxWithOrNull(compareBy<MediaCandidate>(
+                { (it.knownWidth ?: 0) > 0 && it.effectiveHeight > 0 },
+                { it.knownWidth ?: 0 },
+                { it.effectiveHeight },
+            ))
+        }
     }
 
     private fun pickPreviewThumbnail(array: JSONArray?, fallbackDisplayUrl: String?): String? {
@@ -524,10 +533,10 @@ class Tier1SocialExtractor(
             val videoVersions = obj.optJSONArray("video_versions")
             val imageCandidates = obj.optJSONObject("image_versions2")?.optJSONArray("candidates")
                 ?: obj.optJSONArray("display_resources")
-            val bestVideo = pickBestJsonCandidate(videoVersions)
+            val bestVideo = pickBestJsonCandidate(videoVersions, isVideo = true)
             val fallbackVideoUrl = obj.optString("video_url").takeIf { it.isNotBlank() }?.let(::unescapeJsonUrl)
                 ?.takeIf { it.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(it) }
-            val bestImg = pickBestJsonCandidate(imageCandidates)
+            val bestImg = pickBestJsonCandidate(imageCandidates, isVideo = false)
             val fallbackDisplay = obj.optString("display_url").takeIf { it.isNotBlank() }?.let(::unescapeJsonUrl)
                 ?.takeIf { it.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(it) && !isInstagramAvatarUrl(it) }
             val previewThumb = pickPreviewThumbnail(imageCandidates, fallbackDisplay)

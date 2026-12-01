@@ -289,7 +289,8 @@ class UrlExtractorAndTier1Test {
         val items = extractor.parseInstagramSjsHtml(html, shortcode = "BC")
         assertEquals(2, items.size)
         assertFalse(items[0].isVideo)
-        assertEquals("https://scontent.cdninstagram.com/v/t51.2885-15/pic1_orig.jpg", items[0].url)
+        // A candidate with unknown size no longer outranks a verified 640x800 one.
+        assertEquals("https://scontent.cdninstagram.com/v/t51.2885-15/pic1_640.jpg", items[0].url)
         assertEquals("luna_creator", items[0].author)
         assertTrue(items[1].isVideo)
         assertEquals("https://scontent.cdninstagram.com/v/reel_hd.mp4", items[1].url)
@@ -502,5 +503,46 @@ class UrlExtractorAndTier1Test {
         assertEquals(2, ttMedia.size)
         assertEquals("tt_creator", ttMedia[0].author)
         assertEquals("https://p16.tiktokcdn.com/slide1.jpeg", ttMedia[0].url)
+    }
+
+    @Test
+    fun parseInstagramSjsHtmlPrefersPhotoWithKnownDimensions() {
+        val extractor = Tier1SocialExtractor(OkHttpClient())
+        val shortcode = "C7example03"
+        val mediaId = extractor.shortcodeToMediaId(shortcode)!!
+        val html = """
+            <html><body>
+            <script type="application/json" data-sjs>{"media":{"pk":"$mediaId","image_versions2":{"candidates":[
+              {"url":"https://cdn.example.com/unknown.jpg"},
+              {"url":"https://cdn.example.com/full.jpg","width":1080,"height":1350}
+            ]}}}</script>
+            </body></html>
+        """.trimIndent()
+
+        val photo = extractor.parseInstagramSjsHtml(html, shortcode).single()
+        assertEquals("https://cdn.example.com/full.jpg", photo.url)
+        assertEquals(1080, photo.width)
+        assertEquals(1350, photo.height)
+    }
+
+    @Test
+    fun parseInstagramSjsHtmlPrefersHighestResolutionVideo() {
+        val extractor = Tier1SocialExtractor(OkHttpClient())
+        val shortcode = "C7example04"
+        val mediaId = extractor.shortcodeToMediaId(shortcode)!!
+        val html = """
+            <html><body>
+            <script type="application/json" data-sjs>{"media":{"pk":"$mediaId","video_versions":[
+              {"url":"https://cdn.example.com/low.mp4","width":360,"height":640},
+              {"url":"https://cdn.example.com/full.mp4","width":1080,"height":1920}
+            ],"image_versions2":{"candidates":[
+              {"url":"https://cdn.example.com/poster.jpg","width":640,"height":640}
+            ]}}}</script>
+            </body></html>
+        """.trimIndent()
+
+        val video = extractor.parseInstagramSjsHtml(html, shortcode).single()
+        assertEquals("https://cdn.example.com/full.mp4", video.url)
+        assertTrue(video.isVideo)
     }
 }

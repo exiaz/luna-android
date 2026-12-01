@@ -50,10 +50,23 @@ data class DetectedMediaItem(
         val handle = author?.removePrefix("@")?.takeIf { it.isNotBlank() }
         val hostTag = sourceHost.substringBefore('.').takeIf { it.isNotBlank() } ?: "luna"
         val prefix = if (handle != null) "${hostTag}_$handle" else hostTag
-        val ext = if (isVideo) "mp4" else photoFormat.extension
+        val ext = if (isVideo) "mp4" else photoExtensionFromUrl(url) ?: photoFormat.extension
         val hash = (url.hashCode() and 0x7FFFFFFF).toString(36)
         return "${prefix}_$hash.$ext"
     }
+}
+
+private val SNIFF_PHOTO_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "heif", "bmp")
+
+private fun photoExtensionFromUrl(url: String): String? {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    val format = uri.rawQuery.orEmpty().split('&')
+        .firstOrNull { it.startsWith("format=", ignoreCase = true) }
+        ?.substringAfter('=')
+        ?.lowercase(Locale.ROOT)
+    val pathExtension = uri.path.orEmpty().substringAfterLast('/').substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return format?.takeIf { it in SNIFF_PHOTO_EXTENSIONS }
+        ?: pathExtension.takeIf { it in SNIFF_PHOTO_EXTENSIONS }
 }
 
 private val SNIFF_SIZE_TOKEN_REGEX = Regex("""_[ps](\d+)x(\d+)""")
@@ -102,18 +115,34 @@ internal fun canonicalMediaKey(url: String): String {
 }
 
 internal fun mediaQualityScore(item: DetectedMediaItem): Long {
-    var score = 0L
-    if (item.fromApi) score += 10_000_000_000L
-    if (item.isVideo) score += 1_000_000_000L
-    if (isCroppedThumbnailUrl(item.url)) score -= 5_000_000_000L
+    val size = SNIFF_SIZE_TOKEN_REGEX.find(item.url)?.groupValues
     val w = item.width?.takeIf { it > 0 }
-        ?: SNIFF_SIZE_TOKEN_REGEX.find(item.url)?.groupValues?.get(1)?.toIntOrNull()
-        ?: if (!isLowResSniffThumbnail(item.url)) 4096 else 0
+        ?: size?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
     val h = item.height?.takeIf { it > 0 }
-        ?: SNIFF_SIZE_TOKEN_REGEX.find(item.url)?.groupValues?.get(2)?.toIntOrNull()
-        ?: w
-    score += w.toLong() * h.toLong()
+        ?: size?.get(2)?.toIntOrNull()?.takeIf { it > 0 }
+    // Leave room for the API tie-breaker and put unknown sizes below cropped verified sizes.
+    var score = if (w != null && h != null) 2L * w * h else -12_000_000_000L
+    if (item.isVideo) score += 2_000_000_000L
+    if (isCroppedThumbnailUrl(item.url)) score -= 10_000_000_000L
+    if (item.fromApi) score += 1L
     return score
+}
+
+internal fun mergeDetectedMedia(
+    existing: DetectedMediaItem,
+    incoming: DetectedMediaItem,
+    activeAccount: String?,
+): DetectedMediaItem {
+    val winner = if (mediaQualityScore(incoming) > mediaQualityScore(existing)) incoming else existing
+    val other = if (winner === incoming) existing else incoming
+    return winner.copy(
+        thumbnailUrl = incoming.thumbnailUrl ?: existing.thumbnailUrl,
+        author = incoming.author ?: existing.author ?: activeAccount,
+        caption = incoming.caption ?: existing.caption,
+        isVideo = winner.isVideo || other.isVideo,
+        isAvatar = winner.isAvatar || other.isAvatar,
+        fromApi = winner.fromApi || other.fromApi,
+    )
 }
 
 internal fun isAvatarMediaUrl(url: String, width: Int? = null, height: Int? = null): Boolean {

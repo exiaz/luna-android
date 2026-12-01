@@ -133,19 +133,7 @@ fun WebViewSnifferDialog(
             val key = canonicalMediaKey(item.url)
             val idx = detectedItems.indexOfFirst { canonicalMediaKey(it.url) == key }
             if (idx >= 0) {
-                val existing = detectedItems[idx]
-                val incomingBetter = mediaQualityScore(item) > mediaQualityScore(existing)
-                detectedItems[idx] = existing.copy(
-                    url = if (incomingBetter) item.url else existing.url,
-                    thumbnailUrl = item.thumbnailUrl ?: existing.thumbnailUrl,
-                    author = item.author ?: existing.author ?: activeAccount,
-                    caption = item.caption ?: existing.caption,
-                    isVideo = item.isVideo || existing.isVideo,
-                    width = if (incomingBetter) (item.width ?: existing.width) else (existing.width ?: item.width),
-                    height = if (incomingBetter) (item.height ?: existing.height) else (existing.height ?: item.height),
-                    isAvatar = existing.isAvatar || item.isAvatar,
-                    fromApi = existing.fromApi || item.fromApi,
-                )
+                detectedItems[idx] = mergeDetectedMedia(detectedItems[idx], item, activeAccount)
             } else {
                 seenUrls.add(item.url)
                 detectedItems.add(

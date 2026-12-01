@@ -38,9 +38,14 @@ class MediaStoragePublisher(private val context: Context) {
         sourceUrl: String? = null,
         customTreeUri: Uri? = null,
     ): PublishedMedia {
-        val fileName = sourceFile.name
-        val mime = mimeTypeFor(fileName)
-        val kind = MediaKind.of(fileName)
+        val imageFormat = sniffImageFormat(sourceFile)
+        val fileName = if (imageFormat != null && !sourceFile.extension.equals(imageFormat.extension, ignoreCase = true)) {
+            "${sourceFile.nameWithoutExtension.ifBlank { "luna_media" }}.${imageFormat.extension}"
+        } else {
+            sourceFile.name
+        }
+        val mime = imageFormat?.mimeType ?: mimeTypeFor(fileName)
+        val kind = if (imageFormat != null) MediaKind.PHOTO else MediaKind.of(fileName)
         val relativeFolder = folders.resolve(fileName, sourceUrl)
 
         if (customTreeUri != null) {

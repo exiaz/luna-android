@@ -44,18 +44,19 @@ internal const val DOM_SCANNER_JS = """
     var srcset = img.getAttribute('srcset') || '';
     if (srcset) {
       var bestUrl = '';
-      var bestW = -1;
+      var bestW = 0;
       srcset.split(',').forEach(function(part) {
         var tokens = part.trim().split(/\s+/);
         var candUrl = tokens[0] || '';
         if (candUrl.indexOf('http') === 0 && !isCroppedUrl(candUrl)) {
-          var w = parseInt(tokens[1] || '0', 10) || 0;
-          if (w >= bestW) { bestW = w; bestUrl = candUrl; }
+          var descriptor = /^(\d+)w$/.exec(tokens[1] || '');
+          var w = descriptor ? Number(descriptor[1]) : 0;
+          if (w > 0 && w >= bestW) { bestW = w; bestUrl = candUrl; }
         }
       });
-      if (bestUrl) return bestUrl;
+      if (bestUrl) return { url: bestUrl, width: bestW };
     }
-    return img.currentSrc || img.getAttribute('src') || '';
+    return { url: img.currentSrc || img.getAttribute('src') || '' };
   }
 
   function scan() {
@@ -71,10 +72,12 @@ internal const val DOM_SCANNER_JS = """
     var imgs = document.querySelectorAll('img');
     for (var i = 0; i < imgs.length; i++) {
       var img = imgs[i];
-      var url = bestSrc(img);
+      var source = bestSrc(img);
+      var url = source.url;
       if (!url || url.indexOf('http') !== 0 || isCroppedUrl(url) || seen.has(url)) continue;
-      var w = img.naturalWidth || img.width || 0;
-      var h = img.naturalHeight || img.height || 0;
+      var isCurrent = url === img.currentSrc;
+      var w = source.width || (isCurrent && img.naturalWidth) || null;
+      var h = (isCurrent && img.naturalHeight) || null;
       if (w > 0 && w < 80 && h > 0 && h < 80) continue;
       seen.add(url);
       var alt = (img.getAttribute('alt') || '').trim();
@@ -123,7 +126,7 @@ internal const val DOM_SCANNER_JS = """
     return /(?:stp=(?:[^&]*_)?c\d|stp%3D(?:[^&%]*_)?c\d|\/c\d+\.\d+\.\d+\.\d+[a-z]?\/|[&_]c\d+\.\d+\.\d+\.\d+)/i.test(u || '');
   }
 
-  function bestCandidate(arr) {
+  function bestCandidate(arr, isVideo) {
     if (!Array.isArray(arr) || arr.length === 0) return null;
     var hasNonCropped = false;
     for (var j = 0; j < arr.length; j++) {
@@ -135,6 +138,7 @@ internal const val DOM_SCANNER_JS = """
       }
     }
     var best = null;
+    var bestHasSize = false;
     var bestW = -1;
     var bestH = -1;
     for (var i = 0; i < arr.length; i++) {
@@ -143,12 +147,15 @@ internal const val DOM_SCANNER_JS = """
       if (!u || typeof u !== 'string' || u.indexOf('http') !== 0) continue;
       if (hasNonCropped && isCroppedUrl(u)) continue;
       var m = /_[ps](\d+)x(\d+)/.exec(u);
-      var w = (c.width || c.config_width || 0) || (m ? parseInt(m[1], 10) : Number.MAX_SAFE_INTEGER);
+      var width = (c.width || c.config_width || 0) || (m ? parseInt(m[1], 10) : 0);
       var h = (c.height || c.config_height || 0) || (m ? parseInt(m[2], 10) : 0);
-      if (w > bestW || (w === bestW && h > bestH)) {
+      var w = width || (isVideo && !m ? Number.MAX_SAFE_INTEGER : 0);
+      var hasSize = !isVideo && width > 0 && h > 0;
+      if ((hasSize && !bestHasSize) || (hasSize === bestHasSize && (w > bestW || (w === bestW && h > bestH)))) {
+        bestHasSize = hasSize;
         bestW = w;
         bestH = h;
-        best = { url: u, width: c.width || c.config_width || (m ? parseInt(m[1], 10) : 0), height: c.height || c.config_height || (m ? parseInt(m[2], 10) : 0) };
+        best = { url: u, width: width, height: h };
       }
     }
     return best;
@@ -170,7 +177,7 @@ internal const val DOM_SCANNER_JS = """
     }
     var user = (obj.user && obj.user.username) || (obj.owner && obj.owner.username) || '';
     var cap = (obj.caption && obj.caption.text) || '';
-    var bestVid = bestCandidate(obj.video_versions);
+    var bestVid = bestCandidate(obj.video_versions, true);
     var bestImg = bestCandidate(obj.image_versions2 && obj.image_versions2.candidates) || bestCandidate(obj.display_resources);
     if (bestVid) {
       out.push({
