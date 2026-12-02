@@ -1,0 +1,35 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "radial-spotlight-glow",
+        "value": "*",
+        "files": [
+          "design/overhaul-v5-mockup.html"
+        ],
+        "createdAt": "2026-11-30T04:06:35.559Z",
+        "reason": "Claude triage: ambient lilac backdrop behind each phone frame gives the requested liquid-glass chrome something to blur; alpha .16, behind chrome only. Not user confirmed."
+      },
+      {
+        "rule": "nested-cards",
+        "value": "*",
+        "files": [
+          "design/overhaul-v5-mockup.html"
+        ],
+        "createdAt": "2026-11-30T04:07:08.228Z",
+        "reason": "Claude triage: all hits are controls or tone-step tiles inside a card (buttons, chips, thumbnails, icon tiles, progress bars, swipe-reveal wrapper, island spec cards); no card-in-card chrome. Not user confirmed."
+      },
+      {
+        "rule": "ai-color-palette",
+        "value": "*",
+        "files": [
+          "design/v6-queue-dock-mockup.html"
+        ],
+        "createdAt": "2026-11-30T12:56:55.082Z",
+        "reason": "Claude triage: no gradients remain; lilac #D8B4E8 is the project's established Luna v3 brand accent (docs/HANDOFF.md). Not user confirmed."
+      }
+    ]
+  }
+}
