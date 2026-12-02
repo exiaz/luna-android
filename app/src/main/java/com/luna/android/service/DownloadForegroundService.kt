@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import com.luna.android.LunaApplication
 import com.luna.android.MainActivity
 import com.luna.android.advanced.shouldUseAdvanced
+import com.luna.android.engine.DownloadSource
 import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
@@ -134,7 +135,17 @@ class DownloadForegroundService : Service() {
         when (intent.action) {
             ACTION_ENQUEUE -> intent.getStringExtra(EXTRA_URL)?.let { rawUrl ->
                 val explicitFileName = intent.getStringExtra(EXTRA_FILE_NAME)?.takeIf { it.isNotBlank() }
-                if (appContainer.advancedEngineEnabled.value && appContainer.advancedEngine.isSupported &&
+                val source = intent.getStringExtra(EXTRA_POST_URL)?.let { postUrl ->
+                    DownloadSource(
+                        postUrl,
+                        intent.getIntExtra(EXTRA_VIDEO_WIDTH, 0).takeIf { it > 0 },
+                        intent.getIntExtra(EXTRA_VIDEO_HEIGHT, 0).takeIf { it > 0 },
+                        intent.getBooleanExtra(EXTRA_IS_VIDEO, false).takeIf { intent.hasExtra(EXTRA_IS_VIDEO) },
+                    )
+                }
+                if (source != null) {
+                    controller.enqueue(rawUrl, destination, explicitFileName, source = source)
+                } else if (appContainer.advancedEngineEnabled.value && appContainer.advancedEngine.isSupported &&
                     shouldUseAdvanced(rawUrl)
                 ) {
                     enqueueAdvanced(rawUrl, explicitFileName, destination)
@@ -146,7 +157,26 @@ class DownloadForegroundService : Service() {
             ACTION_PAUSE -> intent.getStringExtra(EXTRA_ID)?.let {
                 if (controller.isExternal(it)) cancelDownload(it) else controller.pause(it)
             }
-            ACTION_RESUME -> intent.getStringExtra(EXTRA_ID)?.let { controller.resume(it, destination) }
+            ACTION_RESUME -> intent.getStringExtra(EXTRA_ID)?.let { id ->
+                if (controller.state.value.items.any { it.id == id }) {
+                    controller.resume(id, destination)
+                } else {
+                    pendingExtractions.incrementAndGet()
+                    scope.launch {
+                        try {
+                            controller.restoreFromStore()
+                            controller.resume(id, destination)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            postAlertNotification(id.hashCode(), "Couldn't retry download", "Open Luna and try again.")
+                        } finally {
+                            pendingExtractions.decrementAndGet()
+                            checkStopIfIdle()
+                        }
+                    }
+                }
+            }
             ACTION_CANCEL -> intent.getStringExtra(EXTRA_ID)?.let(::cancelDownload)
             ACTION_PAUSE_ALL -> controller.pauseAll()
             ACTION_RESUME_ALL -> controller.resumeAll(destination)
@@ -224,7 +254,7 @@ class DownloadForegroundService : Service() {
                         )
                     } else {
                         extracted.forEach { media ->
-                            controller.enqueue(media.url, destination, media.fileName)
+                            controller.enqueue(media.url, destination, media.fileName, source = media.source)
                         }
                     }
                 } finally {
@@ -455,13 +485,23 @@ class DownloadForegroundService : Service() {
         const val EXTRA_URL = "url"
         const val EXTRA_FILE_NAME = "file_name"
         const val EXTRA_ID = "id"
+        private const val EXTRA_POST_URL = "post_url"
+        private const val EXTRA_VIDEO_WIDTH = "video_width"
+        private const val EXTRA_VIDEO_HEIGHT = "video_height"
+        private const val EXTRA_IS_VIDEO = "is_video"
 
-        fun enqueue(context: Context, url: String, fileName: String? = null) {
+        fun enqueue(context: Context, url: String, fileName: String? = null, source: DownloadSource? = null) {
             val intent = Intent(context, DownloadForegroundService::class.java)
                 .setAction(ACTION_ENQUEUE)
                 .putExtra(EXTRA_URL, url)
             if (!fileName.isNullOrBlank()) {
                 intent.putExtra(EXTRA_FILE_NAME, fileName)
+            }
+            if (source != null) {
+                intent.putExtra(EXTRA_POST_URL, source.postUrl)
+                source.videoWidth?.let { intent.putExtra(EXTRA_VIDEO_WIDTH, it) }
+                source.videoHeight?.let { intent.putExtra(EXTRA_VIDEO_HEIGHT, it) }
+                source.isVideo?.let { intent.putExtra(EXTRA_IS_VIDEO, it) }
             }
             ContextCompat.startForegroundService(context, intent)
         }

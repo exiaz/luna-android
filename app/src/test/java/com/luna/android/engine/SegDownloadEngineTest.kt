@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -59,6 +60,33 @@ class SegDownloadEngineTest {
 
         assertCompleted(fixture, record, payload)
         assertEquals(listOf("bytes=$offset-${payload.lastIndex}"), fixture.getRequests.toList())
+    }
+
+    @Test
+    fun refreshedUrlKeepsPartialBytesWithSameStrongEtag() = withDownload { fixture ->
+        val payload = payload(300 * 1024)
+        val offset = 117 * 1024
+        fixture.serve(payload)
+        fixture.savePaused(payload, offset)
+        val url = fixture.url + "?fresh=1"
+
+        val record = fixture.engine.download("id", url, fixture.directory, refreshed = true)
+
+        assertCompleted(fixture, record, payload)
+        assertEquals(url, record.url)
+        assertEquals(listOf("bytes=$offset-${payload.lastIndex}"), fixture.getRequests.toList())
+    }
+
+    @Test
+    fun refreshedUrlRestartsWithChangedEtag() = withDownload { fixture ->
+        val payload = payload(300 * 1024)
+        fixture.serve(payload, etag = "\"v2\"")
+        fixture.savePaused(ByteArray(payload.size), 117 * 1024)
+
+        val record = fixture.engine.download("id", fixture.url + "?fresh=1", fixture.directory, refreshed = true)
+
+        assertCompleted(fixture, record, payload)
+        assertEquals(listOf("bytes=0-${payload.lastIndex}"), fixture.getRequests.toList())
     }
 
     @Test
@@ -303,7 +331,12 @@ class SegDownloadEngineTest {
         val engine = SegDownloadEngine(OkHttpClient(), store)
         val getRequests = ConcurrentLinkedQueue<String>()
 
-        fun serve(payload: ByteArray, supportsRange: Boolean = true, etag: String = "\"v1\"") {
+        fun serve(
+            payload: ByteArray,
+            supportsRange: Boolean = true,
+            etag: String = "\"v1\"",
+            ignoresRange: Boolean = false,
+        ) {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val response = MockResponse()
@@ -313,7 +346,7 @@ class SegDownloadEngineTest {
 
                     val range = request.getHeader("Range")
                     getRequests.add(range ?: "full")
-                    if (!supportsRange || range == null) return response.setBody(Buffer().write(payload))
+                    if (!supportsRange || ignoresRange || range == null) return response.setBody(Buffer().write(payload))
 
                     val (start, end) = range.removePrefix("bytes=").split('-').map(String::toInt)
                     return response.setResponseCode(206)
@@ -337,7 +370,7 @@ class SegDownloadEngineTest {
     @Test
     fun rateLimiterAcquireDoesNotStallWhenRequestExceedsBurst() = runBlocking {
         val realLimiter = TokenBucketRateLimiter(initialBytesPerSec = 4096L)
-        realLimiter.acquire(10_000)
+        withTimeout(6_000L) { realLimiter.acquire(10_000) }
         assertEquals(4096L, realLimiter.getLimitBytesPerSec())
     }
 
@@ -371,28 +404,45 @@ class SegDownloadEngineTest {
     }
 
     @Test
-    fun rejectsUnexpected200OnMultiSegmentRangedDownload() = withDownload { fixture ->
+    fun restartsAsFullGetWhenServerIgnoresFirstSegmentRange() = withDownload { fixture ->
         val payload = payload(2 * 1024 * 1024)
-        fixture.server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                if (request.method == "HEAD") {
-                    return MockResponse()
-                        .setHeader("ETag", "\"v1\"")
-                        .setHeader("Accept-Ranges", "bytes")
-                        .setHeader("Content-Length", payload.size)
-                }
-                fixture.getRequests.add(request.getHeader("Range") ?: "full")
-                return MockResponse()
-                    .setResponseCode(200)
-                    .setBody(Buffer().write(payload))
-            }
-        }
+        fixture.serve(payload, ignoresRange = true)
+
+        val record = fixture.engine.download("id", fixture.url, fixture.directory, maxSegments = 2)
+
+        assertCompleted(fixture, record, payload)
+        assertFalse(record.supportsRange)
+        assertTrue(fixture.store.getSegments("id").single().completed)
+        assertEquals(listOf("bytes=0-1048575", "full"), fixture.getRequests.toList())
+    }
+
+    @Test
+    fun restartsFromZeroWhenServerIgnoresPersistedRange() = withDownload { fixture ->
+        val payload = payload(300 * 1024)
+        val offset = 117 * 1024
+        fixture.savePaused(ByteArray(payload.size), offset)
+        fixture.serve(payload, ignoresRange = true)
+
+        val record = fixture.engine.download("id", fixture.url, fixture.directory)
+
+        assertCompleted(fixture, record, payload)
+        assertEquals(listOf("bytes=$offset-${payload.lastIndex}", "full"), fixture.getRequests.toList())
+    }
+
+    @Test
+    fun rejectsHtmlFromFullGetAfterServerIgnoresRange() = withDownload { fixture ->
+        val payload = "Login required"
+        fixture.server.enqueue(MockResponse().setHeader("Accept-Ranges", "bytes")
+            .setHeader("Content-Length", payload.length))
+        fixture.server.enqueue(MockResponse().setBody(payload))
+        fixture.server.enqueue(MockResponse().setBody(payload).setHeader("Content-Type", "text/html"))
+
         try {
-            fixture.engine.download("id", fixture.url, fixture.directory, maxSegments = 2)
-            fail("Expected unexpected HTTP 200 on multi-segment ranged download to fail")
-        } catch (_: IOException) {
-            // Expected
+            fixture.engine.download("id", fixture.url, fixture.directory, fileName = "photo.jpg")
+            fail("Expected HTML download to fail")
+        } catch (failure: IOException) {
+            assertTrue(failure.message.orEmpty().contains("HTML response"))
         }
-        assertEquals(setOf("bytes=0-1048575"), fixture.getRequests.toSet())
+        assertFalse(File(fixture.directory, "photo.jpg").exists())
     }
 }

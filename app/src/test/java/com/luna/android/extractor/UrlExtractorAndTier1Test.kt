@@ -1,5 +1,6 @@
 package com.luna.android.extractor
 
+import com.luna.android.engine.DownloadSource
 import com.luna.android.ui.components.DetectedMediaItem
 import com.luna.android.ui.components.canonicalMediaKey
 import com.luna.android.ui.components.extractAccountFromUrl
@@ -206,6 +207,7 @@ class UrlExtractorAndTier1Test {
         assertEquals(1, videoItems.size)
         assertTrue(videoItems[0].isVideo)
         assertEquals("https://scontent.cdninstagram.com/v/reel.mp4?k=1", videoItems[0].url)
+        assertTrue(videoItems[0].videoVariants.isEmpty())
 
         val gqlCarousel = """
             {"data":{"xdt_shortcode_media":{"edge_sidecar_to_children":{"edges":[
@@ -291,6 +293,7 @@ class UrlExtractorAndTier1Test {
         assertFalse(items[0].isVideo)
         // A candidate with no size info is the un-resized original and outranks the sized 640x800 one.
         assertEquals("https://scontent.cdninstagram.com/v/t51.2885-15/pic1_orig.jpg", items[0].url)
+        assertEquals("https://scontent.cdninstagram.com/v/t51.2885-15/pic1_640.jpg", items[0].thumbnailUrl)
         assertEquals("luna_creator", items[0].author)
         assertTrue(items[1].isVideo)
         assertEquals("https://scontent.cdninstagram.com/v/reel_hd.mp4", items[1].url)
@@ -383,7 +386,10 @@ class UrlExtractorAndTier1Test {
                 "owner": {"username": "f1"},
                 "edge_sidecar_to_children": {
                   "edges": [
-                    {"node": {"display_resources": [{"src": "https://cdn.example.com/e1.jpg", "config_width": 1080, "config_height": 1350}]}},
+                    {"node": {"display_resources": [
+                      {"src": "https://cdn.example.com/e1.jpg", "config_width": 1080, "config_height": 1350},
+                      {"src": "https://cdn.example.com/e1_small.jpg", "config_width": 150, "config_height": 188}
+                    ]}},
                     {"node": {"display_resources": [{"src": "https://cdn.example.com/e2.jpg", "config_width": 1080, "config_height": 1350}]}},
                     {"node": {"display_resources": [{"src": "https://cdn.example.com/e3.jpg", "config_width": 1080, "config_height": 1350}]}}
                   ]
@@ -396,7 +402,9 @@ class UrlExtractorAndTier1Test {
         val media = extractor.parseInstagramEmbedHtml(html)
         assertEquals(3, media.size)
         assertEquals("https://cdn.example.com/e1.jpg", media[0].url)
+        assertEquals("https://cdn.example.com/e1_small.jpg", media[0].thumbnailUrl)
         assertEquals("https://cdn.example.com/e2.jpg", media[1].url)
+        assertEquals(media[1].url, media[1].thumbnailUrl)
         assertEquals("https://cdn.example.com/e3.jpg", media[2].url)
         assertEquals(1080, media[0].width)
         assertEquals("f1", media[0].author)
@@ -531,8 +539,9 @@ class UrlExtractorAndTier1Test {
         val html = """
             <html><body>
             <script type="application/json" data-sjs>{"media":{"pk":"$mediaId","video_versions":[
-              {"url":"https://cdn.example.com/low.mp4","width":360,"height":640},
-              {"url":"https://cdn.example.com/full.mp4","width":1080,"height":1920}
+              {"url":"https://cdn.example.com/clip.mp4?quality=low","width":360,"height":640,"file_size":125000},
+              {"url":"https://cdn.example.com/clip.mp4?quality=high","width":1080,"height":1920},
+              {"url":"https://cdn.example.com/mirror.mp4","width":360,"height":640}
             ],"image_versions2":{"candidates":[
               {"url":"https://cdn.example.com/poster.jpg","width":640,"height":640}
             ]}}}</script>
@@ -540,7 +549,25 @@ class UrlExtractorAndTier1Test {
         """.trimIndent()
 
         val video = extractor.parseInstagramSjsHtml(html, shortcode).single()
-        assertEquals("https://cdn.example.com/full.mp4", video.url)
+        assertEquals("https://cdn.example.com/clip.mp4?quality=high", video.url)
         assertTrue(video.isVideo)
+        assertEquals(listOf(1080, 360), video.videoVariants.map { it.width })
+        assertEquals(video.url, video.videoVariants.first().url)
+        assertEquals("https://cdn.example.com/clip.mp4?quality=low", video.videoVariants.last().url)
+        assertEquals(125000L, video.videoVariants.last().sizeBytes)
+    }
+
+    @Test
+    fun refreshMatchesTheSameCarouselAssetAndVideoResolution() {
+        val extractor = Tier1SocialExtractor(OkHttpClient())
+        val source = DownloadSource("https://www.instagram.com/p/ABC/", 360, 640, true)
+        val old = "https://one.cdninstagram.com/v/slide.mp4?old"
+        val hd = VideoVariant("https://two.cdninstagram.com/v/slide.mp4?hd", "slide.mp4", 1080, 1920)
+        val sd = VideoVariant("https://two.cdninstagram.com/v/slide.mp4?sd", "slide.mp4", 360, 640)
+        val item = ExtractedMedia(hd.url, hd.fileName, true, videoVariants = listOf(hd, sd))
+        val other = ExtractedMedia("https://two.cdninstagram.com/v/other.mp4", "other.mp4", true, width = 360, height = 640)
+
+        assertEquals(sd.url, extractor.matchRefreshedMedia(source, old, listOf(other, item)))
+        assertNull(extractor.matchRefreshedMedia(source, old, listOf(other, item.copy(videoVariants = listOf(hd)))))
     }
 }

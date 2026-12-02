@@ -11,6 +11,13 @@ import kotlinx.coroutines.flow.map
 
 enum class EngineStatus { QUEUED, PROBING, DOWNLOADING, PAUSED, COMPLETED, LINK_EXPIRED, FAILED }
 
+data class DownloadSource(
+    val postUrl: String,
+    val videoWidth: Int? = null,
+    val videoHeight: Int? = null,
+    val isVideo: Boolean? = null,
+)
+
 data class DownloadRecord(
     val id: String,
     val url: String,
@@ -29,6 +36,7 @@ data class DownloadRecord(
     val updatedAtMs: Long,
     val publishedFolder: String? = null,
     val contentUri: String? = null,
+    val source: DownloadSource? = null,
 )
 
 data class SegmentRecord(
@@ -116,13 +124,13 @@ class RoomDownloadStore(private val dao: DownloadDao) : DownloadStore {
     private fun DownloadEntity.toRecord() = DownloadRecord(
         id, url, fileName, partFilePath, finalFilePath, totalBytes, downloadedBytes,
         supportsRange, segmentCount, etag, lastModified, EngineStatus.valueOf(status),
-        errorMessage, createdAtMs, updatedAtMs, publishedFolder, contentUri,
+        errorMessage, createdAtMs, updatedAtMs, publishedFolder, contentUri, source,
     )
 
     private fun DownloadRecord.toEntity() = DownloadEntity(
         id, url, fileName, partFilePath, finalFilePath, totalBytes, downloadedBytes,
         supportsRange, segmentCount, etag, lastModified, status.name, errorMessage, createdAtMs, updatedAtMs,
-        publishedFolder, contentUri,
+        publishedFolder, contentUri, source,
     )
 }
 

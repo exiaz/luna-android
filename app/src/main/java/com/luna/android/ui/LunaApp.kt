@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.luna.android.AppContainer
 import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.ExtractedMedia
+import com.luna.android.engine.DownloadSource
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
 import com.luna.android.storage.FolderSettings
@@ -319,7 +320,7 @@ fun LunaApp(
         }
     }
 
-    fun enqueueFromSniffer(url: String, fileName: String) {
+    fun enqueueFromSniffer(url: String, fileName: String, source: DownloadSource?) {
         if (appContainer != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -327,7 +328,7 @@ fun LunaApp(
             ) {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            DownloadForegroundService.enqueue(context, url, fileName)
+            DownloadForegroundService.enqueue(context, url, fileName, source)
         } else {
             stateHolder.addUrl(url)
         }
@@ -640,9 +641,7 @@ fun LunaApp(
                 { url -> container.socialExtractor.extract(url) }
             },
             onDismiss = { showSnifferDialog = false },
-            onDownloadDetected = { mediaUrl, fileName ->
-                enqueueFromSniffer(mediaUrl, fileName)
-            },
+            onDownloadDetected = ::enqueueFromSniffer,
             onOpenQueue = {
                 showSnifferDialog = false
                 selectedTab = LunaTab.LIVE
@@ -656,7 +655,7 @@ fun LunaApp(
             onDismiss = { pendingPickerMedia = emptyList() },
             onConfirm = { chosen ->
                 chosen.forEach { media ->
-                    DownloadForegroundService.enqueue(context, media.url, media.fileName)
+                    DownloadForegroundService.enqueue(context, media.url, media.fileName, media.source)
                 }
                 pendingPickerMedia = emptyList()
                 selectedTab = LunaTab.LIVE

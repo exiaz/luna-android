@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [DownloadEntity::class, DownloadSegmentEntity::class, DownloadHistoryEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class LunaDatabase : RoomDatabase() {
@@ -28,6 +28,15 @@ abstract class LunaDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE downloads ADD COLUMN source_postUrl TEXT")
+                db.execSQL("ALTER TABLE downloads ADD COLUMN source_videoWidth INTEGER")
+                db.execSQL("ALTER TABLE downloads ADD COLUMN source_videoHeight INTEGER")
+                db.execSQL("ALTER TABLE downloads ADD COLUMN source_isVideo INTEGER")
+            }
+        }
+
         @Volatile
         private var instance: LunaDatabase? = null
 
@@ -36,7 +45,7 @@ abstract class LunaDatabase : RoomDatabase() {
                 context.applicationContext,
                 LunaDatabase::class.java,
                 "luna.db",
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
         }
     }
 }

@@ -25,9 +25,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -44,6 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.luna.android.extractor.ExtractedMedia
+import com.luna.android.extractor.VideoVariant
+import com.luna.android.ui.model.formatBytes
 import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
@@ -92,6 +97,7 @@ internal fun PostMediaPickerSheet(
     val colors = LunaTheme.colors
     val keys = remember(items) { postMediaKeys(items) }
     val selection = remember(items.isEmpty()) { mutableStateMapOf<String, Boolean>() }
+    val selectedVideoUrls = remember(items) { mutableStateMapOf<String, String>() }
     var filter by remember(items.isEmpty()) { mutableStateOf(SnifferMediaFilter.ALL) }
     val hasMixedMedia = remember(items) { items.any { it.isVideo } && items.any { !it.isVideo } }
     val activeFilter = if (hasMixedMedia) filter else SnifferMediaFilter.ALL
@@ -185,6 +191,7 @@ internal fun PostMediaPickerSheet(
                 items(visibleIndices.size, key = { keys[visibleIndices[it]] }) { visibleIndex ->
                     val index = visibleIndices[visibleIndex]
                     val item = items[index]
+                    val selectedMedia = item.withSelectedVideo(selectedVideoUrls[keys[index]])
                     val isSelected = isSelected(index)
                     Row(
                         modifier = Modifier
@@ -265,10 +272,13 @@ internal fun PostMediaPickerSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val meta = buildString {
-                                if ((item.width ?: 0) > 0 && (item.height ?: 0) > 0) {
-                                    append("${item.width} × ${item.height}")
+                                if ((selectedMedia.width ?: 0) > 0 && (selectedMedia.height ?: 0) > 0) {
+                                    append("${selectedMedia.width} × ${selectedMedia.height}")
                                 } else {
                                     append("Resolution unknown")
+                                }
+                                item.videoVariants.firstOrNull { it.url == selectedMedia.url }?.sizeBytes?.let {
+                                    append(" · ${formatBytes(it)}")
                                 }
                                 if (!item.author.isNullOrBlank()) {
                                     append(" · @${item.author}")
@@ -281,6 +291,11 @@ internal fun PostMediaPickerSheet(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (item.videoVariants.size > 1) {
+                                VideoQualityMenu(item.videoVariants, selectedMedia.url) {
+                                    selectedVideoUrls[keys[index]] = it
+                                }
+                            }
                         }
                     }
                 }
@@ -319,7 +334,9 @@ internal fun PostMediaPickerSheet(
                         .clip(LunaShapes.Control)
                         .background(if (selectedCount > 0) colors.accent else colors.tile)
                         .clickable(enabled = selectedCount > 0) {
-                            val chosen = items.filterIndexed { index, _ -> isSelected(index) }
+                            val chosen = items.mapIndexedNotNull { index, item ->
+                                item.takeIf { isSelected(index) }?.withSelectedVideo(selectedVideoUrls[keys[index]])
+                            }
                             onConfirm(chosen)
                         },
                     contentAlignment = Alignment.Center,
@@ -334,6 +351,56 @@ internal fun PostMediaPickerSheet(
             }
         }
     }
+}
+
+@Composable
+private fun VideoQualityMenu(variants: List<VideoVariant>, selectedUrl: String, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val current = variants.firstOrNull { it.url == selectedUrl } ?: variants.first()
+    val selectedLabel = if (current == variants.first()) "Best" else "${current.width} × ${current.height}"
+    Box {
+        TextButton(onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Text("Quality · $selectedLabel", color = LunaTheme.colors.accent)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = LunaTheme.colors.panel,
+        ) {
+            variants.forEachIndexed { index, variant ->
+                val label = buildString {
+                    if (index == 0) append("Best")
+                    if (variant.width != null && variant.height != null) {
+                        if (index == 0) append(" · ")
+                        append("${variant.width} × ${variant.height}")
+                    }
+                    variant.sizeBytes?.let { append(" · ${formatBytes(it)}") }
+                }
+                DropdownMenuItem(
+                    text = { Text(label, color = LunaTheme.colors.text) },
+                    trailingIcon = if (variant.url == current.url) {
+                        { Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = LunaTheme.colors.accent) }
+                    } else null,
+                    onClick = {
+                        onSelect(variant.url)
+                        expanded = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+internal fun ExtractedMedia.withSelectedVideo(selectedUrl: String?): ExtractedMedia {
+    if (!isVideo || selectedUrl == null || selectedUrl == url) return this
+    val variant = videoVariants.firstOrNull { it.url == selectedUrl } ?: return this
+    return copy(
+        url = variant.url,
+        fileName = variant.fileName,
+        width = variant.width,
+        height = variant.height,
+        source = source?.copy(videoWidth = variant.width, videoHeight = variant.height),
+    )
 }
 
 internal fun postMediaKeys(items: List<ExtractedMedia>): List<String> {

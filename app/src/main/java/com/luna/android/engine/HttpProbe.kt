@@ -51,7 +51,7 @@ class HttpProbe(private val client: OkHttpClient) {
                 }
                 200 -> {
                     val size = response.contentLength()
-                    response.toProbeResult(size, size > 0L && response.acceptsRanges())
+                    response.toProbeResult(size, false)
                 }
                 416 -> {
                     val rawRange = response.header("Content-Range")?.trim().orEmpty()

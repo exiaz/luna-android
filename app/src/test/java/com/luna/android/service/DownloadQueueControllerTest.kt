@@ -1,6 +1,7 @@
 package com.luna.android.service
 
 import com.luna.android.engine.DownloadRecord
+import com.luna.android.engine.DownloadSource
 import com.luna.android.engine.EngineStatus
 import com.luna.android.engine.InMemoryDownloadStore
 import com.luna.android.engine.SegDownloadEngine
@@ -210,6 +211,33 @@ class DownloadQueueControllerTest {
         }
     }
 
+    @Test
+    fun retryFindsFreshMediaAfterRestoringAFailedProbe() = withController { fixture ->
+        val payload = ByteArray(64 * 1024) { 5 }
+        fixture.serve(mapOf("/fresh.jpg" to payload))
+        val expired = fixture.server.url("/expired.jpg").toString()
+        val fresh = fixture.server.url("/fresh.jpg").toString()
+        val source = DownloadSource("https://www.instagram.com/p/ABC/", isVideo = false)
+        val id = fixture.controller.enqueue(expired, fixture.dir, "photo.jpg", source = source)
+        withTimeout(10_000L) {
+            fixture.controller.state.first { snap -> snap.items.any { it.id == id && it.status == EngineStatus.FAILED } }
+        }
+        assertEquals(source, fixture.store.getDownload(id)?.source)
+
+        val restored = fixture.newController(refreshMedia = { savedSource, oldUrl ->
+            assertEquals(source, savedSource)
+            assertEquals(expired, oldUrl)
+            fresh
+        })
+        restored.restoreFromStore()
+        restored.resume(id, fixture.dir)
+        withTimeout(10_000L) {
+            restored.state.first { snap -> snap.items.any { it.id == id && it.status == EngineStatus.COMPLETED } }
+        }
+        assertEquals(fresh, fixture.store.getDownload(id)?.url)
+        assertArrayEquals(payload, File(fixture.dir, "photo.jpg").readBytes())
+    }
+
     private class Fixture(
         val dir: File,
         val server: MockWebServer,
@@ -219,8 +247,12 @@ class DownloadQueueControllerTest {
         val engine = SegDownloadEngine(OkHttpClient(), store)
         val controller = newController()
 
-        fun newController(onDownloadCompleted: (suspend (DownloadRecord) -> DownloadRecord)? = null) =
-            DownloadQueueController(engine, store, scope, maxParallel = 3, onDownloadCompleted = onDownloadCompleted)
+        fun newController(
+            refreshMedia: (suspend (DownloadSource, String) -> String?)? = null,
+            onDownloadCompleted: (suspend (DownloadRecord) -> DownloadRecord)? = null,
+        ) = DownloadQueueController(
+            engine, store, scope, maxParallel = 3, onDownloadCompleted = onDownloadCompleted, refreshMedia = refreshMedia,
+        )
 
         fun serve(files: Map<String, ByteArray>) {
             server.dispatcher = object : Dispatcher() {

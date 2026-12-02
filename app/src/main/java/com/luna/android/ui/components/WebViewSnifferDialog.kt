@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.luna.android.extractor.ExtractedMedia
+import com.luna.android.engine.DownloadSource
 import com.luna.android.extractor.UrlExtractor
 import com.luna.android.storage.PhotoDownloadFormat
 import com.luna.android.ui.theme.LunaShapes
@@ -101,7 +102,7 @@ fun WebViewSnifferDialog(
     onExtractPublicUrl: ((String) -> Unit)? = null,
     onInspectPostUrl: (suspend (String) -> List<ExtractedMedia>)? = null,
     onDismiss: () -> Unit,
-    onDownloadDetected: (url: String, fileName: String) -> Unit,
+    onDownloadDetected: (url: String, fileName: String, source: DownloadSource?) -> Unit,
     onOpenQueue: () -> Unit = onDismiss,
 ) {
     val colors = LunaTheme.colors
@@ -952,7 +953,7 @@ fun WebViewSnifferDialog(
                                             isQueued = isQueued,
                                             onQueue = {
                                                 queuedUrls[item.url] = true
-                                                onDownloadDetected(item.url, item.suggestedFileName(photoFormat))
+                                                onDownloadDetected(item.url, item.suggestedFileName(photoFormat), null)
                                             },
                                         )
                                     }
@@ -994,7 +995,7 @@ fun WebViewSnifferDialog(
                                             filteredItems.forEach { item ->
                                                 if (queuedUrls[item.url] != true) {
                                                     queuedUrls[item.url] = true
-                                                    onDownloadDetected(item.url, item.suggestedFileName(photoFormat))
+                                                    onDownloadDetected(item.url, item.suggestedFileName(photoFormat), null)
                                                 }
                                             }
                                         },
@@ -1041,7 +1042,7 @@ fun WebViewSnifferDialog(
                         onConfirm = { chosen ->
                             chosen.forEach { media ->
                                 queuedUrls[media.url] = true
-                                onDownloadDetected(media.url, media.fileName)
+                                onDownloadDetected(media.url, media.fileName, media.source)
                             }
                             inspectedPostMedia = emptyList()
                             inspectStatusMessage = "✓ ${chosen.size} media items added to the queue"

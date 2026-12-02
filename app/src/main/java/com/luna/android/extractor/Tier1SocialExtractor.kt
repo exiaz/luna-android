@@ -1,5 +1,6 @@
 package com.luna.android.extractor
 
+import com.luna.android.engine.DownloadSource
 import java.math.BigInteger
 import java.net.URI
 import java.util.Locale
@@ -24,6 +25,16 @@ data class ExtractedMedia(
     val width: Int? = null,
     val height: Int? = null,
     val author: String? = null,
+    val videoVariants: List<VideoVariant> = emptyList(),
+    val source: DownloadSource? = null,
+)
+
+data class VideoVariant(
+    val url: String,
+    val fileName: String,
+    val width: Int?,
+    val height: Int?,
+    val sizeBytes: Long? = null,
 )
 
 internal data class InstagramTarget(
@@ -100,6 +111,12 @@ class Tier1SocialExtractor(
         val shortcode = target.shortcode
         if (!shortcode.isNullOrBlank()) {
             val canonicalPostUrl = "https://www.instagram.com/p/$shortcode/"
+            val sourceUrl = "https://www.instagram.com/${target.route}/$shortcode/"
+            fun withSource(items: List<ExtractedMedia>) = items.map { media ->
+                val source = if (media.isVideo) DownloadSource(sourceUrl, media.width, media.height, isVideo = true)
+                else DownloadSource(sourceUrl, isVideo = false)
+                media.copy(source = source)
+            }
             val isKnownVideoUrl = resolvedUrl.contains("/reel/", ignoreCase = true) ||
                 resolvedUrl.contains("/reels/", ignoreCase = true) ||
                 resolvedUrl.contains("/tv/", ignoreCase = true)
@@ -108,29 +125,29 @@ class Tier1SocialExtractor(
                 !cookieProvider("https://i.instagram.com/").isNullOrBlank()
             ) {
                 val fromMobileApi = fetchInstagramMobileApi(shortcode, target.authorHint)
-                if (fromMobileApi.isNotEmpty()) return fromMobileApi
+                if (fromMobileApi.isNotEmpty()) return withSource(fromMobileApi)
             }
 
             val fromPublicSjs = fetchInstagramPublicPostPage(target.route, shortcode, target.authorHint)
-            if (fromPublicSjs.isNotEmpty()) return fromPublicSjs
+            if (fromPublicSjs.isNotEmpty()) return withSource(fromPublicSjs)
 
             // Fetched once and shared by the GraphQL token scrape and the HTML fallback below.
             val pageHtml by lazy {
                 fetchText(canonicalPostUrl, userAgent = DESKTOP_UA, includeCookies = true, extraHeaders = EMBED_HEADERS)
             }
             val fromGql = fetchInstagramGraphQL(shortcode, target.authorHint, pageHtml)
-            if (fromGql.isNotEmpty()) return fromGql
+            if (fromGql.isNotEmpty()) return withSource(fromGql)
 
             val embedUrl = "https://www.instagram.com/p/$shortcode/embed/captioned/"
             val embedHtml = fetchText(embedUrl, userAgent = DESKTOP_UA, extraHeaders = EMBED_HEADERS)
             if (embedHtml.isNotBlank()) {
                 val fromEmbed = parseInstagramEmbedHtml(embedHtml, target.authorHint, requireVideo = isKnownVideoUrl)
-                if (fromEmbed.isNotEmpty()) return fromEmbed
+                if (fromEmbed.isNotEmpty()) return withSource(fromEmbed)
             }
 
             if (pageHtml.isNotBlank()) {
                 val fromPage = parseInstagramEmbedHtml(pageHtml, target.authorHint, requireVideo = isKnownVideoUrl)
-                if (fromPage.isNotEmpty()) return fromPage
+                if (fromPage.isNotEmpty()) return withSource(fromPage)
             }
 
             val crawlerHtml = fetchText(canonicalPostUrl, userAgent = CRAWLER_UA)
@@ -138,7 +155,7 @@ class Tier1SocialExtractor(
                 val htmlIndicatesVideo = isKnownVideoUrl || indicatesInstagramVideo(crawlerHtml)
                 val fromCrawler = parseMetaMedia(crawlerHtml, SocialPlatform.INSTAGRAM)
                 if (fromCrawler.isNotEmpty() && (!htmlIndicatesVideo || fromCrawler.any { it.isVideo })) {
-                    return fromCrawler
+                    return withSource(fromCrawler)
                 }
             }
             return emptyList()
@@ -299,6 +316,7 @@ class Tier1SocialExtractor(
         val url: String,
         val width: Int? = null,
         val height: Int? = null,
+        val sizeBytes: Long? = null,
     ) {
         /** Area from JSON size or URL size token; one known side is assumed square. */
         val pixels: Long
@@ -323,8 +341,8 @@ class Tier1SocialExtractor(
     internal fun isCroppedThumbnailUrl(url: String): Boolean =
         CROPPED_STP_REGEX.containsMatchIn(url)
 
-    private fun pickBestJsonCandidate(array: JSONArray?, verifyBySize: Boolean = false): MediaCandidate? {
-        if (array == null || array.length() == 0) return null
+    private fun rankedJsonCandidates(array: JSONArray?): List<MediaCandidate> {
+        if (array == null) return emptyList()
         val raw = (0 until array.length()).mapNotNull { i ->
             val obj = array.optJSONObject(i) ?: return@mapNotNull null
             val url = unescapeJsonUrl(obj.optString("url").ifBlank { obj.optString("src") })
@@ -336,23 +354,37 @@ class Tier1SocialExtractor(
             }
             val w = obj.optInt("width").takeIf { it > 0 } ?: obj.optInt("config_width").takeIf { it > 0 }
             val h = obj.optInt("height").takeIf { it > 0 } ?: obj.optInt("config_height").takeIf { it > 0 }
-            MediaCandidate(url = url, width = w, height = h)
+            val sizeBytes = obj.optLong("file_size").takeIf { it > 0L }
+            MediaCandidate(url = url, width = w, height = h, sizeBytes = sizeBytes)
         }
-        if (raw.isEmpty()) return null
         val nonCropped = raw.filterNot { isCroppedThumbnailUrl(it.url) }
         val pool = if (nonCropped.isNotEmpty()) nonCropped else raw
         // A candidate with no size info is probably the un-resized original, so it outranks sized variants.
-        val order = compareBy<MediaCandidate>({ it.effectiveWidth }, { it.effectiveHeight })
-        val heuristic = pool.maxWithOrNull(order) ?: return null
-        if (!probeSizes || !verifyBySize || pool.size < 2) return heuristic
+        return pool.sortedWith(compareByDescending<MediaCandidate> { it.effectiveWidth }.thenByDescending { it.effectiveHeight })
+    }
+
+    private fun pickBestJsonImage(array: JSONArray?): MediaCandidate? {
+        val pool = rankedJsonCandidates(array)
+        val heuristic = pool.firstOrNull() ?: return null
+        if (!probeSizes || pool.size < 2) return heuristic
         // The guess can be wrong (a size-less URL may be a thumbnail), so confirm with real file sizes.
-        val probed = pool.sortedWith(order.reversed()).take(4).map { it to probeContentLength(it.url) }
+        val probed = pool.take(4).map { it to probeContentLength(it.url) }
         val heuristicBytes = probed.firstOrNull { it.first === heuristic }?.second ?: -1L
         if (heuristicBytes <= 0L) return heuristic
         return probed.filter { it.second > 0L }.maxByOrNull { it.second }?.first ?: heuristic
     }
 
-    private fun pickPreviewThumbnail(array: JSONArray?, fallbackDisplayUrl: String?): String? {
+    private fun List<MediaCandidate>.videoVariants(prefix: String): List<VideoVariant> =
+        distinctBy { it.url }
+            .filterIndexed { index, candidate -> index == 0 || (candidate.width != null && candidate.height != null) }
+            .distinctBy { it.width to it.height }
+            .map { VideoVariant(it.url, guessFileName(it.url, isVideo = true, prefix = prefix), it.width, it.height, it.sizeBytes) }
+
+    private fun pickPreviewThumbnail(
+        array: JSONArray?,
+        fallbackDisplayUrl: String?,
+        maxWidth: Int = Int.MAX_VALUE,
+    ): String? {
         if (array != null && array.length() > 0) {
             val candidates = (0 until array.length()).mapNotNull { i ->
                 val obj = array.optJSONObject(i) ?: return@mapNotNull null
@@ -368,7 +400,9 @@ class Tier1SocialExtractor(
                 val h = obj.optInt("height").takeIf { it > 0 } ?: obj.optInt("config_height").takeIf { it > 0 }
                 MediaCandidate(url = url, width = w, height = h)
             }
-            val preview = candidates.minByOrNull { kotlin.math.abs(it.effectiveWidth - 640) }?.url
+            val preview = candidates
+                .filter { it.effectiveWidth <= maxWidth }
+                .minByOrNull { kotlin.math.abs(it.effectiveWidth - 640) }?.url
             if (!preview.isNullOrBlank()) return preview
         }
         return fallbackDisplayUrl?.takeIf {
@@ -556,17 +590,17 @@ class Tier1SocialExtractor(
         val prefix = author?.takeIf { it.isNotBlank() }?.let { "ig_$it" } ?: "instagram"
         val results = linkedMapOf<String, ExtractedMedia>()
 
-        fun appendSingle(obj: JSONObject) {
+        fun appendSingle(obj: JSONObject, isCarouselSlide: Boolean = false) {
             val videoVersions = obj.optJSONArray("video_versions")
             val imageCandidates = obj.optJSONObject("image_versions2")?.optJSONArray("candidates")
                 ?: obj.optJSONArray("display_resources")
-            val bestVideo = pickBestJsonCandidate(videoVersions)
+            val videoCandidates = rankedJsonCandidates(videoVersions)
+            val bestVideo = videoCandidates.firstOrNull()
             val fallbackVideoUrl = obj.optString("video_url").takeIf { it.isNotBlank() }?.let(::unescapeJsonUrl)
                 ?.takeIf { it.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(it) }
-            val bestImg = pickBestJsonCandidate(imageCandidates, verifyBySize = true)
+            val bestImg = pickBestJsonImage(imageCandidates)
             val fallbackDisplay = obj.optString("display_url").takeIf { it.isNotBlank() }?.let(::unescapeJsonUrl)
                 ?.takeIf { it.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(it) && !isInstagramAvatarUrl(it) }
-            val previewThumb = pickPreviewThumbnail(imageCandidates, fallbackDisplay)
 
             val finalVideoUrl = bestVideo?.url ?: fallbackVideoUrl
             if (!finalVideoUrl.isNullOrBlank()) {
@@ -576,10 +610,11 @@ class Tier1SocialExtractor(
                         url = finalVideoUrl,
                         fileName = guessFileName(finalVideoUrl, isVideo = true, prefix = prefix),
                         isVideo = true,
-                        thumbnailUrl = previewThumb,
+                        thumbnailUrl = pickPreviewThumbnail(imageCandidates, fallbackDisplay),
                         width = bestVideo?.width,
                         height = bestVideo?.height,
                         author = author,
+                        videoVariants = videoCandidates.videoVariants(prefix),
                     ),
                 )
                 return
@@ -587,13 +622,18 @@ class Tier1SocialExtractor(
 
             val finalPhotoUrl = bestImg?.url ?: fallbackDisplay
             if (!finalPhotoUrl.isNullOrBlank()) {
+                val thumbnailUrl = if (isCarouselSlide) {
+                    pickPreviewThumbnail(imageCandidates, finalPhotoUrl, maxWidth = 640)
+                } else {
+                    finalPhotoUrl
+                }
                 results.putIfAbsent(
                     canonicalMediaKey(finalPhotoUrl),
                     ExtractedMedia(
                         url = finalPhotoUrl,
                         fileName = guessFileName(finalPhotoUrl, isVideo = false, prefix = prefix),
                         isVideo = false,
-                        thumbnailUrl = finalPhotoUrl,
+                        thumbnailUrl = thumbnailUrl,
                         width = bestImg?.width,
                         height = bestImg?.height,
                         author = author,
@@ -605,7 +645,7 @@ class Tier1SocialExtractor(
         val carousel = item.optJSONArray("carousel_media")
         if (carousel != null && carousel.length() > 0) {
             for (i in 0 until carousel.length()) {
-                carousel.optJSONObject(i)?.let(::appendSingle)
+                carousel.optJSONObject(i)?.let { appendSingle(it, isCarouselSlide = true) }
             }
             if (results.isNotEmpty()) return results.values.toList()
         }
@@ -613,7 +653,7 @@ class Tier1SocialExtractor(
         val sidecarEdges = item.optJSONObject("edge_sidecar_to_children")?.optJSONArray("edges")
         if (sidecarEdges != null && sidecarEdges.length() > 0) {
             for (i in 0 until sidecarEdges.length()) {
-                sidecarEdges.optJSONObject(i)?.optJSONObject("node")?.let(::appendSingle)
+                sidecarEdges.optJSONObject(i)?.optJSONObject("node")?.let { appendSingle(it, isCarouselSlide = true) }
             }
             if (results.isNotEmpty()) return results.values.toList()
         }
@@ -636,11 +676,10 @@ class Tier1SocialExtractor(
             .toList()
     }
 
-    private fun selectBestVideoVersion(block: String): MediaCandidate? {
+    private fun rankedVideoVersions(block: String): List<MediaCandidate> {
         val arr = Regex(""""video_versions"\s*:\s*\[(.*?)\]""", RegexOption.DOT_MATCHES_ALL)
-            .find(block)?.groupValues?.get(1) ?: return null
-        val candidates = extractCandidateObjects(arr)
-        return candidates.maxByOrNull { it.pixels } ?: candidates.firstOrNull()
+            .find(block)?.groupValues?.get(1) ?: return emptyList()
+        return extractCandidateObjects(arr).sortedByDescending { it.pixels }
     }
 
     private fun selectBestImageCandidate(block: String): MediaCandidate? {
@@ -735,7 +774,8 @@ class Tier1SocialExtractor(
         val slides = extractJsonArrayObjects(json, "carousel_media")
         if (slides.isNotEmpty()) {
             for (slide in slides) {
-                val bestVideo = selectBestVideoVersion(slide)
+                val videoCandidates = rankedVideoVersions(slide)
+                val bestVideo = videoCandidates.firstOrNull()
                 val bestImg = selectBestImageCandidate(slide)
                 if (bestVideo != null) {
                     results.putIfAbsent(
@@ -748,6 +788,7 @@ class Tier1SocialExtractor(
                             width = bestVideo.width,
                             height = bestVideo.height,
                             author = author,
+                            videoVariants = videoCandidates.videoVariants(prefix),
                         ),
                     )
                 } else if (bestImg != null) {
@@ -768,7 +809,8 @@ class Tier1SocialExtractor(
             if (results.isNotEmpty()) return results.values.toList()
         }
 
-        val bestVideo = selectBestVideoVersion(json)
+        val videoCandidates = rankedVideoVersions(json)
+        val bestVideo = videoCandidates.firstOrNull()
         val bestImg = selectBestImageCandidate(json)
         if (bestVideo != null) {
             results.putIfAbsent(
@@ -781,6 +823,7 @@ class Tier1SocialExtractor(
                     width = bestVideo.width,
                     height = bestVideo.height,
                     author = author,
+                    videoVariants = videoCandidates.videoVariants(prefix),
                 ),
             )
             return results.values.toList()
@@ -834,7 +877,8 @@ class Tier1SocialExtractor(
             val sidecarSlice = json.substring(sidecarIdx)
             val nodeChunks = extractJsonArrayObjects(sidecarSlice, "edges")
             for (chunk in nodeChunks) {
-                val bestVideo = selectBestVideoVersion(chunk)
+                val videoCandidates = rankedVideoVersions(chunk)
+                val bestVideo = videoCandidates.firstOrNull()
                 val videoUrl = bestVideo?.url ?: Regex(""""video_url"\s*:\s*"([^"]+)"""").find(chunk)?.groupValues?.get(1)?.let(::unescapeJsonUrl)
                 val bestImg = selectBestImageCandidate(chunk)
                 val fallbackDisplay = Regex(""""display_url"\s*:\s*"([^"]+)"""").find(chunk)?.groupValues?.get(1)?.let(::unescapeJsonUrl)
@@ -851,6 +895,7 @@ class Tier1SocialExtractor(
                             width = bestVideo?.width,
                             height = bestVideo?.height,
                             author = author,
+                            videoVariants = videoCandidates.videoVariants(prefix),
                         ),
                     )
                     continue
@@ -876,7 +921,8 @@ class Tier1SocialExtractor(
             if (results.isNotEmpty()) return results.values.toList()
         }
 
-        val bestVideo = selectBestVideoVersion(json)
+        val videoCandidates = rankedVideoVersions(json)
+        val bestVideo = videoCandidates.firstOrNull()
         val videoUrl = bestVideo?.url ?: Regex(""""video_url"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)?.let(::unescapeJsonUrl)
         val bestImg = selectBestImageCandidate(json)
         val fallbackDisplay = Regex(""""display_url"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)?.let(::unescapeJsonUrl)
@@ -893,6 +939,7 @@ class Tier1SocialExtractor(
                     width = bestVideo?.width,
                     height = bestVideo?.height,
                     author = author,
+                    videoVariants = videoCandidates.videoVariants(prefix),
                 ),
             )
             return results.values.toList()
@@ -1556,6 +1603,23 @@ class Tier1SocialExtractor(
             }
         }
         return results.values.toList()
+    }
+
+    suspend fun refreshMedia(source: DownloadSource, previousUrl: String): String? =
+        matchRefreshedMedia(source, previousUrl, extract(source.postUrl))
+
+    internal fun matchRefreshedMedia(source: DownloadSource, previousUrl: String, fresh: List<ExtractedMedia>): String? {
+        val key = canonicalMediaKey(previousUrl)
+        fun matches(url: String, width: Int?, height: Int?) =
+            canonicalMediaKey(url) == key && (source.videoWidth == null || source.videoWidth == width) &&
+                (source.videoHeight == null || source.videoHeight == height)
+        return fresh.filter { source.isVideo == null || it.isVideo == source.isVideo }.flatMap { item ->
+            if (item.videoVariants.isEmpty()) {
+                listOfNotNull(item.url.takeIf { matches(it, item.width, item.height) })
+            } else {
+                item.videoVariants.filter { matches(it.url, it.width, it.height) }.map { it.url }
+            }
+        }.distinct().singleOrNull()
     }
 
     internal fun canonicalMediaKey(url: String): String {

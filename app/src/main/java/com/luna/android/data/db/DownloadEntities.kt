@@ -1,9 +1,11 @@
 package com.luna.android.data.db
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.luna.android.engine.DownloadSource
 
 @Entity(tableName = "downloads")
 data class DownloadEntity(
@@ -24,6 +26,7 @@ data class DownloadEntity(
     val updatedAtMs: Long,
     val publishedFolder: String? = null,
     val contentUri: String? = null,
+    @Embedded(prefix = "source_") val source: DownloadSource? = null,
 )
 
 @Entity(

@@ -3,12 +3,14 @@ package com.luna.android.service
 import androidx.compose.runtime.Immutable
 import com.luna.android.engine.DownloadProgress
 import com.luna.android.engine.DownloadRecord
+import com.luna.android.engine.DownloadSource
 import com.luna.android.engine.DownloadStore
 import com.luna.android.engine.EngineStatus
 import com.luna.android.engine.SegDownloadEngine
 import com.luna.android.engine.TokenBucketRateLimiter
 import com.luna.android.storage.sharedContentUriOrNull
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -45,6 +47,7 @@ data class TrackedDownload(
     val externalEtaSeconds: Long = 0L,
     val externalProgress: Float? = null,
     val contentUri: String? = null,
+    val source: DownloadSource? = null,
 )
 
 @Immutable
@@ -65,8 +68,9 @@ class DownloadQueueController(
     private val maxParallel: Int = 3,
     private val rateLimiter: TokenBucketRateLimiter? = null,
     private val onDownloadCompleted: (suspend (DownloadRecord) -> DownloadRecord)? = null,
+    private val refreshMedia: (suspend (DownloadSource, String) -> String?)? = null,
 ) {
-    private data class Request(val directory: File, val fileName: String?, val maxSegments: Int)
+    private data class Request(val directory: File, val fileName: String?, val maxSegments: Int, val refresh: Boolean = false)
     private class Entry(var item: TrackedDownload, var request: Request?) {
         var externalCompletion: Job? = null
     }
@@ -108,10 +112,10 @@ class DownloadQueueController(
         }
     }
 
-    fun enqueue(url: String, destinationDir: File, fileName: String? = null, maxSegments: Int = 8): String =
+    fun enqueue(url: String, destinationDir: File, fileName: String? = null, maxSegments: Int = 8, source: DownloadSource? = null): String =
         synchronized(lock) {
             val id = UUID.randomUUID().toString()
-            val item = TrackedDownload(id, url, fileName.orEmpty(), "", "", -1L, 0L, 0L, 0, 0, EngineStatus.QUEUED)
+            val item = TrackedDownload(id, url, fileName.orEmpty(), "", "", -1L, 0L, 0L, 0, 0, EngineStatus.QUEUED, source = source)
             entries[id] = Entry(item, Request(destinationDir, fileName, maxSegments))
             publish()
             dispatch()
@@ -264,7 +268,7 @@ class DownloadQueueController(
             ) {
                 return
             }
-            entry.request = entry.request?.copy(directory = destinationDir)
+            entry.request = entry.request?.copy(directory = destinationDir, refresh = false)
                 ?: Request(destinationDir, entry.item.fileName.ifBlank { null }, entry.item.segmentCount.takeIf { it > 0 } ?: 8)
             entry.item = entry.item.copy(
                 url = trimmed,
@@ -308,8 +312,9 @@ class DownloadQueueController(
                 val resumable = item.status == EngineStatus.PAUSED ||
                     (includeTerminal && (item.status == EngineStatus.FAILED || item.status == EngineStatus.LINK_EXPIRED))
                 if (item.externalProgress != null || !resumable || !matches(item)) continue
-                entry.request = entry.request?.copy(directory = directory)
-                    ?: Request(directory, item.fileName.ifBlank { null }, item.segmentCount.takeIf { it > 0 } ?: 8)
+                val refresh = item.status != EngineStatus.PAUSED && item.source != null && refreshMedia != null
+                entry.request = entry.request?.copy(directory = directory, refresh = refresh)
+                    ?: Request(directory, item.fileName.ifBlank { null }, item.segmentCount.takeIf { it > 0 } ?: 8, refresh)
                 entry.item = item.stopped(EngineStatus.QUEUED).copy(pausedByWifiConstraint = false)
             }
             publish()
@@ -326,8 +331,9 @@ class DownloadQueueController(
             val request = checkNotNull(entry.request)
             val id = entry.item.id
             val url = entry.item.url
+            val source = entry.item.source
             entry.item = entry.item.copy(status = EngineStatus.PROBING)
-            val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { download(entry, id, url, request) }
+            val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { download(entry, id, url, source, request) }
             jobs[id] = job
             publish()
             job.invokeOnCompletion {
@@ -344,8 +350,13 @@ class DownloadQueueController(
         }
     }
 
-    private suspend fun download(entry: Entry, id: String, url: String, request: Request) {
+    private suspend fun download(entry: Entry, id: String, url: String, source: DownloadSource?, request: Request) {
         try {
+            val mediaUrl = if (request.refresh && source != null) {
+                refreshMedia?.invoke(source, url) ?: throw IOException("Couldn't refresh the original media")
+            } else {
+                url
+            }
             val result = coroutineScope {
                 val plan = launch {
                     val record = store.observeDownloads().first { records ->
@@ -354,13 +365,13 @@ class DownloadQueueController(
                     synchronized(lock) {
                         if (entries[id] === entry && entry.item.status.isActive()) {
                             val item = entry.item
-                            entry.item = item.withPlan(record).copy(status = EngineStatus.DOWNLOADING)
+                            entry.item = item.withPlan(record).copy(url = record.url, status = EngineStatus.DOWNLOADING)
                             publish()
                         }
                     }
                 }
                 try {
-                    engine.download(id, url, request.directory, request.fileName, request.maxSegments) {
+                    engine.download(id, mediaUrl, request.directory, request.fileName, request.maxSegments, source, request.refresh) {
                         progress(entry, it)
                     }
                 } finally {
@@ -386,7 +397,13 @@ class DownloadQueueController(
             }
             throw failure
         } catch (failure: Exception) {
-            finish(entry, id, store.getDownload(id), EngineStatus.FAILED, failure.message)
+            val record = store.getDownload(id)
+            if (record != null && record.status != EngineStatus.COMPLETED) {
+                store.updateStatus(record.copy(
+                    status = EngineStatus.FAILED, errorMessage = failure.message, updatedAtMs = System.currentTimeMillis(),
+                ))
+            }
+            finish(entry, id, record, EngineStatus.FAILED, failure.message)
         }
     }
 
@@ -464,5 +481,6 @@ class DownloadQueueController(
         0L, 0, segmentCount, status, errorMessage,
         publishedFolder = publishedFolder,
         contentUri = contentUri,
+        source = source,
     )
 }

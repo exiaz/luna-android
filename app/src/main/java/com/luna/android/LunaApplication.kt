@@ -147,8 +147,9 @@ class AppContainer(context: Context) {
         scope = appScope,
         maxParallel = 3,
         rateLimiter = rateLimiter,
+        refreshMedia = socialExtractor::refreshMedia,
         onDownloadCompleted = { record ->
-            val finalized = finalizeAndPublish(File(record.finalFilePath), record.url)
+            val finalized = finalizeAndPublish(File(record.finalFilePath), record.source?.postUrl ?: record.url)
             val latest = finalized.file
             if (!latest.exists()) {
                 record

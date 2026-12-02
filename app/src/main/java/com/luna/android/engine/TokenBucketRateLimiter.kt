@@ -1,6 +1,7 @@
 package com.luna.android.engine
 
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.ceil
 import kotlinx.coroutines.delay
 
 class TokenBucketRateLimiter(
@@ -48,8 +49,7 @@ class TokenBucketRateLimiter(
                     remaining -= chunk
                 } else {
                     val deficit = chunk - availableTokens
-                    availableTokens = 0.0
-                    waitMs = ((deficit / currentLimit) * 1000.0).toLong().coerceAtLeast(1L)
+                    waitMs = ceil(deficit / currentLimit * 1000.0).toLong().coerceAtLeast(1L)
                 }
             }
             if (waitMs > 0L) delay(waitMs)
