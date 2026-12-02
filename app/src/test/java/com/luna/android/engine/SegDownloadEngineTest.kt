@@ -32,6 +32,7 @@ class SegDownloadEngineTest {
         assertEquals((0 until 4).map { "bytes=${it * size}-${(it + 1) * size - 1}" }.toSet(),
             fixture.getRequests.toSet())
         assertEquals(4, fixture.getRequests.size)
+        assertEquals("bytes=0-${size - 1}", fixture.getRequests.peek())
         assertEquals(4, fixture.store.getSegments("id").count { it.completed })
     }
 
@@ -380,6 +381,7 @@ class SegDownloadEngineTest {
                         .setHeader("Accept-Ranges", "bytes")
                         .setHeader("Content-Length", payload.size)
                 }
+                fixture.getRequests.add(request.getHeader("Range") ?: "full")
                 return MockResponse()
                     .setResponseCode(200)
                     .setBody(Buffer().write(payload))
@@ -391,5 +393,6 @@ class SegDownloadEngineTest {
         } catch (_: IOException) {
             // Expected
         }
+        assertEquals(setOf("bytes=0-1048575"), fixture.getRequests.toSet())
     }
 }

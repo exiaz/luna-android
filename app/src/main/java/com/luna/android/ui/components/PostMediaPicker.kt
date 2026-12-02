@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,12 +29,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,11 +54,6 @@ fun PostMediaPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (List<ExtractedMedia>) -> Unit,
 ) {
-    val selectedIndices = remember(items) {
-        mutableStateMapOf<Int, Boolean>().apply {
-            items.indices.forEach { put(it, true) }
-        }
-    }
     BackHandler(onBack = onDismiss)
     Box(
         modifier = Modifier
@@ -76,7 +75,6 @@ fun PostMediaPickerDialog(
         ) {
             PostMediaPickerSheet(
                 items = items,
-                selectedIndices = selectedIndices,
                 onDismiss = onDismiss,
                 onConfirm = onConfirm,
             )
@@ -87,13 +85,26 @@ fun PostMediaPickerDialog(
 @Composable
 internal fun PostMediaPickerSheet(
     items: List<ExtractedMedia>,
-    selectedIndices: MutableMap<Int, Boolean>,
+    selectedIndices: Map<Int, Boolean> = emptyMap(),
     onDismiss: () -> Unit,
     onConfirm: (List<ExtractedMedia>) -> Unit,
 ) {
     val colors = LunaTheme.colors
-    val selectedCount = items.indices.count { selectedIndices[it] == true }
-    val allSelected = selectedCount == items.size && items.isNotEmpty()
+    val keys = remember(items) { postMediaKeys(items) }
+    val selection = remember(items.isEmpty()) { mutableStateMapOf<String, Boolean>() }
+    var filter by remember(items.isEmpty()) { mutableStateOf(SnifferMediaFilter.ALL) }
+    val hasMixedMedia = remember(items) { items.any { it.isVideo } && items.any { !it.isVideo } }
+    val activeFilter = if (hasMixedMedia) filter else SnifferMediaFilter.ALL
+    val visibleIndices = remember(items, activeFilter) {
+        when (activeFilter) {
+            SnifferMediaFilter.ALL -> items.indices.toList()
+            SnifferMediaFilter.PHOTO -> items.indices.filter { !items[it].isVideo }
+            SnifferMediaFilter.VIDEO -> items.indices.filter { items[it].isVideo }
+        }
+    }
+    fun isSelected(index: Int) = selection[keys[index]] ?: selectedIndices[index] ?: true
+    val selectedCount = items.indices.count(::isSelected)
+    val allVisibleSelected = visibleIndices.isNotEmpty() && visibleIndices.all(::isSelected)
 
     Surface(
         modifier = Modifier
@@ -127,12 +138,14 @@ internal fun PostMediaPickerSheet(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = if (allSelected) "Deselect All" else "Select All",
+                        text = when (activeFilter) {
+                            SnifferMediaFilter.ALL -> if (allVisibleSelected) "Deselect All" else "Select All"
+                            else -> if (allVisibleSelected) "Deselect Visible" else "Select Visible"
+                        },
                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.accent,
                         modifier = Modifier.clickable {
-                            val targetState = !allSelected
-                            items.indices.forEach { selectedIndices[it] = targetState }
+                            visibleIndices.forEach { selection[keys[it]] = !allVisibleSelected }
                         },
                     )
                     Text(
@@ -141,6 +154,17 @@ internal fun PostMediaPickerSheet(
                         color = colors.muted,
                         modifier = Modifier.clickable(onClick = onDismiss),
                     )
+                }
+            }
+
+            if (hasMixedMedia) {
+                Row(
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SnifferMediaFilter.entries.forEach { option ->
+                        SnifferFilterChip(option.label, activeFilter == option) { filter = option }
+                    }
                 }
             }
 
@@ -158,9 +182,10 @@ internal fun PostMediaPickerSheet(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(items.size, key = { "$it|${items[it].url}" }) { index ->
+                items(visibleIndices.size, key = { keys[visibleIndices[it]] }) { visibleIndex ->
+                    val index = visibleIndices[visibleIndex]
                     val item = items[index]
-                    val isSelected = selectedIndices[index] == true
+                    val isSelected = isSelected(index)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -171,7 +196,7 @@ internal fun PostMediaPickerSheet(
                                 if (isSelected) colors.accent else colors.line,
                                 LunaShapes.Tile,
                             )
-                            .clickable { selectedIndices[index] = !isSelected }
+                            .toggleable(value = isSelected, role = Role.Checkbox) { selection[keys[index]] = it }
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -233,17 +258,17 @@ internal fun PostMediaPickerSheet(
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Text(
-                                text = "Media #${index + 1} · ${if (item.isVideo) "Video HD" else "HD Photo"}",
+                                text = "${if (item.isVideo) "Video" else "Photo"} ${index + 1}",
                                 style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
                                 color = colors.text,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val meta = buildString {
-                                if (item.width != null && item.height != null) {
+                                if ((item.width ?: 0) > 0 && (item.height ?: 0) > 0) {
                                     append("${item.width} × ${item.height}")
                                 } else {
-                                    append(if (item.isVideo) "MP4 HD" else "Original")
+                                    append("Resolution unknown")
                                 }
                                 if (!item.author.isNullOrBlank()) {
                                     append(" · @${item.author}")
@@ -294,7 +319,7 @@ internal fun PostMediaPickerSheet(
                         .clip(LunaShapes.Control)
                         .background(if (selectedCount > 0) colors.accent else colors.tile)
                         .clickable(enabled = selectedCount > 0) {
-                            val chosen = items.filterIndexed { idx, _ -> selectedIndices[idx] == true }
+                            val chosen = items.filterIndexed { index, _ -> isSelected(index) }
                             onConfirm(chosen)
                         },
                     contentAlignment = Alignment.Center,
@@ -308,5 +333,15 @@ internal fun PostMediaPickerSheet(
                 }
             }
         }
+    }
+}
+
+internal fun postMediaKeys(items: List<ExtractedMedia>): List<String> {
+    val occurrences = mutableMapOf<String, Int>()
+    return items.map { item ->
+        val identity = "${item.isVideo}:${canonicalMediaKey(item.url)}"
+        val index = occurrences.getOrDefault(identity, 0)
+        occurrences[identity] = index + 1
+        "$identity#$index"
     }
 }

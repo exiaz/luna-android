@@ -10,6 +10,7 @@ import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -167,13 +168,28 @@ class SegDownloadEngine(
                     }
                     coroutineScope {
                         val initialPending = synchronized(splitLock) { mutableSegments.filterNot { it.completed } }
-                        initialPending.map { initialSegment ->
+                        val firstRangeReady = if (existing == null && initialPending.size > 1) {
+                            CompletableDeferred<Unit>()
+                        } else {
+                            null
+                        }
+                        initialPending.mapIndexed { index, initialSegment ->
                             async {
+                                if (index > 0) firstRangeReady?.await()
+                                val onResponseReady: (() -> Unit)? = if (index == 0 && firstRangeReady != null) {
+                                    { firstRangeReady.complete(Unit) }
+                                } else {
+                                    null
+                                }
                                 var currentSeg: MutableSegment? = initialSegment
                                 while (currentSeg != null) {
                                     active.incrementAndGet()
                                     try {
-                                        transfer(record, result.finalUrl, currentSeg, channel, downloaded, splitLock, persistenceMutex, mutableSegments, active) {
+                                        transfer(
+                                            record, result.finalUrl, currentSeg, channel, downloaded,
+                                            splitLock, persistenceMutex, mutableSegments, active,
+                                            onResponseReady,
+                                        ) {
                                             val time = System.nanoTime()
                                             val previous = lastEmit.get()
                                             if (time - previous >= 250_000_000 && lastEmit.compareAndSet(previous, time)) {
@@ -299,6 +315,7 @@ class SegDownloadEngine(
         persistenceMutex: Mutex,
         mutableSegments: List<MutableSegment>,
         activeWorkers: AtomicInteger,
+        onResponseReady: (() -> Unit)?,
         emitProgress: () -> Unit,
     ) {
         var writePos = if (record.supportsRange) segment.currentOffset else 0L
@@ -404,6 +421,7 @@ class SegDownloadEngine(
                     }
 
                     val source = response.body?.source() ?: throw IOException("Missing download body")
+                    onResponseReady?.invoke()
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val currentEndExclusive = synchronized(splitLock) {
