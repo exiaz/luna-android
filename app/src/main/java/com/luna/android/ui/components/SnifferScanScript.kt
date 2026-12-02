@@ -45,6 +45,8 @@ internal const val DOM_SCANNER_JS = """
     if (srcset) {
       var bestUrl = '';
       var bestW = 0;
+      var bestX = 0;
+      var xUrl = '';
       srcset.split(',').forEach(function(part) {
         var tokens = part.trim().split(/\s+/);
         var candUrl = tokens[0] || '';
@@ -52,9 +54,13 @@ internal const val DOM_SCANNER_JS = """
           var descriptor = /^(\d+)w$/.exec(tokens[1] || '');
           var w = descriptor ? Number(descriptor[1]) : 0;
           if (w > 0 && w >= bestW) { bestW = w; bestUrl = candUrl; }
+          var density = /^(\d+(?:\.\d+)?)x$/.exec(tokens[1] || '');
+          var x = density ? Number(density[1]) : 0;
+          if (x > 0 && x >= bestX) { bestX = x; xUrl = candUrl; }
         }
       });
       if (bestUrl) return { url: bestUrl, width: bestW };
+      if (xUrl) return { url: xUrl };
     }
     return { url: img.currentSrc || img.getAttribute('src') || '' };
   }
@@ -126,7 +132,7 @@ internal const val DOM_SCANNER_JS = """
     return /(?:stp=(?:[^&]*_)?c\d|stp%3D(?:[^&%]*_)?c\d|\/c\d+\.\d+\.\d+\.\d+[a-z]?\/|[&_]c\d+\.\d+\.\d+\.\d+)/i.test(u || '');
   }
 
-  function bestCandidate(arr, isVideo) {
+  function bestCandidate(arr) {
     if (!Array.isArray(arr) || arr.length === 0) return null;
     var hasNonCropped = false;
     for (var j = 0; j < arr.length; j++) {
@@ -138,7 +144,6 @@ internal const val DOM_SCANNER_JS = """
       }
     }
     var best = null;
-    var bestHasSize = false;
     var bestW = -1;
     var bestH = -1;
     for (var i = 0; i < arr.length; i++) {
@@ -149,10 +154,9 @@ internal const val DOM_SCANNER_JS = """
       var m = /_[ps](\d+)x(\d+)/.exec(u);
       var width = (c.width || c.config_width || 0) || (m ? parseInt(m[1], 10) : 0);
       var h = (c.height || c.config_height || 0) || (m ? parseInt(m[2], 10) : 0);
-      var w = width || (isVideo && !m ? Number.MAX_SAFE_INTEGER : 0);
-      var hasSize = !isVideo && width > 0 && h > 0;
-      if ((hasSize && !bestHasSize) || (hasSize === bestHasSize && (w > bestW || (w === bestW && h > bestH)))) {
-        bestHasSize = hasSize;
+      // No size info means the un-resized original, so it outranks sized variants.
+      var w = width || (!m ? Number.MAX_SAFE_INTEGER : 0);
+      if (w > bestW || (w === bestW && h > bestH)) {
         bestW = w;
         bestH = h;
         best = { url: u, width: width, height: h };
@@ -177,7 +181,7 @@ internal const val DOM_SCANNER_JS = """
     }
     var user = (obj.user && obj.user.username) || (obj.owner && obj.owner.username) || '';
     var cap = (obj.caption && obj.caption.text) || '';
-    var bestVid = bestCandidate(obj.video_versions, true);
+    var bestVid = bestCandidate(obj.video_versions);
     var bestImg = bestCandidate(obj.image_versions2 && obj.image_versions2.candidates) || bestCandidate(obj.display_resources);
     if (bestVid) {
       out.push({

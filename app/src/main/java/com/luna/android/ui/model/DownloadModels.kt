@@ -69,7 +69,7 @@ data class LunaUiState(
     val speedLimitLabel: String = "5 MB/s",
     val wifiOnly: Boolean = true,
     val backgroundClipboardMonitor: Boolean = false,
-    val photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.JPG,
+    val photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.ORIGINAL,
 ) {
     val activeItems: List<DownloadItem>
         get() = items.filter { it.status == DownloadStatus.DOWNLOADING }
@@ -149,6 +149,10 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
             }
         }
         uiState = uiState.copy(items = updated)
+    }
+
+    fun clearCompleted() {
+        uiState = uiState.copy(items = uiState.items.filter { it.status != DownloadStatus.COMPLETED })
     }
 
     fun toggleSpeedLimit() {

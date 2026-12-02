@@ -289,8 +289,8 @@ class UrlExtractorAndTier1Test {
         val items = extractor.parseInstagramSjsHtml(html, shortcode = "BC")
         assertEquals(2, items.size)
         assertFalse(items[0].isVideo)
-        // A candidate with unknown size no longer outranks a verified 640x800 one.
-        assertEquals("https://scontent.cdninstagram.com/v/t51.2885-15/pic1_640.jpg", items[0].url)
+        // A candidate with no size info is the un-resized original and outranks the sized 640x800 one.
+        assertEquals("https://scontent.cdninstagram.com/v/t51.2885-15/pic1_orig.jpg", items[0].url)
         assertEquals("luna_creator", items[0].author)
         assertTrue(items[1].isVideo)
         assertEquals("https://scontent.cdninstagram.com/v/reel_hd.mp4", items[1].url)
@@ -506,7 +506,7 @@ class UrlExtractorAndTier1Test {
     }
 
     @Test
-    fun parseInstagramSjsHtmlPrefersPhotoWithKnownDimensions() {
+    fun parseInstagramSjsHtmlPrefersSizeLessOriginalOverSizedVariant() {
         val extractor = Tier1SocialExtractor(OkHttpClient())
         val shortcode = "C7example03"
         val mediaId = extractor.shortcodeToMediaId(shortcode)!!
@@ -520,9 +520,7 @@ class UrlExtractorAndTier1Test {
         """.trimIndent()
 
         val photo = extractor.parseInstagramSjsHtml(html, shortcode).single()
-        assertEquals("https://cdn.example.com/full.jpg", photo.url)
-        assertEquals(1080, photo.width)
-        assertEquals(1350, photo.height)
+        assertEquals("https://cdn.example.com/unknown.jpg", photo.url)
     }
 
     @Test

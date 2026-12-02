@@ -64,9 +64,20 @@ class LunaStateHolderTest {
     }
 
     @Test
+    fun clearCompleted_removesOnlyCompletedItems() {
+        val holder = LunaStateHolder()
+        val before = holder.uiState.items.size
+        val done = holder.uiState.completedItems.size
+        assertTrue(done > 0)
+        holder.clearCompleted()
+        assertEquals(before - done, holder.uiState.items.size)
+        assertTrue(holder.uiState.completedItems.isEmpty())
+    }
+
+    @Test
     fun setPhotoFormat_updatesUiStatePhotoFormat() {
         val holder = LunaStateHolder()
-        assertEquals(PhotoDownloadFormat.JPG, holder.uiState.photoFormat)
+        assertEquals(PhotoDownloadFormat.ORIGINAL, holder.uiState.photoFormat)
         holder.setPhotoFormat(PhotoDownloadFormat.PNG)
         assertEquals(PhotoDownloadFormat.PNG, holder.uiState.photoFormat)
     }

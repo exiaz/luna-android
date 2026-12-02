@@ -96,7 +96,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun WebViewSnifferDialog(
     initialUrl: String = "https://www.instagram.com/",
-    photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.JPG,
+    photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.ORIGINAL,
     onSelectPhotoFormat: (PhotoDownloadFormat) -> Unit = {},
     onExtractPublicUrl: ((String) -> Unit)? = null,
     onInspectPostUrl: (suspend (String) -> List<ExtractedMedia>)? = null,
@@ -190,17 +190,25 @@ fun WebViewSnifferDialog(
 
     DisposableEffect(context) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        fun readCopiedLink(): Boolean {
             val clipText = runCatching {
                 clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
             }.getOrNull()
             val candidate = UrlExtractor.extractFirstHttpUrl(clipText)
             if (candidate != null && UrlExtractor.isGrabbableSocialUrl(candidate)) {
                 copiedPostUrl = candidate
+                return true
             }
+            return false
+        }
+        val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+            // Android 10+ can return a null/stale clip while the WebView holds focus; retry once.
+            if (!readCopiedLink()) handler.postDelayed({ readCopiedLink() }, 300L)
         }
         clipboard?.addPrimaryClipChangedListener(clipListener)
         onDispose {
+            handler.removeCallbacksAndMessages(null)
             clipboard?.removePrimaryClipChangedListener(clipListener)
             runCatching { CookieManager.getInstance().flush() }
             webViewRef = null

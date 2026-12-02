@@ -422,7 +422,7 @@ private fun NavTabItem(
 
 @Composable
 fun AddUrlDialog(
-    photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.JPG,
+    photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.ORIGINAL,
     onSelectPhotoFormat: (PhotoDownloadFormat) -> Unit = {},
     onDismiss: () -> Unit,
     onAddUrl: (String) -> Unit,

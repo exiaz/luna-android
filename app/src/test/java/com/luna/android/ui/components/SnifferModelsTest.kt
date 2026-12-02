@@ -16,10 +16,26 @@ class SnifferModelsTest {
     }
 
     @Test
-    fun unknownSizeNeverBeatsVerifiedSize() {
+    fun unknownSizeOriginalBeatsResizedButNotLowResThumbnail() {
         val unknown = DetectedMediaItem(url = "$base?a=1", fromApi = true)
         val verified = DetectedMediaItem(url = "$base?a=2", width = 640, height = 640)
-        assertTrue(mediaQualityScore(verified) > mediaQualityScore(unknown))
+        assertTrue(mediaQualityScore(unknown) > mediaQualityScore(verified))
+        val lowRes = DetectedMediaItem(url = "https://cdn.example.com/x_s150x150.jpg")
+        assertTrue(mediaQualityScore(verified) > mediaQualityScore(lowRes))
+    }
+
+    @Test
+    fun widthOnlySrcsetPhotoStillBeatsSmallVerifiedCandidate() {
+        val srcset = DetectedMediaItem(url = "$base?a=1", width = 1080)
+        val thumb = DetectedMediaItem(url = "$base?a=2", width = 320, height = 320, fromApi = true)
+        assertTrue(mediaQualityScore(srcset) > mediaQualityScore(thumb))
+    }
+
+    @Test
+    fun uncroppedUnknownSizeBeatsCroppedThumbnail() {
+        val cropped = DetectedMediaItem(url = "$base?stp=c0.180.1080.1080a_dst-jpg", width = 640, height = 640)
+        val unknown = DetectedMediaItem(url = "$base?a=2")
+        assertTrue(mediaQualityScore(unknown) > mediaQualityScore(cropped))
     }
 
     @Test
@@ -40,8 +56,8 @@ class SnifferModelsTest {
 
         val unknown = DetectedMediaItem(url = "$base?a=3")
         val mergedUnknown = mergeDetectedMedia(large, unknown, null)
-        assertEquals("$base?a=2", mergedUnknown.url)
-        assertEquals(1080, mergedUnknown.width)
+        // The size-less URL is the un-resized original, so it wins the merge.
+        assertEquals("$base?a=3", mergedUnknown.url)
     }
 
     @Test

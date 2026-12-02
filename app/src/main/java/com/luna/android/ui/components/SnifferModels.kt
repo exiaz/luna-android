@@ -120,10 +120,18 @@ internal fun mediaQualityScore(item: DetectedMediaItem): Long {
         ?: size?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
     val h = item.height?.takeIf { it > 0 }
         ?: size?.get(2)?.toIntOrNull()?.takeIf { it > 0 }
-    // Leave room for the API tie-breaker and put unknown sizes below cropped verified sizes.
-    var score = if (w != null && h != null) 2L * w * h else -12_000_000_000L
+    // One known side (e.g. a srcset "w" descriptor): assume a square for the other.
+    val sw = w ?: h
+    val sh = h ?: w
+    // shortcut: a URL with no size info is assumed to be the un-resized original (4096px), unless it looks
+    // like a low-res thumbnail; upgrade when the real size can be probed cheaply.
+    var score = when {
+        sw != null && sh != null -> 2L * sw * sh
+        isLowResSniffThumbnail(item.url) -> 0L
+        else -> 2L * 4096 * 4096
+    }
     if (item.isVideo) score += 2_000_000_000L
-    if (isCroppedThumbnailUrl(item.url)) score -= 10_000_000_000L
+    if (isCroppedThumbnailUrl(item.url)) score -= 10_000_000_000L // crop is known-bad; unknown size still ranks above it
     if (item.fromApi) score += 1L
     return score
 }

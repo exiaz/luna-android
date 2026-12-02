@@ -367,6 +367,17 @@ fun LunaApp(
         }
     }
 
+    fun clearCompleted() {
+        if (appContainer == null) {
+            stateHolder.clearCompleted()
+            return
+        }
+        // Cancel on a COMPLETED entry only drops the queue/history row; the saved file is kept.
+        appContainer.controller.state.value.items
+            .filter { it.status == EngineStatus.COMPLETED }
+            .forEach { DownloadForegroundService.cancel(context, it.id) }
+    }
+
     fun toggleSpeedLimit() {
         if (appContainer == null) {
             stateHolder.toggleSpeedLimit()
@@ -416,6 +427,7 @@ fun LunaApp(
                         onTogglePauseAll = ::togglePauseAll,
                         onOpenAddUrl = { showAddUrlDialog = true },
                         onOpenCompletedItem = ::openDownloadedItem,
+                        onClearCompleted = ::clearCompleted,
                     )
 
                     LunaTab.FILES -> FilesScreen(

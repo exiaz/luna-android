@@ -119,6 +119,7 @@ class AppContainer(context: Context) {
     val socialExtractor: Tier1SocialExtractor = Tier1SocialExtractor(
         client = extractorClient,
         cookieProvider = { url -> cookieFor(url, url.toHttpUrlOrNull()) },
+        probeSizes = true,
     )
     val mediaPublisher: MediaStoragePublisher = MediaStoragePublisher(context)
     val mediaPostProcessor: MediaPostProcessor = MediaPostProcessor()
@@ -126,7 +127,14 @@ class AppContainer(context: Context) {
     val wifiOnly: MutableStateFlow<Boolean> = MutableStateFlow(true)
     val backgroundClipboardMonitor: MutableStateFlow<Boolean> = MutableStateFlow(false)
     val photoFormat: MutableStateFlow<PhotoDownloadFormat> = MutableStateFlow(
-        PhotoDownloadFormat.fromName(prefs.getString("photo_format", null)),
+        // One-time reset: the old JPG default re-encoded WebP/PNG photos, so move everyone to ORIGINAL.
+        if (prefs.getBoolean("photo_format_original_default", false)) {
+            PhotoDownloadFormat.fromName(prefs.getString("photo_format", null))
+        } else {
+            prefs.edit().putString("photo_format", PhotoDownloadFormat.ORIGINAL.name)
+                .putBoolean("photo_format_original_default", true).apply()
+            PhotoDownloadFormat.ORIGINAL
+        },
     )
     val folderSettings: MutableStateFlow<FolderSettings> = MutableStateFlow(
         FolderSettings.decode(prefs.getString("folder_settings", null)),

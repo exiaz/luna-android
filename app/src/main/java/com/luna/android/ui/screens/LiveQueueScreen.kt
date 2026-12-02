@@ -77,6 +77,7 @@ fun LiveQueueScreen(
     onTogglePauseAll: () -> Unit,
     onOpenAddUrl: () -> Unit,
     onOpenCompletedItem: (DownloadItem) -> Unit,
+    onClearCompleted: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
@@ -160,13 +161,32 @@ fun LiveQueueScreen(
                 }
                 if (done.isNotEmpty()) {
                     item(key = COMPLETED_HEADER_KEY, contentType = "header") {
-                        // No clear-finished callback exists yet, so there is no "Clear" action.
-                        Text(
-                            text = "COMPLETED · ${done.size}",
-                            style = LunaTypography.Meta.copy(letterSpacing = 0.4.sp),
-                            color = colors.faint,
-                            modifier = Modifier.padding(start = 2.dp, top = 10.dp, bottom = 0.dp),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 2.dp, top = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "COMPLETED · ${done.size}",
+                                style = LunaTypography.Meta.copy(letterSpacing = 0.4.sp),
+                                color = colors.faint,
+                            )
+                            // Removes the list entries only; saved files stay on the device.
+                            Box(
+                                modifier = Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clickable(role = Role.Button, onClick = onClearCompleted)
+                                    .semantics { contentDescription = "Clear completed history" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Clear",
+                                    style = LunaTypography.Chip.copy(fontSize = 13.sp),
+                                    color = colors.accent,
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                )
+                            }
+                        }
                     }
                     items(items = done, key = { it.id }, contentType = { "row" }) { item ->
                         DownloadRow(item, onToggleItemPause, onOpenCompletedItem)

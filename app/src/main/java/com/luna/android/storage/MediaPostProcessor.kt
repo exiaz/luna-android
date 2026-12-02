@@ -92,16 +92,19 @@ class MediaPostProcessor {
             return sourceFile
         }
         // GIF stays as-is: re-encoding would flatten animation.
-        if (imageFormat == ImageFormat.GIF || imageFormat?.extension == photoFormat.extension) return keepOriginal()
+        if (photoFormat == PhotoDownloadFormat.ORIGINAL ||
+            imageFormat == ImageFormat.GIF ||
+            (imageFormat != null && imageFormat.extension == photoFormat.extension)
+        ) return keepOriginal()
 
         val target = uniqueSibling(parent, baseName, photoFormat.extension)
         val compressFormat = when (photoFormat) {
-            PhotoDownloadFormat.JPG -> Bitmap.CompressFormat.JPEG
             PhotoDownloadFormat.PNG -> Bitmap.CompressFormat.PNG
+            PhotoDownloadFormat.JPG, PhotoDownloadFormat.ORIGINAL -> Bitmap.CompressFormat.JPEG
         }
         val quality = when (photoFormat) {
-            PhotoDownloadFormat.JPG -> 95
             PhotoDownloadFormat.PNG -> 100
+            PhotoDownloadFormat.JPG, PhotoDownloadFormat.ORIGINAL -> 95
         }
 
         var createdTarget = false
@@ -115,6 +118,8 @@ class MediaPostProcessor {
             while (((width + sampleSize - 1) / sampleSize) * ((height + sampleSize - 1) / sampleSize) > MAX_IMAGE_PIXELS) {
                 sampleSize *= 2
             }
+            // Never downscale: keep the original bytes instead.
+            if (sampleSize > 1) return keepOriginal()
             options.inSampleSize = sampleSize
             options.inJustDecodeBounds = false
             val bitmap = BitmapFactory.decodeFile(sourceFile.absolutePath, options) ?: return keepOriginal()

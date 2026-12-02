@@ -36,8 +36,27 @@ internal data class InstagramTarget(
 class Tier1SocialExtractor(
     private val client: OkHttpClient,
     private val cookieProvider: (String) -> String? = { null },
+    /** When true, photo candidates are compared by real file size (network); off in unit tests. */
+    private val probeSizes: Boolean = false,
 ) {
     private val http: OkHttpClient = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
+    private val sizeProbeHttp: OkHttpClient = client.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
+
+    /** Total byte size of a remote file via a 1-byte ranged GET, or -1 when it cannot be determined. */
+    private fun probeContentLength(url: String): Long = runCatching {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", DESKTOP_UA)
+            .header("Range", "bytes=0-0")
+            .build()
+        sizeProbeHttp.newCall(request).execute().use { response ->
+            when {
+                !response.isSuccessful -> -1L
+                response.code == 206 -> response.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: -1L
+                else -> response.header("Content-Length")?.toLongOrNull() ?: -1L
+            }
+        }
+    }.getOrDefault(-1L)
 
     suspend fun extract(inputUrl: String): List<ExtractedMedia> = withContext(Dispatchers.IO) {
         var url = inputUrl
@@ -281,7 +300,15 @@ class Tier1SocialExtractor(
         val width: Int? = null,
         val height: Int? = null,
     ) {
-        val pixels: Long get() = (width ?: 0).toLong() * (height ?: 0).toLong()
+        /** Area from JSON size or URL size token; one known side is assumed square. */
+        val pixels: Long
+            get() {
+                val w = knownWidth ?: 0
+                val h = effectiveHeight
+                val sw = if (w > 0) w else h
+                val sh = if (h > 0) h else w
+                return sw.toLong() * sh
+            }
         val knownWidth: Int?
             get() = width?.takeIf { it > 0 }
                 ?: SIZE_TOKEN.find(url)?.groupValues?.get(1)?.toIntOrNull()
@@ -296,7 +323,7 @@ class Tier1SocialExtractor(
     internal fun isCroppedThumbnailUrl(url: String): Boolean =
         CROPPED_STP_REGEX.containsMatchIn(url)
 
-    private fun pickBestJsonCandidate(array: JSONArray?, isVideo: Boolean): MediaCandidate? {
+    private fun pickBestJsonCandidate(array: JSONArray?, verifyBySize: Boolean = false): MediaCandidate? {
         if (array == null || array.length() == 0) return null
         val raw = (0 until array.length()).mapNotNull { i ->
             val obj = array.optJSONObject(i) ?: return@mapNotNull null
@@ -314,15 +341,15 @@ class Tier1SocialExtractor(
         if (raw.isEmpty()) return null
         val nonCropped = raw.filterNot { isCroppedThumbnailUrl(it.url) }
         val pool = if (nonCropped.isNotEmpty()) nonCropped else raw
-        return if (isVideo) {
-            pool.maxWithOrNull(compareBy<MediaCandidate>({ it.effectiveWidth }, { it.effectiveHeight }))
-        } else {
-            pool.maxWithOrNull(compareBy<MediaCandidate>(
-                { (it.knownWidth ?: 0) > 0 && it.effectiveHeight > 0 },
-                { it.knownWidth ?: 0 },
-                { it.effectiveHeight },
-            ))
-        }
+        // A candidate with no size info is probably the un-resized original, so it outranks sized variants.
+        val order = compareBy<MediaCandidate>({ it.effectiveWidth }, { it.effectiveHeight })
+        val heuristic = pool.maxWithOrNull(order) ?: return null
+        if (!probeSizes || !verifyBySize || pool.size < 2) return heuristic
+        // The guess can be wrong (a size-less URL may be a thumbnail), so confirm with real file sizes.
+        val probed = pool.sortedWith(order.reversed()).take(4).map { it to probeContentLength(it.url) }
+        val heuristicBytes = probed.firstOrNull { it.first === heuristic }?.second ?: -1L
+        if (heuristicBytes <= 0L) return heuristic
+        return probed.filter { it.second > 0L }.maxByOrNull { it.second }?.first ?: heuristic
     }
 
     private fun pickPreviewThumbnail(array: JSONArray?, fallbackDisplayUrl: String?): String? {
@@ -533,10 +560,10 @@ class Tier1SocialExtractor(
             val videoVersions = obj.optJSONArray("video_versions")
             val imageCandidates = obj.optJSONObject("image_versions2")?.optJSONArray("candidates")
                 ?: obj.optJSONArray("display_resources")
-            val bestVideo = pickBestJsonCandidate(videoVersions, isVideo = true)
+            val bestVideo = pickBestJsonCandidate(videoVersions)
             val fallbackVideoUrl = obj.optString("video_url").takeIf { it.isNotBlank() }?.let(::unescapeJsonUrl)
                 ?.takeIf { it.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(it) }
-            val bestImg = pickBestJsonCandidate(imageCandidates, isVideo = false)
+            val bestImg = pickBestJsonCandidate(imageCandidates, verifyBySize = true)
             val fallbackDisplay = obj.optString("display_url").takeIf { it.isNotBlank() }?.let(::unescapeJsonUrl)
                 ?.takeIf { it.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(it) && !isInstagramAvatarUrl(it) }
             val previewThumb = pickPreviewThumbnail(imageCandidates, fallbackDisplay)
