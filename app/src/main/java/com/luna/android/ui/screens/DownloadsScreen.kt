@@ -1,0 +1,597 @@
+package com.luna.android.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.luna.android.appearance.AppIcon
+import com.luna.android.ui.components.LunaCard
+import com.luna.android.ui.components.LunaEmptyState
+import com.luna.android.ui.components.LunaProgressBar
+import com.luna.android.ui.model.DownloadItem
+import com.luna.android.ui.model.DownloadStatus
+import com.luna.android.ui.model.LunaUiState
+import com.luna.android.ui.model.QueueFilter
+import com.luna.android.ui.model.formatBytes
+import com.luna.android.ui.model.formatSpeedMb
+import com.luna.android.ui.theme.LunaIcons
+import com.luna.android.ui.theme.LunaShapes
+import com.luna.android.ui.theme.LunaTheme
+import com.luna.android.ui.theme.LunaTypography
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+@Composable
+fun DownloadsScreen(
+    uiState: LunaUiState,
+    currentIcon: AppIcon,
+    customLogo: ImageBitmap?,
+    selectedDetailId: String?,
+    onSelectDetail: (String?) -> Unit,
+    onSelectFilter: (QueueFilter) -> Unit,
+    onToggleItemPause: (String) -> Unit,
+    onRemoveItem: (String) -> Unit,
+    onOpenAddUrl: () -> Unit,
+    onOpenCompletedItem: (DownloadItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val detailItem = selectedDetailId?.let { id -> uiState.items.firstOrNull { it.id == id } }
+    if (detailItem != null) {
+        TransferDetailView(
+            item = detailItem,
+            totalItems = uiState.items.size,
+            queuedCount = uiState.items.count { it.status != DownloadStatus.DOWNLOADING && it.status != DownloadStatus.COMPLETED },
+            onBack = { onSelectDetail(null) },
+            onTogglePause = { onToggleItemPause(detailItem.id) },
+            onOpenFile = { onOpenCompletedItem(detailItem) },
+            onRemove = {
+                onRemoveItem(detailItem.id)
+                onSelectDetail(null)
+            },
+            modifier = modifier,
+        )
+        return
+    }
+
+    val colors = LunaTheme.colors
+    val displayFilters = remember { listOf(QueueFilter.ALL, QueueFilter.ACTIVE, QueueFilter.QUEUED) }
+    val activeFilter = if (uiState.selectedFilter in displayFilters) uiState.selectedFilter else QueueFilter.ALL
+    val filteredItems = remember(uiState.items, activeFilter) {
+        when (activeFilter) {
+            QueueFilter.ALL -> uiState.items
+            QueueFilter.ACTIVE -> uiState.items.filter {
+                it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PAUSED
+            }
+            QueueFilter.QUEUED -> uiState.items.filter {
+                it.status == DownloadStatus.COMPLETED || it.status == DownloadStatus.FAILED
+            }
+            else -> uiState.filteredItems
+        }
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(span = { GridItemSpan(2) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        LunaHeaderOrb(currentIcon = currentIcon, customLogo = customLogo)
+                        Column {
+                            Text(
+                                text = "Download manager",
+                                style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                                color = colors.muted,
+                            )
+                            Text(
+                                text = "Luna",
+                                style = LunaTypography.CardTitle.copy(fontSize = 18.sp),
+                                color = colors.text,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x18FFFFFF))
+                            .border(1.dp, colors.line, CircleShape)
+                            .clickable(role = Role.Button, onClick = onOpenAddUrl),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Add link",
+                            tint = colors.text,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Today's\ndownloads",
+                    style = LunaTypography.PageTitle.copy(
+                        fontSize = 28.sp,
+                        lineHeight = 31.sp,
+                        letterSpacing = (-0.8).sp,
+                    ),
+                    color = colors.text,
+                )
+
+                SegmentedFilterPill(
+                    options = displayFilters.map { it.label },
+                    selectedIndex = displayFilters.indexOf(activeFilter).coerceAtLeast(0),
+                    onSelect = { idx -> onSelectFilter(displayFilters[idx]) },
+                )
+            }
+        }
+
+        if (filteredItems.isEmpty()) {
+            item(span = { GridItemSpan(2) }) {
+                LunaEmptyState(
+                    text = "No items in ${activeFilter.label}.",
+                    ctaLabel = "Add link",
+                    onCta = onOpenAddUrl,
+                )
+            }
+        } else {
+            items(filteredItems, key = { it.id }) { item ->
+                DownloadGridCard(
+                    item = item,
+                    onClick = { onSelectDetail(item.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LunaHeaderOrb(
+    currentIcon: AppIcon,
+    customLogo: ImageBitmap?,
+) {
+    val colors = LunaTheme.colors
+    val iconTint = when (currentIcon) {
+        AppIcon.LILAC -> Color(0xFFEADCFF)
+        AppIcon.MONO -> Color.White
+        AppIcon.GLOW -> Color(0xFFD2FF9B)
+    }
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .aspectRatio(1f)
+            .clip(CircleShape)
+            .background(
+                Brush.radialGradient(
+                    listOf(Color(0xFFC5D3BE), Color(0xFF7F93A3), Color(0xFF434665)),
+                ),
+            )
+            .border(1.dp, colors.line, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (customLogo != null) {
+            Image(
+                bitmap = customLogo,
+                contentDescription = "Luna custom logo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Icon(
+                imageVector = LunaIcons.DarkMode,
+                contentDescription = "Luna",
+                tint = iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadGridCard(
+    item: DownloadItem,
+    onClick: () -> Unit,
+) {
+    val colors = LunaTheme.colors
+    val isActive = item.status == DownloadStatus.DOWNLOADING
+    val pct = (item.progress * 100f).roundToInt().coerceIn(0, 100)
+    val extLabel = item.name.substringAfterLast('.', "").uppercase().takeIf { it.length in 2..4 }
+        ?: item.category.name
+    val bgBrush = if (isActive) {
+        Brush.linearGradient(listOf(colors.cobaltStart, colors.cobaltEnd))
+    } else {
+        Brush.linearGradient(listOf(Color(0x1FFFFFFF), Color(0x0DFFFFFF)))
+    }
+    val statusText = when (item.status) {
+        DownloadStatus.DOWNLOADING -> "$pct%"
+        DownloadStatus.PAUSED -> "Paused · $pct%"
+        DownloadStatus.COMPLETED -> "Done"
+        DownloadStatus.FAILED -> "Failed"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 138.dp)
+            .clip(LunaShapes.Card)
+            .background(bgBrush)
+            .border(1.dp, if (isActive) Color(0x38FFFFFF) else colors.line, LunaShapes.Card)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(13.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(LunaShapes.Chip)
+                    .border(1.dp, Color(0x60FFFFFF), LunaShapes.Chip)
+                    .padding(horizontal = 9.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = extLabel,
+                    style = LunaTypography.Chip.copy(fontSize = 12.sp),
+                    color = colors.text,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, Color(0x48FFFFFF), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("↗", fontSize = 13.sp, color = colors.text)
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = item.name,
+                style = LunaTypography.CardTitle.copy(fontSize = 14.sp, lineHeight = 18.sp),
+                color = colors.text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = statusText,
+                style = if (isActive) {
+                    LunaTypography.HeroSpeed.copy(fontSize = 22.sp, lineHeight = 26.sp)
+                } else {
+                    LunaTypography.Meta.copy(fontSize = 12.sp)
+                },
+                color = if (isActive) colors.text else colors.muted,
+            )
+            if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.PAUSED) {
+                Spacer(Modifier.height(2.dp))
+                LunaProgressBar(progress = item.progress, height = 4.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransferDetailView(
+    item: DownloadItem,
+    totalItems: Int,
+    queuedCount: Int,
+    onBack: () -> Unit,
+    onTogglePause: () -> Unit,
+    onOpenFile: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler(onBack = onBack)
+    val colors = LunaTheme.colors
+    var periodTab by remember { mutableIntStateOf(0) }
+    val isActive = item.status == DownloadStatus.DOWNLOADING
+    val isPaused = item.status == DownloadStatus.PAUSED
+    val isDone = item.status == DownloadStatus.COMPLETED
+    val pct = (item.progress * 100f).roundToInt().coerceIn(0, 100)
+    val extLabel = item.name.substringAfterLast('.', "").uppercase().takeIf { it.length in 2..4 }
+        ?: item.category.name
+
+    val heading = when (item.status) {
+        DownloadStatus.DOWNLOADING -> "Transfer progress"
+        DownloadStatus.PAUSED -> "Transfer paused"
+        DownloadStatus.COMPLETED -> "Completed"
+        DownloadStatus.FAILED -> "Transfer failed"
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x18FFFFFF))
+                    .border(1.dp, colors.line, CircleShape)
+                    .clickable(role = Role.Button, onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to Downloads",
+                    tint = colors.text,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Text(
+                text = heading,
+                style = LunaTypography.PageTitle.copy(fontSize = 19.sp),
+                color = colors.text,
+            )
+            Spacer(Modifier.size(48.dp))
+        }
+
+        SegmentedFilterPill(
+            options = listOf("Live", "Summary"),
+            selectedIndex = periodTab,
+            onSelect = { periodTab = it },
+        )
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = LunaShapes.Card,
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, Color(0x38FFFFFF)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.linearGradient(listOf(colors.cobaltStart, colors.cobaltEnd)))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "$extLabel · ${item.status.name.lowercase().replaceFirstChar { it.uppercase() }} · ${item.sourceLabel}",
+                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    color = Color(0xFFEEF2FF),
+                )
+                Text(
+                    text = item.name,
+                    style = LunaTypography.CardTitle.copy(fontSize = 18.sp, lineHeight = 23.sp),
+                    color = colors.text,
+                )
+                WaveformBars(active = isActive)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "$pct%",
+                        style = LunaTypography.CardTitle.copy(fontSize = 16.sp),
+                        color = colors.text,
+                    )
+                    val meta = if (periodTab == 0) {
+                        if (isActive) "${formatSpeedMb(item.speedBytesPerSec)} MB/s · ${item.etaLabel}" else item.etaLabel
+                    } else {
+                        "$queuedCount waiting"
+                    }
+                    Text(
+                        text = meta,
+                        style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                        color = Color(0xFFEEF2FF),
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            LunaCard(modifier = Modifier.weight(1f), contentPadding = PaddingValues(14.dp)) {
+                Text("Format & size", style = LunaTypography.Meta.copy(fontSize = 12.sp), color = colors.muted)
+                Spacer(Modifier.height(6.dp))
+                Text(extLabel, style = LunaTypography.HeroSpeed.copy(fontSize = 22.sp), color = colors.text)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (item.totalBytes > 0L) formatBytes(item.totalBytes) else "Size unknown",
+                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    color = colors.muted,
+                )
+            }
+            LunaCard(modifier = Modifier.weight(1f), contentPadding = PaddingValues(14.dp)) {
+                Text(
+                    text = if (periodTab == 0) "Status" else "Queue",
+                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    color = colors.muted,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (periodTab == 0) {
+                        when (item.status) {
+                            DownloadStatus.DOWNLOADING -> "Running"
+                            DownloadStatus.PAUSED -> "Paused"
+                            DownloadStatus.COMPLETED -> "Done"
+                            DownloadStatus.FAILED -> "Failed"
+                        }
+                    } else {
+                        "$totalItems files"
+                    },
+                    style = LunaTypography.CardTitle.copy(fontSize = 18.sp),
+                    color = colors.text,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(item.savedFolder, style = LunaTypography.Meta.copy(fontSize = 12.sp), color = colors.muted)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Button(
+                onClick = if (isDone) onOpenFile else onTogglePause,
+                shape = LunaShapes.Control,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = colors.onAccent,
+                ),
+                modifier = Modifier.weight(1.3f).heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = when {
+                        isDone -> "Open file"
+                        isPaused -> "Resume download"
+                        item.status == DownloadStatus.FAILED -> "Retry download"
+                        else -> "Pause download"
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            OutlinedButton(
+                onClick = onRemove,
+                shape = LunaShapes.Control,
+                border = BorderStroke(1.dp, colors.line),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            ) {
+                Text("Remove", color = colors.text)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentedFilterPill(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val colors = LunaTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color(0x14FFFFFF))
+            .border(1.dp, colors.line, RoundedCornerShape(28.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(if (selected) colors.accent else Color(0x99151519))
+                    .clickable(role = Role.Tab, onClick = { onSelect(idx) }),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = LunaTypography.Body.copy(
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    color = if (selected) colors.onAccent else colors.text,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WaveformBars(active: Boolean) {
+    Canvas(modifier = Modifier.fillMaxWidth().height(40.dp)) {
+        val count = 38
+        val gap = 3.dp.toPx()
+        val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2f)
+        for (i in 0 until count) {
+            val h = if (active) {
+                8.dp.toPx() + abs(sin(i * 0.36f) * cos(i * 0.7f)) * (size.height - 10.dp.toPx())
+            } else {
+                4.dp.toPx()
+            }
+            val top = (size.height - h) / 2f
+            drawRoundRect(
+                color = Color(0xCCE8ECFF),
+                topLeft = Offset(i * (barW + gap), top),
+                size = Size(barW, h),
+                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+            )
+        }
+    }
+}

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -50,8 +51,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -106,11 +110,52 @@ fun WebViewSnifferDialog(
     onOpenQueue: () -> Unit = onDismiss,
 ) {
     val colors = LunaTheme.colors
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.panel)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+        color = colors.panel,
+    ) {
+        InAppBrowserScreen(
+            initialUrl = initialUrl,
+            photoFormat = photoFormat,
+            onSelectPhotoFormat = onSelectPhotoFormat,
+            onExtractPublicUrl = onExtractPublicUrl,
+            onInspectPostUrl = onInspectPostUrl,
+            onBackOrClose = onDismiss,
+            onDownloadDetected = onDownloadDetected,
+            onOpenQueue = onOpenQueue,
+            showCloseButton = true,
+        )
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun InAppBrowserScreen(
+    initialUrl: String = "https://www.instagram.com/",
+    photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.ORIGINAL,
+    onSelectPhotoFormat: (PhotoDownloadFormat) -> Unit = {},
+    onExtractPublicUrl: ((String) -> Unit)? = null,
+    onInspectPostUrl: (suspend (String) -> List<ExtractedMedia>)? = null,
+    onBackOrClose: () -> Unit = {},
+    onDownloadDetected: (url: String, fileName: String, source: DownloadSource?) -> Unit,
+    onOpenQueue: () -> Unit = {},
+    showCloseButton: Boolean = false,
+    isActiveTab: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LunaTheme.colors
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var currentUrl by remember { mutableStateOf(initialUrl) }
     var urlInput by remember { mutableStateOf(initialUrl) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var pageError by remember { mutableStateOf<String?>(null) }
@@ -232,7 +277,7 @@ fun WebViewSnifferDialog(
     }
     val canGrabCurrentUrl = onExtractPublicUrl != null && UrlExtractor.isGrabbableSocialUrl(currentUrl)
 
-    BackHandler {
+    BackHandler(enabled = isActiveTab && (inspectedPostMedia.isNotEmpty() || showMediaSheet || canGoBack || showCloseButton)) {
         when {
             inspectedPostMedia.isNotEmpty() -> inspectedPostMedia = emptyList()
             showMediaSheet -> showMediaSheet = false
@@ -240,7 +285,7 @@ fun WebViewSnifferDialog(
                 pageError = null
                 webViewRef?.goBack()
             }
-            else -> onDismiss()
+            else -> onBackOrClose()
         }
     }
 
@@ -269,86 +314,102 @@ fun WebViewSnifferDialog(
         )
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.panel)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding(),
-        color = colors.panel,
-    ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Compact single-row browser bar
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colors.panel)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SnifferIconButton(
-                            onClick = {
-                                if (webViewRef?.canGoBack() == true) {
-                                    pageError = null
-                                    webViewRef?.goBack()
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                                tint = colors.text,
-                                modifier = Modifier.size(18.dp),
-                            )
+    Box(modifier = modifier.fillMaxSize().background(colors.panel)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // IG / Threads-style single-row browser chrome bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.panel)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SnifferIconButton(
+                    onClick = {
+                        if (webViewRef?.canGoBack() == true) {
+                            pageError = null
+                            webViewRef?.goBack()
                         }
-                        SnifferIconButton(
-                            onClick = {
-                                pageError = null
-                                webViewRef?.reload()
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Reload",
-                                tint = colors.text,
-                                modifier = Modifier.size(18.dp),
-                            )
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = if (canGoBack) colors.text else colors.faint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                SnifferIconButton(
+                    onClick = {
+                        if (webViewRef?.canGoForward() == true) {
+                            pageError = null
+                            webViewRef?.goForward()
                         }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Forward",
+                        tint = if (canGoForward) colors.text else colors.faint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
 
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp)
-                                .clip(LunaShapes.Inner)
-                                .background(colors.tile)
-                                .border(1.dp, colors.line, LunaShapes.Inner)
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            BasicTextField(
-                                value = urlInput,
-                                onValueChange = { urlInput = it },
-                                singleLine = true,
-                                textStyle = LunaTypography.Meta.copy(color = colors.text, fontSize = 12.sp),
-                                cursorBrush = SolidColor(colors.accent),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                                keyboardActions = KeyboardActions(onGo = { navigateTo(urlInput) }),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(LunaShapes.Control)
+                        .background(colors.card)
+                        .border(1.dp, colors.line, LunaShapes.Control)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = colors.ok,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    BasicTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        singleLine = true,
+                        textStyle = LunaTypography.Meta.copy(color = colors.text, fontSize = 12.sp),
+                        cursorBrush = SolidColor(colors.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { navigateTo(urlInput) }),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
 
-                        SnifferIconButton(onClick = onDismiss) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close",
-                                tint = colors.text,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                SnifferIconButton(
+                    onClick = {
+                        pageError = null
+                        webViewRef?.reload()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Reload",
+                        tint = colors.text,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                if (showCloseButton) {
+                    SnifferIconButton(onClick = onBackOrClose) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = colors.text,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
+                }
+            }
 
                     if (isLoading && loadProgress in 1..99) {
                         LinearProgressIndicator(
@@ -440,7 +501,12 @@ fun WebViewSnifferDialog(
                                         ) {
                                             pageError = null
                                             isLoading = true
-                                            if (!url.isNullOrBlank()) {
+                                            canGoBack = view?.canGoBack() == true
+                                            canGoForward = view?.canGoForward() == true
+                                            if (!url.isNullOrBlank() && url != currentUrl) {
+                                                // Discard stale post scan results after navigation.
+                                                inspectedPostMedia = emptyList()
+                                                inspectStatusMessage = null
                                                 trustedHost.set(hostOf(url))
                                                 currentUrl = url
                                                 urlInput = url
@@ -450,6 +516,8 @@ fun WebViewSnifferDialog(
 
                                         override fun onPageFinished(view: WebView?, url: String?) {
                                             isLoading = false
+                                            canGoBack = view?.canGoBack() == true
+                                            canGoForward = view?.canGoForward() == true
                                             if (!url.isNullOrBlank()) {
                                                 currentUrl = url
                                                 urlInput = url
@@ -679,92 +747,49 @@ fun WebViewSnifferDialog(
                         }
                     }
 
-                    // Always-Visible Docked Bottom Media Tray
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = colors.card,
-                        border = BorderStroke(1.dp, colors.rule),
+                    // Floating Cobalt Pill Action (replaces bulky bottom tray)
+                }
+
+                if (detectedItems.isNotEmpty() || canGrabCurrentUrl) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        if (canGrabCurrentUrl) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(LunaShapes.Control)
+                                    .background(colors.accent)
+                                    .clickable { triggerPostGrab(currentUrl) }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (nonAvatarCount > 0) colors.ok else colors.muted),
+                                Text(
+                                    text = "Grab post",
+                                    style = LunaTypography.Chip.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                                    color = colors.onAccent,
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    val headline = buildString {
-                                        append(if (nonAvatarCount > 0) "$nonAvatarCount media" else "No media yet")
-                                        if (!activeAccount.isNullOrBlank()) append(" · $activeAccount")
-                                    }
-                                    Text(
-                                        text = headline,
-                                        style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.text,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = if (avatarCount > 0 && !showAvatars) {
-                                            "$avatarCount avatars hidden · copy the link to download"
-                                        } else {
-                                            "Open the post or copy its link"
-                                        },
-                                        style = LunaTypography.Meta.copy(fontSize = 11.sp),
-                                        color = colors.muted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
                             }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                        }
+                        if (detectedItems.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(LunaShapes.Control)
+                                    .background(Brush.linearGradient(listOf(colors.cobaltStart, colors.cobaltEnd)))
+                                    .border(1.dp, Color(0x48FFFFFF), LunaShapes.Control)
+                                    .clickable { showMediaSheet = true }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                if (canGrabCurrentUrl) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(LunaShapes.Inner)
-                                            .background(colors.accentSoft)
-                                            .border(1.dp, Color(0x73D8B4E8), LunaShapes.Inner)
-                                            .clickable { triggerPostGrab(currentUrl) }
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    ) {
-                                        Text(
-                                            text = "Download Post",
-                                            style = LunaTypography.Chip,
-                                            color = colors.accent,
-                                        )
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .clip(LunaShapes.Inner)
-                                        .background(if (detectedItems.isNotEmpty()) colors.accent else colors.tile)
-                                        .clickable(enabled = detectedItems.isNotEmpty()) {
-                                            showMediaSheet = true
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                ) {
-                                    Text(
-                                        text = "View Media ($nonAvatarCount)",
-                                        style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
-                                        color = if (detectedItems.isNotEmpty()) colors.onAccent else colors.muted,
-                                    )
-                                }
+                                Text(
+                                    text = "↓ Select media ($nonAvatarCount)",
+                                    style = LunaTypography.Chip.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                    color = colors.text,
+                                )
                             }
                         }
                     }
@@ -1050,5 +1075,4 @@ fun WebViewSnifferDialog(
                     )
                 }
             }
-    }
 }

@@ -27,8 +27,8 @@ android {
         applicationId = "com.luna.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.5.5"
+        versionCode = 13
+        versionName = "1.0.0"
 
         resourceConfigurations += listOf("en", "in", "id")
 
@@ -40,7 +40,6 @@ android {
         create("sideload") {
             dimension = "distribution"
             applicationIdSuffix = ".sideload"
-            versionNameSuffix = "-sideload"
             buildConfigField("Boolean", "IS_SIDELOAD", "true")
             resValue("string", "app_name", "Luna")
             // yt-dlp ships Python + ffmpeg per ABI; keep real phones (arm64) and the x86_64 emulator only.

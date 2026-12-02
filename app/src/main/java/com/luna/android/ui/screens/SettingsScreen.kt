@@ -72,12 +72,14 @@ fun SettingsScreen(
     engineUpdating: Boolean = false,
     onToggleEngine: () -> Unit = {},
     onUpdateEngine: () -> Unit = {},
+    dynamicIslandEnabled: Boolean = true,
+    onToggleDynamicIsland: () -> Unit = {},
     onToggleWifiOnly: () -> Unit,
     onToggleBackgroundClipboard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
-    val flavorLabel = FlavorCapabilities.distributionLabel
+    val versionLabel = "v${com.luna.android.BuildConfig.VERSION_NAME.substringBefore('-')}"
     var editing by remember { mutableStateOf<MediaKind?>(null) }
     editing?.let { kind ->
         FolderDialog(
@@ -120,7 +122,7 @@ fun SettingsScreen(
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
                 Text(
-                    text = flavorLabel,
+                    text = versionLabel,
                     style = LunaTypography.Chip,
                     color = colors.accent,
                 )
@@ -265,6 +267,13 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(10.dp))
             SettingSwitchRow(
+                title = "In-app Dynamic Island",
+                subtitle = "Show live transfer pill while browsing other tabs",
+                checked = dynamicIslandEnabled,
+                onCheckedChange = onToggleDynamicIsland,
+            )
+            Spacer(Modifier.height(10.dp))
+            SettingSwitchRow(
                 title = "Wi-Fi only",
                 subtitle = "Pause active downloads on mobile data",
                 checked = uiState.wifiOnly,
@@ -272,14 +281,14 @@ fun SettingsScreen(
             )
         }
 
-        // Sideload-only Clipboard Monitor
+        // Quick Grab Clipboard Monitor
         if (FlavorCapabilities.supportsBackgroundClipboard) {
             LunaCard(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(16.dp),
             ) {
                 Text(
-                    text = "Quick grab (sideload)",
+                    text = "Quick grab",
                     style = LunaTypography.CardTitle,
                     color = colors.accent,
                 )

@@ -4,16 +4,21 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,10 +30,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import com.luna.android.ui.theme.LunaIcons
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -299,7 +304,45 @@ private fun ControlButton(
     }
 }
 
-/** One solid 72dp bar docked at the bottom, plus the system navigation-bar inset. */
+/** Charcoal ambient background with subtle olive, emerald, and indigo radial light. */
+@Composable
+fun LunaAmbientBackground(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val colors = LunaTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.panel)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x556E7E40), Color.Transparent),
+                        center = Offset(size.width * 0.55f, size.height * 0.04f),
+                        radius = size.width * 0.72f,
+                    ),
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x55224F38), Color.Transparent),
+                        center = Offset(size.width * 0.06f, size.height * 0.92f),
+                        radius = size.width * 0.75f,
+                    ),
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x55343666), Color.Transparent),
+                        center = Offset(size.width * 0.98f, size.height * 0.58f),
+                        radius = size.width * 0.78f,
+                    ),
+                )
+            },
+        content = content,
+    )
+}
+
+/** Floating circular glass pill dock at the bottom, plus the system navigation-bar inset. */
 @Composable
 fun LunaBottomNav(
     selectedTab: LunaTab,
@@ -308,55 +351,52 @@ fun LunaBottomNav(
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.panel)
-            .drawBehind {
-                drawLine(
-                    color = colors.line,
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width, 0f),
-                    strokeWidth = 1.dp.toPx(),
-                )
-            }
             .navigationBarsPadding()
-            .height(72.dp)
-            .selectableGroup(),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        NavTabItem(
-            label = LunaTab.HOME.label,
-            icon = Icons.Rounded.Home,
-            selected = selectedTab == LunaTab.HOME,
-            badgeCount = 0,
-            onClick = { onSelectTab(LunaTab.HOME) },
-            modifier = Modifier.weight(1f),
-        )
-        NavTabItem(
-            label = LunaTab.LIVE.label,
-            icon = LunaIcons.ShowChart,
-            selected = selectedTab == LunaTab.LIVE,
-            badgeCount = activeCount,
-            onClick = { onSelectTab(LunaTab.LIVE) },
-            modifier = Modifier.weight(1f),
-        )
-        NavTabItem(
-            label = LunaTab.FILES.label,
-            icon = LunaIcons.Folder,
-            selected = selectedTab == LunaTab.FILES,
-            badgeCount = 0,
-            onClick = { onSelectTab(LunaTab.FILES) },
-            modifier = Modifier.weight(1f),
-        )
-        NavTabItem(
-            label = LunaTab.SETTINGS.label,
-            icon = Icons.Rounded.Settings,
-            selected = selectedTab == LunaTab.SETTINGS,
-            badgeCount = 0,
-            onClick = { onSelectTab(LunaTab.SETTINGS) },
-            modifier = Modifier.weight(1f),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(32.dp))
+                .background(Color(0x18FFFFFF))
+                .border(1.dp, colors.line, RoundedCornerShape(32.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NavTabItem(
+                label = LunaTab.DOWNLOADS.label,
+                icon = Icons.Rounded.Home,
+                selected = selectedTab == LunaTab.DOWNLOADS,
+                badgeCount = activeCount,
+                onClick = { onSelectTab(LunaTab.DOWNLOADS) },
+            )
+            NavTabItem(
+                label = LunaTab.BROWSER.label,
+                icon = LunaIcons.Language,
+                selected = selectedTab == LunaTab.BROWSER,
+                badgeCount = 0,
+                onClick = { onSelectTab(LunaTab.BROWSER) },
+            )
+            NavTabItem(
+                label = LunaTab.LIBRARY.label,
+                icon = LunaIcons.Folder,
+                selected = selectedTab == LunaTab.LIBRARY,
+                badgeCount = 0,
+                onClick = { onSelectTab(LunaTab.LIBRARY) },
+            )
+            NavTabItem(
+                label = LunaTab.SETTINGS.label,
+                icon = Icons.Rounded.Settings,
+                selected = selectedTab == LunaTab.SETTINGS,
+                badgeCount = 0,
+                onClick = { onSelectTab(LunaTab.SETTINGS) },
+            )
+        }
     }
 }
 
@@ -367,56 +407,39 @@ private fun NavTabItem(
     selected: Boolean,
     badgeCount: Int,
     onClick: () -> Unit,
-    modifier: Modifier,
 ) {
     val colors = LunaTheme.colors
-    Column(
-        modifier = modifier
-            .fillMaxHeight()
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(if (selected) colors.accent else Color.Transparent)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
     ) {
-        // M3-style small indicator behind the icon.
-        Box(
-            modifier = Modifier
-                .size(width = 56.dp, height = 30.dp)
-                .clip(RoundedCornerShape(15.dp))
-                .then(if (selected) Modifier.background(colors.accentSoft) else Modifier),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) colors.accent else colors.faint,
-                modifier = Modifier.size(20.dp),
-            )
-            if (badgeCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = 4.dp)
-                        .clip(CircleShape)
-                        .background(colors.accent)
-                        .padding(horizontal = 5.dp),
-                ) {
-                    Text(
-                        text = badgeCount.toString(),
-                        style = LunaTypography.Chip.copy(fontSize = 10.sp, lineHeight = 14.sp),
-                        color = colors.onAccent,
-                    )
-                }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) colors.onAccent else colors.text,
+            modifier = Modifier.size(22.dp),
+        )
+        if (badgeCount > 0 && !selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 4.dp)
+                    .clip(CircleShape)
+                    .background(colors.accent)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = badgeCount.toString(),
+                    style = LunaTypography.Chip.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                    color = colors.onAccent,
+                )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = label,
-            style = LunaTypography.Chip,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) colors.text else colors.faint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 
@@ -436,65 +459,92 @@ fun AddUrlDialog(
         mutableStateOf(initial)
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colors.card,
-        titleContentColor = colors.text,
-        textContentColor = colors.muted,
-        shape = LunaShapes.Card,
-        title = {
-            Text(
-                text = "New download",
-                style = LunaTypography.PageTitle.copy(fontSize = 18.sp),
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xA607090C))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
             )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            .imePadding(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            color = colors.panel,
+            border = BorderStroke(1.dp, colors.line),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x44FFFFFF))
+                        .align(Alignment.CenterHorizontally),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Add link",
+                        style = LunaTypography.PageTitle.copy(fontSize = 20.sp),
+                        color = colors.text,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(colors.tile)
+                            .clickable(role = Role.Button, onClick = onDismiss),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = colors.text,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
                 Text(
-                    text = "Paste a direct file link or a social media link (Instagram, TikTok, X).",
+                    text = "Paste a direct file URL or social post link (Instagram, Threads, TikTok, X).",
                     style = LunaTypography.Body,
                     color = colors.muted,
                 )
                 OutlinedTextField(
                     value = urlText,
                     onValueChange = { urlText = it },
-                    placeholder = {
-                        Text(
-                            text = "https://...",
-                            color = colors.faint,
-                        )
-                    },
+                    placeholder = { Text("https://...", color = colors.faint) },
                     singleLine = true,
-                    shape = LunaShapes.Control,
+                    shape = LunaShapes.Tile,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.accent,
                         unfocusedBorderColor = colors.line,
                         focusedTextColor = colors.text,
                         unfocusedTextColor = colors.text,
-                        focusedContainerColor = colors.tile,
-                        unfocusedContainerColor = colors.tile,
+                        focusedContainerColor = colors.card,
+                        unfocusedContainerColor = colors.card,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedButton(
-                    onClick = {
-                        val pasted = clipboard.getText()?.text.orEmpty()
-                        if (pasted.isNotBlank()) {
-                            urlText = pasted.trim()
-                        }
-                    },
-                    shape = LunaShapes.Control,
-                    border = BorderStroke(1.dp, colors.line),
-                ) {
-                    Icon(
-                        imageVector = LunaIcons.ContentPaste,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Paste from clipboard", color = colors.text, fontSize = 12.sp)
-                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -504,22 +554,18 @@ fun AddUrlDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "Photo format:",
-                            style = LunaTypography.Meta,
-                            color = colors.muted,
-                        )
+                        Text(text = "Photo:", style = LunaTypography.Meta, color = colors.muted)
                         PhotoDownloadFormat.entries.forEach { format ->
                             val selected = photoFormat == format
                             Box(
                                 modifier = Modifier
+                                    .heightIn(min = 36.dp)
                                     .clip(LunaShapes.Chip)
                                     .background(if (selected) colors.accent else colors.tile)
-                                    .then(
-                                        if (!selected) Modifier.border(1.dp, colors.line, LunaShapes.Chip) else Modifier
-                                    )
+                                    .then(if (!selected) Modifier.border(1.dp, colors.line, LunaShapes.Chip) else Modifier)
                                     .clickable { onSelectPhotoFormat(format) }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = format.label,
@@ -529,38 +575,51 @@ fun AddUrlDialog(
                             }
                         }
                     }
-                    Text(
-                        text = "Video: MP4",
-                        style = LunaTypography.Meta,
-                        color = colors.muted,
-                    )
+                    Text(text = "Video: MP4", style = LunaTypography.Meta, color = colors.muted)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val pasted = clipboard.getText()?.text.orEmpty()
+                            if (pasted.isNotBlank()) urlText = pasted.trim()
+                        },
+                        shape = LunaShapes.Control,
+                        border = BorderStroke(1.dp, colors.line),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = LunaIcons.ContentPaste,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Paste", color = colors.text)
+                    }
+                    Button(
+                        onClick = {
+                            if (urlText.isNotBlank()) {
+                                onAddUrl(urlText)
+                                onDismiss()
+                            }
+                        },
+                        enabled = urlText.isNotBlank(),
+                        shape = LunaShapes.Control,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent,
+                        ),
+                        modifier = Modifier.weight(1.3f).heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add to queue", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (urlText.isNotBlank()) {
-                        onAddUrl(urlText)
-                        onDismiss()
-                    }
-                },
-                enabled = urlText.isNotBlank(),
-                shape = LunaShapes.Control,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.accent,
-                    contentColor = colors.onAccent,
-                ),
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Download", fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = colors.muted)
-            }
-        },
-    )
+        }
+    }
 }

@@ -32,18 +32,34 @@ object AppIconSwitcher {
     fun apply(context: Context, icon: AppIcon): Boolean {
         val packageManager = context.packageManager
         return try {
-            packageManager.setComponentEnabledSetting(
-                component(context, icon),
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP
-            )
-            for (other in AppIcon.values()) {
-                if (other == icon) continue
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                val settings = AppIcon.values().map { candidate ->
+                    val state = if (candidate == icon) {
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    } else {
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    }
+                    PackageManager.ComponentEnabledSetting(
+                        component(context, candidate),
+                        state,
+                        PackageManager.DONT_KILL_APP,
+                    )
+                }
+                packageManager.setComponentEnabledSettings(settings)
+            } else {
                 packageManager.setComponentEnabledSetting(
-                    component(context, other),
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP
+                    component(context, icon),
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP,
                 )
+                for (other in AppIcon.values()) {
+                    if (other == icon) continue
+                    packageManager.setComponentEnabledSetting(
+                        component(context, other),
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        PackageManager.DONT_KILL_APP,
+                    )
+                }
             }
             true
         } catch (_: IllegalArgumentException) {

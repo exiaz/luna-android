@@ -47,9 +47,9 @@ fun EngineCard(
         Text(text = "Download engine", style = LunaTypography.CardTitle, color = colors.accent)
         Spacer(Modifier.height(10.dp))
         if (!supported) {
-            Text(text = "Not in the Play build", style = LunaTypography.CardTitle, color = colors.text)
+            Text(text = "Unavailable in this build", style = LunaTypography.CardTitle, color = colors.text)
             Text(
-                text = "yt-dlp is only available in the sideload APK.",
+                text = "Advanced yt-dlp engine is not included in this build.",
                 style = LunaTypography.Meta,
                 color = colors.muted,
             )

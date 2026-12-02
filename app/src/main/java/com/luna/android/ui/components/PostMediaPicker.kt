@@ -1,6 +1,13 @@
 package com.luna.android.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,19 +27,25 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,10 +74,13 @@ fun PostMediaPickerDialog(
     onConfirm: (List<ExtractedMedia>) -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB8070609))
+            .background(Color(0xA607090C))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -71,18 +88,27 @@ fun PostMediaPickerDialog(
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Box(
-            modifier = Modifier.clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn() + slideInVertically(
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                initialOffsetY = { it / 2 },
             ),
+            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
         ) {
-            PostMediaPickerSheet(
-                items = items,
-                onDismiss = onDismiss,
-                onConfirm = onConfirm,
-            )
+            Box(
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            ) {
+                PostMediaPickerSheet(
+                    items = items,
+                    onDismiss = onDismiss,
+                    onConfirm = onConfirm,
+                )
+            }
         }
     }
 }
@@ -115,19 +141,19 @@ internal fun PostMediaPickerSheet(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 560.dp),
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+            .heightIn(max = 600.dp),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         color = colors.panel,
-        border = BorderStroke(1.dp, colors.accent),
+        border = BorderStroke(1.dp, colors.line),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .padding(top = 10.dp, bottom = 6.dp)
-                    .width(36.dp)
+                    .width(38.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(Color(0x33FFFFFF))
+                    .background(Color(0x44FFFFFF))
                     .align(Alignment.CenterHorizontally),
             )
             Row(
@@ -139,27 +165,48 @@ internal fun PostMediaPickerSheet(
             ) {
                 Text(
                     text = "Select media ($selectedCount/${items.size})",
-                    style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
+                    style = LunaTypography.PageTitle.copy(fontSize = 18.sp),
                     color = colors.text,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = when (activeFilter) {
-                            SnifferMediaFilter.ALL -> if (allVisibleSelected) "Deselect All" else "Select All"
-                            else -> if (allVisibleSelected) "Deselect Visible" else "Select Visible"
-                        },
-                        style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.accent,
-                        modifier = Modifier.clickable {
-                            visibleIndices.forEach { selection[keys[it]] = !allVisibleSelected }
-                        },
-                    )
-                    Text(
-                        text = "Close",
-                        style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.muted,
-                        modifier = Modifier.clickable(onClick = onDismiss),
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(LunaShapes.Control)
+                            .background(colors.tile)
+                            .clickable(role = Role.Button) {
+                                visibleIndices.forEach { selection[keys[it]] = !allVisibleSelected }
+                            }
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = when (activeFilter) {
+                                SnifferMediaFilter.ALL -> if (allVisibleSelected) "Deselect all" else "Select all"
+                                else -> if (allVisibleSelected) "Deselect visible" else "Select visible"
+                            },
+                            style = LunaTypography.Chip.copy(fontSize = 12.sp),
+                            color = colors.accent,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(colors.tile)
+                            .clickable(role = Role.Button, onClick = onDismiss),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close media picker",
+                            tint = colors.text,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
 
@@ -181,62 +228,40 @@ internal fun PostMediaPickerSheet(
                     .background(colors.rule),
             )
 
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(visibleIndices.size, key = { keys[visibleIndices[it]] }) { visibleIndex ->
                     val index = visibleIndices[visibleIndex]
                     val item = items[index]
                     val selectedMedia = item.withSelectedVideo(selectedVideoUrls[keys[index]])
                     val isSelected = isSelected(index)
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(LunaShapes.Tile)
-                            .background(if (isSelected) colors.hover else colors.card)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (isSelected) colors.accentSoft else colors.card)
                             .border(
                                 1.dp,
                                 if (isSelected) colors.accent else colors.line,
-                                LunaShapes.Tile,
+                                RoundedCornerShape(18.dp),
                             )
                             .toggleable(value = isSelected, role = Role.Checkbox) { selection[keys[index]] = it }
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (isSelected) colors.accent else colors.tile)
-                                .border(
-                                    1.dp,
-                                    if (isSelected) colors.accent else colors.line,
-                                    RoundedCornerShape(6.dp),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = colors.onAccent,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(LunaShapes.Inner)
-                                .background(colors.tile)
-                                .border(1.dp, colors.line, LunaShapes.Inner),
-                            contentAlignment = Alignment.Center,
+                                .fillMaxWidth()
+                                .height(86.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.tile),
                         ) {
                             NetworkThumbnail(
                                 url = item.thumbnailUrl,
@@ -245,60 +270,84 @@ internal fun PostMediaPickerSheet(
                             )
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(3.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xD1070609))
-                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                                    .clip(LunaShapes.Chip)
+                                    .background(Color(0xB8070609))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
                             ) {
                                 Text(
-                                    text = if (item.isVideo) "VIDEO" else "PHOTO",
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    text = "#${index + 1} · ${if (item.isVideo) "MP4" else "JPG"}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = if (item.isVideo) colors.accent else colors.photo,
                                 )
                             }
-                        }
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Text(
-                                text = "${if (item.isVideo) "Video" else "Photo"} ${index + 1}",
-                                style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
-                                color = colors.text,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val meta = buildString {
-                                if ((selectedMedia.width ?: 0) > 0 && (selectedMedia.height ?: 0) > 0) {
-                                    append("${selectedMedia.width} × ${selectedMedia.height}")
-                                } else {
-                                    append("Resolution unknown")
-                                }
-                                item.videoVariants.firstOrNull { it.url == selectedMedia.url }?.sizeBytes?.let {
-                                    append(" · ${formatBytes(it)}")
-                                }
-                                if (!item.author.isNullOrBlank()) {
-                                    append(" · @${item.author}")
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) colors.accent else Color(0x88000000))
+                                    .border(
+                                        1.5.dp,
+                                        if (isSelected) colors.accent else Color(0xB3FFFFFF),
+                                        CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = colors.onAccent,
+                                        modifier = Modifier.size(14.dp),
+                                    )
                                 }
                             }
-                            Text(
-                                text = meta,
-                                style = LunaTypography.Meta.copy(fontSize = 11.sp, fontFeatureSettings = "tnum"),
-                                color = colors.muted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (item.videoVariants.size > 1) {
-                                VideoQualityMenu(item.videoVariants, selectedMedia.url) {
-                                    selectedVideoUrls[keys[index]] = it
-                                }
+                        }
+
+                        Text(
+                            text = item.fileName.ifBlank { "${if (item.isVideo) "Video" else "Photo"} ${index + 1}" },
+                            style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
+                            color = colors.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val meta = buildString {
+                            if ((selectedMedia.width ?: 0) > 0 && (selectedMedia.height ?: 0) > 0) {
+                                append("${selectedMedia.width} × ${selectedMedia.height}")
+                            } else {
+                                append("Resolution unknown")
+                            }
+                            item.videoVariants.firstOrNull { it.url == selectedMedia.url }?.sizeBytes?.let {
+                                append(" · ${formatBytes(it)}")
+                            }
+                        }
+                        Text(
+                            text = meta,
+                            style = LunaTypography.Meta.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                            color = colors.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (item.videoVariants.size > 1) {
+                            VideoQualityMenu(item.videoVariants, selectedMedia.url) {
+                                selectedVideoUrls[keys[index]] = it
                             }
                         }
                     }
                 }
+            }
+
+            if (selectedCount == 0) {
+                Text(
+                    text = "Select at least 1 media item to queue.",
+                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    color = colors.warn,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
 
             Row(
@@ -307,44 +356,35 @@ internal fun PostMediaPickerSheet(
                     .background(colors.panel)
                     .border(1.dp, colors.rule)
                     .navigationBarsPadding()
-                    .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp)
-                        .clip(LunaShapes.Control)
-                        .background(colors.tile)
-                        .border(1.dp, colors.line, LunaShapes.Control)
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = LunaShapes.Control,
+                    border = BorderStroke(1.dp, colors.line),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text(
-                        text = "Cancel",
-                        style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.text,
-                        maxLines = 1,
-                    )
+                    Text("Cancel", color = colors.text)
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1.4f)
-                        .height(46.dp)
-                        .clip(LunaShapes.Control)
-                        .background(if (selectedCount > 0) colors.accent else colors.tile)
-                        .clickable(enabled = selectedCount > 0) {
-                            val chosen = items.mapIndexedNotNull { index, item ->
-                                item.takeIf { isSelected(index) }?.withSelectedVideo(selectedVideoUrls[keys[index]])
-                            }
-                            onConfirm(chosen)
-                        },
-                    contentAlignment = Alignment.Center,
+                Button(
+                    onClick = {
+                        val chosen = items.mapIndexedNotNull { index, item ->
+                            item.takeIf { isSelected(index) }?.withSelectedVideo(selectedVideoUrls[keys[index]])
+                        }
+                        onConfirm(chosen)
+                    },
+                    enabled = selectedCount > 0,
+                    shape = LunaShapes.Control,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent,
+                    ),
+                    modifier = Modifier.weight(1.4f).heightIn(min = 48.dp),
                 ) {
                     Text(
-                        text = "Download Selected ($selectedCount)",
-                        style = LunaTypography.Meta.copy(fontWeight = FontWeight.Bold),
-                        color = if (selectedCount > 0) colors.onAccent else colors.muted,
+                        text = "Download selected ($selectedCount)",
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
                 }
@@ -359,8 +399,8 @@ private fun VideoQualityMenu(variants: List<VideoVariant>, selectedUrl: String, 
     val current = variants.firstOrNull { it.url == selectedUrl } ?: variants.first()
     val selectedLabel = if (current == variants.first()) "Best" else "${current.width} × ${current.height}"
     Box {
-        TextButton(onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text("Quality · $selectedLabel", color = LunaTheme.colors.accent)
+        TextButton(onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+            Text("Quality · $selectedLabel", color = LunaTheme.colors.accent, fontSize = 12.sp)
         }
         DropdownMenu(
             expanded = expanded,

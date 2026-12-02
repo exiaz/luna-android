@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -24,10 +26,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.luna.android.appearance.AppIcon
 import com.luna.android.storage.SocialPlatform
 import com.luna.android.ui.components.LunaCard
@@ -47,45 +51,122 @@ fun AppearanceCard(
 ) {
     val colors = LunaTheme.colors
     LunaCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-        Text(text = "Appearance", style = LunaTypography.CardTitle, color = colors.accent)
+        Text(text = "Icon & custom logo", style = LunaTypography.CardTitle, color = colors.accent)
         Spacer(Modifier.height(10.dp))
-        Text(text = "App icon", style = LunaTypography.Body, color = colors.muted)
-        Spacer(Modifier.height(8.dp))
+
+        // Live squircle launcher preview
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            AppIcon.entries.forEach { icon ->
-                IconTile(
-                    label = icon.label,
-                    selected = currentIcon == icon,
-                    onClick = { onSelectIcon(icon) },
-                    modifier = Modifier.weight(1f),
-                ) { IconSwatch(icon) }
-            }
-            IconTile(
-                label = "Photo",
-                selected = false,
-                onClick = onPickPhoto,
-                modifier = Modifier.weight(1f),
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.radialGradient(
+                            listOf(Color(0xFFC5D3BE), Color(0xFF7F93A3), Color(0xFF434665)),
+                        ),
+                    )
+                    .border(1.dp, colors.line, RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center,
             ) {
                 if (customLogo != null) {
                     Image(
                         bitmap = customLogo,
-                        contentDescription = "Your photo",
+                        contentDescription = "Launcher preview",
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(44.dp).clip(CircleShape),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 } else {
+                    val tint = when (currentIcon) {
+                        AppIcon.LILAC -> Color(0xFFEADCFF)
+                        AppIcon.MONO -> Color.White
+                        AppIcon.GLOW -> Color(0xFFD2FF9B)
+                    }
                     Icon(
-                        imageVector = LunaIcons.Image,
+                        imageVector = LunaIcons.DarkMode,
                         contentDescription = null,
-                        tint = colors.muted,
-                        modifier = Modifier.size(24.dp),
+                        tint = tint,
+                        modifier = Modifier.size(26.dp),
                     )
                 }
             }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Launcher preview", style = LunaTypography.CardTitle, color = colors.text)
+                Text(
+                    text = if (customLogo != null) "Custom gallery photo" else "APK preset: ${currentIcon.label}",
+                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    color = colors.muted,
+                )
+            }
         }
+
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AppIcon.entries.forEach { icon ->
+                IconTile(
+                    label = icon.label,
+                    selected = currentIcon == icon && customLogo == null,
+                    onClick = { onSelectIcon(icon) },
+                    modifier = Modifier.weight(1f),
+                ) { IconOrbSwatch(icon) }
+            }
+            IconTile(
+                label = "Photo",
+                selected = customLogo != null,
+                onClick = onPickPhoto,
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .aspectRatio(1f)
+                        .clip(CircleShape)
+                        .background(colors.tile)
+                        .border(1.dp, colors.line, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (customLogo != null) {
+                        Image(
+                            bitmap = customLogo,
+                            contentDescription = "Your photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = LunaIcons.Image,
+                            contentDescription = null,
+                            tint = colors.muted,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        PillButton(
+            text = if (customLogo != null) "Change or remove photo" else "Pick photo from gallery",
+            filled = false,
+            onClick = onPickPhoto,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Your photo updates Luna's in-app logo and can be pinned as a Home screen shortcut. App drawer icons use built-in APK presets.",
+            style = LunaTypography.Meta.copy(fontSize = 12.sp),
+            color = colors.muted,
+        )
+
         if (needsRestart) {
             Spacer(Modifier.height(10.dp))
             Row(
@@ -93,8 +174,8 @@ fun AppearanceCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(text = "Restart app to apply.", style = LunaTypography.Meta, color = colors.muted)
-                PillButton(text = "Restart", filled = true, onClick = onRestart)
+                Text(text = "Reopen app to refresh launcher.", style = LunaTypography.Meta.copy(fontSize = 12.sp), color = colors.muted)
+                PillButton(text = "Apply & reopen", filled = true, onClick = onRestart)
             }
         }
     }
@@ -122,7 +203,7 @@ fun AccountsCard(
                     Text(text = platform.label, style = LunaTypography.CardTitle, color = colors.text)
                     Text(
                         text = if (isSignedIn) "Signed in" else "Not signed in",
-                        style = LunaTypography.Meta,
+                        style = LunaTypography.Meta.copy(fontSize = 12.sp),
                         color = colors.muted,
                     )
                 }
@@ -136,7 +217,7 @@ fun AccountsCard(
         Spacer(Modifier.height(6.dp))
         Text(
             text = "Optional. Only the session cookie is kept, encrypted on this device. Never your password.",
-            style = LunaTypography.Meta,
+            style = LunaTypography.Meta.copy(fontSize = 12.sp),
             color = colors.muted,
         )
     }
@@ -151,46 +232,68 @@ private fun IconTile(
     swatch: @Composable () -> Unit,
 ) {
     val colors = LunaTheme.colors
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier = modifier
-            .heightIn(min = 96.dp)
+            .heightIn(min = 90.dp)
             .clip(shape)
             .background(colors.tile)
-            .then(if (selected) Modifier.border(2.dp, colors.accent, shape) else Modifier)
+            .then(if (selected) Modifier.border(2.dp, colors.accent, shape) else Modifier.border(1.dp, colors.line, shape))
             .clickable(role = Role.RadioButton, onClick = onClick)
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
-        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) { swatch() }
+        Box(modifier = Modifier.size(40.dp).aspectRatio(1f), contentAlignment = Alignment.Center) { swatch() }
         Text(
             text = label,
-            style = LunaTypography.Chip,
-            color = if (selected) colors.accent else colors.muted,
+            style = LunaTypography.Chip.copy(fontSize = 12.sp),
+            color = if (selected) colors.accent else colors.text,
             maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun IconSwatch(icon: AppIcon) {
+private fun IconOrbSwatch(icon: AppIcon) {
     val colors = LunaTheme.colors
-    val fill: Modifier = when (icon) {
-        AppIcon.LILAC -> Modifier.background(colors.accent)
-        AppIcon.MONO -> Modifier.background(colors.text)
-        AppIcon.GLOW -> Modifier.background(
-            Brush.radialGradient(listOf(colors.accent, colors.accent2, colors.panel)),
+    val tint = when (icon) {
+        AppIcon.LILAC -> Color(0xFFEADCFF)
+        AppIcon.MONO -> Color.White
+        AppIcon.GLOW -> Color(0xFFD2FF9B)
+    }
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .aspectRatio(1f)
+            .clip(CircleShape)
+            .background(
+                Brush.radialGradient(
+                    listOf(Color(0xFFC5D3BE), Color(0xFF7F93A3), Color(0xFF434665)),
+                ),
+            )
+            .border(1.dp, colors.line, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = LunaIcons.DarkMode,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
         )
     }
-    Box(modifier = Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).then(fill))
 }
 
 @Composable
-private fun PillButton(text: String, filled: Boolean, onClick: () -> Unit) {
+private fun PillButton(
+    text: String,
+    filled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = LunaTheme.colors
     Box(
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = 48.dp)
             .clip(CircleShape)
             .background(if (filled) colors.accent else colors.tile)
@@ -201,7 +304,7 @@ private fun PillButton(text: String, filled: Boolean, onClick: () -> Unit) {
     ) {
         Text(
             text = text,
-            style = LunaTypography.Chip,
+            style = LunaTypography.Chip.copy(fontSize = 13.sp),
             color = if (filled) colors.onAccent else colors.text,
         )
     }

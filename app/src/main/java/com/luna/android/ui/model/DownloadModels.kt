@@ -25,15 +25,17 @@ enum class DownloadStatus {
 
 enum class QueueFilter(val label: String) {
     ALL("All"),
+    ACTIVE("Active"),
+    QUEUED("Queued"),
     DOWNLOADING("Downloading"),
     PAUSED("Paused"),
     DONE("Done"),
 }
 
 enum class LunaTab(val label: String) {
-    HOME("Home"),
-    LIVE("Queue"),
-    FILES("Files"),
+    DOWNLOADS("Downloads"),
+    BROWSER("Browser"),
+    LIBRARY("Library"),
     SETTINGS("Settings"),
 }
 
@@ -96,6 +98,8 @@ data class LunaUiState(
     val filteredItems: List<DownloadItem>
         get() = when (selectedFilter) {
             QueueFilter.ALL -> items
+            QueueFilter.ACTIVE -> items.filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PAUSED }
+            QueueFilter.QUEUED -> items.filter { it.status == DownloadStatus.COMPLETED || it.status == DownloadStatus.FAILED }
             QueueFilter.DOWNLOADING -> items.filter { it.status == DownloadStatus.DOWNLOADING }
             QueueFilter.PAUSED -> items.filter { it.status == DownloadStatus.PAUSED }
             QueueFilter.DONE -> items.filter { it.status == DownloadStatus.COMPLETED }
@@ -153,6 +157,10 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
 
     fun clearCompleted() {
         uiState = uiState.copy(items = uiState.items.filter { it.status != DownloadStatus.COMPLETED })
+    }
+
+    fun removeItem(id: String) {
+        uiState = uiState.copy(items = uiState.items.filterNot { it.id == id })
     }
 
     fun toggleSpeedLimit() {

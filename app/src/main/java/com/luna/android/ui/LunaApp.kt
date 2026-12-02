@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -75,10 +77,12 @@ import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.service.DownloadForegroundService
 import com.luna.android.service.TrackedDownload
 import com.luna.android.ui.components.AddUrlDialog
+import com.luna.android.ui.components.DynamicIslandBar
+import com.luna.android.ui.components.InAppBrowserScreen
 import com.luna.android.ui.components.LocalOverlayInsets
+import com.luna.android.ui.components.LunaAmbientBackground
 import com.luna.android.ui.components.LunaBottomNav
 import com.luna.android.ui.components.PostMediaPickerDialog
-import com.luna.android.ui.components.WebViewSnifferDialog
 import java.io.File
 import java.io.FileNotFoundException
 import com.luna.android.ui.model.DownloadItem
@@ -87,9 +91,8 @@ import com.luna.android.ui.model.LunaStateHolder
 import com.luna.android.ui.model.LunaTab
 import com.luna.android.ui.model.MediaCategory
 import com.luna.android.ui.model.QueueFilter
+import com.luna.android.ui.screens.DownloadsScreen
 import com.luna.android.ui.screens.FilesScreen
-import com.luna.android.ui.screens.HomeScreen
-import com.luna.android.ui.screens.LiveQueueScreen
 import com.luna.android.ui.screens.SettingsScreen
 import com.luna.android.ui.theme.LunaTheme
 import java.net.URI
@@ -178,8 +181,16 @@ fun LunaApp(
         current
     }
 
-    var selectedTab by rememberSaveable { mutableStateOf(LunaTab.HOME) }
-    BackHandler(enabled = selectedTab != LunaTab.HOME) { selectedTab = LunaTab.HOME }
+    var selectedTab by rememberSaveable { mutableStateOf(LunaTab.DOWNLOADS) }
+    var selectedDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var browserMounted by rememberSaveable { mutableStateOf(false) }
+    var dynamicIslandEnabled by rememberSaveable { mutableStateOf(true) }
+    var islandExpanded by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == LunaTab.BROWSER) browserMounted = true
+        if (selectedTab == LunaTab.DOWNLOADS) islandExpanded = false
+    }
+    BackHandler(enabled = selectedTab != LunaTab.DOWNLOADS) { selectedTab = LunaTab.DOWNLOADS }
     var showAddUrlDialog by rememberSaveable { mutableStateOf(false) }
     var loginPlatformId by rememberSaveable { mutableStateOf<String?>(null) }
     var photoUri by rememberSaveable { mutableStateOf<Uri?>(null) }
@@ -281,6 +292,40 @@ fun LunaApp(
         }
     }
 
+    fun shareDownloadedItem(item: DownloadItem) {
+        val contentUri = item.contentUri
+        val file = if (contentUri == null) item.localFilePath?.let(::File)?.takeIf { it.exists() } else null
+        if (contentUri == null && file == null) {
+            showInfo("${item.name} is not available on disk yet")
+            return
+        }
+        runCatching {
+            val uri = if (contentUri != null) {
+                Uri.parse(contentUri)
+            } else {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", checkNotNull(file))
+            }
+            val mime = contentUri?.let { context.contentResolver.getType(uri) } ?: "*/*"
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share ${item.name}"))
+        }.onFailure {
+            showInfo("Couldn't share ${item.name}")
+        }
+    }
+
+    fun removeDownloadItem(id: String) {
+        if (appContainer == null) {
+            stateHolder.removeItem(id)
+        } else {
+            DownloadForegroundService.cancel(context, id)
+        }
+        if (selectedDetailId == id) selectedDetailId = null
+    }
+
     fun startUrlDownload(url: String) {
         if (appContainer != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -293,7 +338,7 @@ fun LunaApp(
                 shouldUseAdvanced(url)
             ) {
                 DownloadForegroundService.enqueue(context, url)
-                selectedTab = LunaTab.LIVE
+                selectedTab = LunaTab.DOWNLOADS
             } else if (FlavorCapabilities.supportsSocialCapture &&
                 UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT
             ) {
@@ -303,7 +348,7 @@ fun LunaApp(
                         .getOrDefault(emptyList())
                     when {
                         extracted.isEmpty() -> {
-                            showInfo("Couldn't fetch public media. Try the Media Browser.")
+                            showInfo("Couldn't fetch public media. Try the Browser tab.")
                         }
                         else -> {
                             pendingPickerMedia = extracted
@@ -312,10 +357,10 @@ fun LunaApp(
                 }
             } else {
                 DownloadForegroundService.enqueue(context, url)
-                selectedTab = LunaTab.LIVE
+                selectedTab = LunaTab.DOWNLOADS
             }
         } else if (stateHolder.addUrl(url)) {
-            selectedTab = LunaTab.LIVE
+            selectedTab = LunaTab.DOWNLOADS
             showInfo("Added to queue")
         }
     }
@@ -393,127 +438,177 @@ fun LunaApp(
     CompositionLocalProvider(
         LocalOverlayInsets provides PaddingValues(0.dp),
     ) {
-        Column(modifier = Modifier.fillMaxSize().background(colors.panel)) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .statusBarsPadding(),
-            ) {
-                when (selectedTab) {
-                    LunaTab.HOME -> HomeScreen(
-                        uiState = uiState,
-                        onOpenAddUrl = { showAddUrlDialog = true },
-                        onOpenSniffer = {
-                            if (FlavorCapabilities.supportsSocialCapture) {
-                                showSnifferDialog = true
-                            } else {
-                                showAddUrlDialog = true
-                            }
+        LunaAmbientBackground {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .statusBarsPadding(),
+                ) {
+                    DynamicIslandBar(
+                        item = uiState.primaryActiveItem,
+                        visible = dynamicIslandEnabled && selectedTab != LunaTab.DOWNLOADS,
+                        expanded = islandExpanded,
+                        onToggleExpand = { islandExpanded = !islandExpanded },
+                        onTogglePause = ::toggleItemPause,
+                        onOpenDetail = { id ->
+                            islandExpanded = false
+                            selectedDetailId = id
+                            selectedTab = LunaTab.DOWNLOADS
                         },
-                        onOpenSettings = { selectedTab = LunaTab.SETTINGS },
-                        onOpenLiveQueue = { selectedTab = LunaTab.LIVE },
-                        onOpenFiles = { selectedTab = LunaTab.FILES },
-                        onTogglePauseAll = ::togglePauseAll,
-                        onTogglePrimaryPause = ::toggleItemPause,
                     )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
+                        if (browserMounted || selectedTab == LunaTab.BROWSER) {
+                            InAppBrowserScreen(
+                                photoFormat = uiState.photoFormat,
+                                onSelectPhotoFormat = { format ->
+                                    if (appContainer == null) stateHolder.setPhotoFormat(format)
+                                    else appContainer.setPhotoFormat(format)
+                                },
+                                onExtractPublicUrl = { publicUrl ->
+                                    startUrlDownload(publicUrl)
+                                },
+                                onInspectPostUrl = appContainer?.let { container ->
+                                    { url -> container.socialExtractor.extract(url) }
+                                },
+                                onBackOrClose = { selectedTab = LunaTab.DOWNLOADS },
+                                onDownloadDetected = ::enqueueFromSniffer,
+                                onOpenQueue = { selectedTab = LunaTab.DOWNLOADS },
+                                isActiveTab = selectedTab == LunaTab.BROWSER,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(if (selectedTab == LunaTab.BROWSER) 1f else -1f)
+                                    .alpha(if (selectedTab == LunaTab.BROWSER) 1f else 0f),
+                            )
+                        }
 
-                    LunaTab.LIVE -> LiveQueueScreen(
-                        uiState = uiState,
-                        onSelectFilter = { filter ->
-                            if (appContainer == null) stateHolder.setFilter(filter) else liveFilter = filter
-                        },
-                        onToggleItemPause = ::toggleItemPause,
-                        onToggleSpeedLimit = ::toggleSpeedLimit,
-                        onTogglePauseAll = ::togglePauseAll,
-                        onOpenAddUrl = { showAddUrlDialog = true },
-                        onOpenCompletedItem = ::openDownloadedItem,
-                        onClearCompleted = ::clearCompleted,
-                    )
+                        if (selectedTab != LunaTab.BROWSER) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(2f),
+                            ) {
+                                when (selectedTab) {
+                                    LunaTab.DOWNLOADS -> DownloadsScreen(
+                                        uiState = uiState,
+                                        currentIcon = currentIcon,
+                                        customLogo = customLogo,
+                                        selectedDetailId = selectedDetailId,
+                                        onSelectDetail = { selectedDetailId = it },
+                                        onSelectFilter = { filter ->
+                                            if (appContainer == null) stateHolder.setFilter(filter) else liveFilter = filter
+                                        },
+                                        onToggleItemPause = ::toggleItemPause,
+                                        onRemoveItem = ::removeDownloadItem,
+                                        onOpenAddUrl = { showAddUrlDialog = true },
+                                        onOpenCompletedItem = ::openDownloadedItem,
+                                    )
 
-                    LunaTab.FILES -> FilesScreen(
-                        uiState = uiState,
-                        onOpenItem = ::openDownloadedItem,
-                        onOpenAddUrl = { showAddUrlDialog = true },
-                    )
+                                    LunaTab.LIBRARY -> FilesScreen(
+                                        uiState = uiState,
+                                        onOpenItem = ::openDownloadedItem,
+                                        onShareItem = ::shareDownloadedItem,
+                                        onRemoveItem = ::removeDownloadItem,
+                                        onOpenAddUrl = { showAddUrlDialog = true },
+                                    )
 
-                    LunaTab.SETTINGS -> SettingsScreen(
-                        uiState = uiState,
-                        hasNotificationPermission = hasNotificationPermission,
-                        onRequestNotificationPermission = ::requestNotificationPermission,
-                        onSelectPhotoFormat = { format ->
-                            if (appContainer == null) stateHolder.setPhotoFormat(format)
-                            else appContainer.setPhotoFormat(format)
-                        },
-                        folders = folderSettings,
-                        onChangeFolders = { appContainer?.setFolderSettings(it) },
-                        currentIcon = currentIcon,
-                        customLogo = customLogo,
-                        iconNeedsRestart = iconNeedsRestart,
-                        onSelectIcon = { icon ->
-                            if (AppIconSwitcher.apply(context, icon)) {
-                                currentIcon = icon
-                                iconNeedsRestart = true
-                            } else {
-                                showInfo("Couldn't change the icon")
-                            }
-                        },
-                        onPickPhoto = {
-                            if (customLogo != null) showPhotoOptions = true
-                            else photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        onRestart = {
-                            context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
-                                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                                context.startActivity(launch)
-                            }
-                            (context as? Activity)?.finishAffinity()
-                        },
-                        signedInPlatforms = signedInPlatforms,
-                        onSignIn = { loginPlatformId = it.id },
-                        onSignOut = {
-                            appContainer?.signOut(it)
-                            showInfo("Signed out of ${it.label}")
-                        },
-                        engineSupported = appContainer?.advancedEngine?.isSupported == true,
-                        engineEnabled = engineEnabled,
-                        engineVersion = engineVersion,
-                        engineUpdateStatus = engineUpdateStatus,
-                        engineUpdating = engineUpdating,
-                        onToggleEngine = {
-                            appContainer?.let { it.advancedEngineEnabled.value = !it.advancedEngineEnabled.value }
-                        },
-                        onUpdateEngine = {
-                            val engine = appContainer?.advancedEngine
-                            if (engine != null && !engineUpdating) {
-                                engineUpdating = true
-                                scope.launch {
-                                    engineUpdateStatus = engine.updateEngine().fold({ it }, { "Update failed" })
-                                    engineVersion = engine.versionLabel()
-                                    engineUpdating = false
+                                    LunaTab.SETTINGS -> SettingsScreen(
+                                        uiState = uiState,
+                                        hasNotificationPermission = hasNotificationPermission,
+                                        onRequestNotificationPermission = ::requestNotificationPermission,
+                                        onSelectPhotoFormat = { format ->
+                                            if (appContainer == null) stateHolder.setPhotoFormat(format)
+                                            else appContainer.setPhotoFormat(format)
+                                        },
+                                        folders = folderSettings,
+                                        onChangeFolders = { appContainer?.setFolderSettings(it) },
+                                        currentIcon = currentIcon,
+                                        customLogo = customLogo,
+                                        iconNeedsRestart = iconNeedsRestart,
+                                        onSelectIcon = { icon ->
+                                            if (AppIconSwitcher.apply(context, icon)) {
+                                                currentIcon = icon
+                                                iconNeedsRestart = true
+                                            } else {
+                                                showInfo("Couldn't change the icon")
+                                            }
+                                        },
+                                        onPickPhoto = {
+                                            if (customLogo != null) showPhotoOptions = true
+                                            else photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                        onRestart = {
+                                            val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                                            if (launch != null) {
+                                                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                                context.startActivity(launch)
+                                                (context as? Activity)?.finishAffinity()
+                                            } else {
+                                                showInfo("Couldn't resolve launch intent")
+                                            }
+                                        },
+                                        signedInPlatforms = signedInPlatforms,
+                                        onSignIn = { loginPlatformId = it.id },
+                                        onSignOut = {
+                                            appContainer?.signOut(it)
+                                            showInfo("Signed out of ${it.label}")
+                                        },
+                                        engineSupported = appContainer?.advancedEngine?.isSupported == true,
+                                        engineEnabled = engineEnabled,
+                                        engineVersion = engineVersion,
+                                        engineUpdateStatus = engineUpdateStatus,
+                                        engineUpdating = engineUpdating,
+                                        onToggleEngine = {
+                                            appContainer?.let { it.advancedEngineEnabled.value = !it.advancedEngineEnabled.value }
+                                        },
+                                        onUpdateEngine = {
+                                            val engine = appContainer?.advancedEngine
+                                            if (engine != null && !engineUpdating) {
+                                                engineUpdating = true
+                                                scope.launch {
+                                                    engineUpdateStatus = engine.updateEngine().fold({ it }, { "Update failed" })
+                                                    engineVersion = engine.versionLabel()
+                                                    engineUpdating = false
+                                                }
+                                            }
+                                        },
+                                        dynamicIslandEnabled = dynamicIslandEnabled,
+                                        onToggleDynamicIsland = {
+                                            dynamicIslandEnabled = !dynamicIslandEnabled
+                                            if (!dynamicIslandEnabled) islandExpanded = false
+                                        },
+                                        onToggleWifiOnly = {
+                                            if (appContainer == null) stateHolder.toggleWifiOnly()
+                                            else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
+                                        },
+                                        onToggleBackgroundClipboard = {
+                                            if (appContainer == null) stateHolder.toggleBackgroundClipboard()
+                                            else appContainer.backgroundClipboardMonitor.value = !appContainer.backgroundClipboardMonitor.value
+                                        },
+                                    )
+
+                                    LunaTab.BROWSER -> Unit
                                 }
                             }
-                        },
-                        onToggleWifiOnly = {
-                            if (appContainer == null) stateHolder.toggleWifiOnly()
-                            else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
-                        },
-                        onToggleBackgroundClipboard = {
-                            if (appContainer == null) stateHolder.toggleBackgroundClipboard()
-                            else appContainer.backgroundClipboardMonitor.value = !appContainer.backgroundClipboardMonitor.value
-                        },
-                    )
+                        }
+
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.align(Alignment.BottomCenter).zIndex(5f),
+                        )
+                    }
                 }
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                LunaBottomNav(
+                    selectedTab = selectedTab,
+                    activeCount = uiState.activeCount,
+                    onSelectTab = { selectedTab = it },
                 )
             }
-            LunaBottomNav(
-                selectedTab = selectedTab,
-                activeCount = uiState.activeCount,
-                onSelectTab = { selectedTab = it },
-            )
         }
     }
 
@@ -626,29 +721,6 @@ fun LunaApp(
         )
     }
 
-    if (showSnifferDialog) {
-        WebViewSnifferDialog(
-            photoFormat = uiState.photoFormat,
-            onSelectPhotoFormat = { format ->
-                if (appContainer == null) stateHolder.setPhotoFormat(format)
-                else appContainer.setPhotoFormat(format)
-            },
-            onExtractPublicUrl = { publicUrl ->
-                showSnifferDialog = false
-                startUrlDownload(publicUrl)
-            },
-            onInspectPostUrl = appContainer?.let { container ->
-                { url -> container.socialExtractor.extract(url) }
-            },
-            onDismiss = { showSnifferDialog = false },
-            onDownloadDetected = ::enqueueFromSniffer,
-            onOpenQueue = {
-                showSnifferDialog = false
-                selectedTab = LunaTab.LIVE
-            },
-        )
-    }
-
     if (pendingPickerMedia.isNotEmpty()) {
         PostMediaPickerDialog(
             items = pendingPickerMedia,
@@ -658,7 +730,7 @@ fun LunaApp(
                     DownloadForegroundService.enqueue(context, media.url, media.fileName, media.source)
                 }
                 pendingPickerMedia = emptyList()
-                selectedTab = LunaTab.LIVE
+                selectedTab = LunaTab.DOWNLOADS
             },
         )
     }
