@@ -242,6 +242,30 @@ fun LunaApp(
         }
     }
 
+    val deviceFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        if (uris.size == 1) {
+            val uri = uris.first()
+            val mime = context.contentResolver.getType(uri) ?: "*/*"
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }.onFailure { showInfo("Selected 1 file") }
+        } else {
+            runCatching {
+                val share = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "*/*"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(share, "Share ${uris.size} selected files"))
+            }.onFailure { showInfo("Selected ${uris.size} files") }
+        }
+    }
+
     fun openDownloadedItem(item: DownloadItem) {
         val contentUri = item.contentUri
         val file = if (contentUri == null) {
@@ -324,6 +348,54 @@ fun LunaApp(
             DownloadForegroundService.cancel(context, id)
         }
         if (selectedDetailId == id) selectedDetailId = null
+    }
+
+    fun shareMultipleItems(items: List<DownloadItem>) {
+        if (items.size == 1) {
+            shareDownloadedItem(items.first())
+            return
+        }
+        val uris = ArrayList<Uri>()
+        items.forEach { item ->
+            val u = item.contentUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                ?: item.localFilePath?.let(::File)?.takeIf { it.exists() }?.let {
+                    runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }.getOrNull()
+                }
+            if (u != null) uris.add(u)
+        }
+        if (uris.isEmpty()) {
+            showInfo("Selected files are not available on disk")
+            return
+        }
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share ${uris.size} files"))
+        }.onFailure { showInfo("Couldn't share selected files") }
+    }
+
+    fun deleteLibraryItems(items: List<DownloadItem>, deleteFromStorage: Boolean) {
+        if (deleteFromStorage) {
+            items.forEach { item ->
+                item.contentUri?.let { uriStr ->
+                    runCatching { context.contentResolver.delete(Uri.parse(uriStr), null, null) }
+                }
+                item.localFilePath?.let { path ->
+                    runCatching { File(path).takeIf { it.exists() }?.delete() }
+                }
+            }
+        }
+        items.forEach { removeDownloadItem(it.id) }
+        showInfo(if (deleteFromStorage) "Deleted ${items.size} file(s)" else "Removed ${items.size} item(s) from history")
+    }
+
+    fun clearLibraryHistory(deleteFromStorage: Boolean) {
+        val completed = uiState.completedItems
+        if (completed.isEmpty()) return
+        deleteLibraryItems(completed, deleteFromStorage)
     }
 
     fun startUrlDownload(url: String) {
@@ -513,7 +585,11 @@ fun LunaApp(
                                         uiState = uiState,
                                         onOpenItem = ::openDownloadedItem,
                                         onShareItem = ::shareDownloadedItem,
+                                        onShareItems = ::shareMultipleItems,
                                         onRemoveItem = ::removeDownloadItem,
+                                        onDeleteItems = ::deleteLibraryItems,
+                                        onClearHistory = ::clearLibraryHistory,
+                                        onPickDeviceFiles = { deviceFilePicker.launch(arrayOf("*/*")) },
                                         onOpenAddUrl = { showAddUrlDialog = true },
                                     )
 

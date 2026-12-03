@@ -241,13 +241,13 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
-                        text = "Notification permission",
+                        text = "Live notification permission",
                         style = LunaTypography.CardTitle,
                         color = colors.text,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Needed for progress and completion alerts",
+                        text = "Needed for real-time progress, speed, ETA and Live Updates on large files",
                         style = LunaTypography.Meta,
                         color = colors.muted,
                     )

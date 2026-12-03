@@ -305,9 +305,11 @@ class DownloadForegroundService : Service() {
         val extracting = pendingExtractions.get() > 0 && snapshot.activeCount == 0
         val activeItems = snapshot.items.filter { it.status == EngineStatus.DOWNLOADING }
         val isPausedOnly = !extracting && snapshot.activeCount == 0 && snapshot.pausedCount > 0
+        val singleActive = activeItems.singleOrNull()
         val title = when {
             extracting -> "Luna · Extracting public media..."
             isPausedOnly -> "Luna · ${snapshot.pausedCount} paused downloads"
+            singleActive != null -> singleActive.fileName.ifBlank { "Downloading file" }
             else -> "${snapshot.activeCount} downloading · ${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s"
         }
         val sizedActive = activeItems.filter { it.totalBytes > 0L }
@@ -323,24 +325,60 @@ class DownloadForegroundService : Service() {
             externalProgress != null -> (externalProgress * 100).roundToInt()
             else -> 0
         }
+        val etaShort = when {
+            hasByteProgress && snapshot.totalSpeedBytesPerSec > 0L && total > downloaded -> {
+                val secs = (total - downloaded) / snapshot.totalSpeedBytesPerSec
+                when {
+                    secs < 60L -> "${secs}s"
+                    secs < 3600L -> "${secs / 60L}m"
+                    else -> "${secs / 3600L}h"
+                }
+            }
+            singleActive != null && singleActive.externalEtaSeconds > 0L -> {
+                val secs = singleActive.externalEtaSeconds
+                if (secs < 60L) "${secs}s" else "${secs / 60L}m"
+            }
+            else -> null
+        }
         val text = when {
             extracting -> "Getting media without signing in..."
             isPausedOnly -> "Tap Resume all"
-            hasByteProgress -> String.format(
-                java.util.Locale.US,
-                "%.1f / %.1f MB · %s MB/s",
-                downloaded / (1024.0 * 1024.0),
-                total / (1024.0 * 1024.0),
-                formatSpeedMb(snapshot.totalSpeedBytesPerSec),
-            )
-            else -> "${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s"
+            hasByteProgress -> buildString {
+                append(
+                    String.format(
+                        java.util.Locale.US,
+                        "%s / %s · %s MB/s",
+                        com.luna.android.ui.model.formatBytes(downloaded),
+                        com.luna.android.ui.model.formatBytes(total),
+                        formatSpeedMb(snapshot.totalSpeedBytesPerSec),
+                    ),
+                )
+                if (etaShort != null) append(" · $etaShort left")
+            }
+            else -> buildString {
+                if (hasDeterminate) append("$percent% · ")
+                append("${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s")
+                if (etaShort != null) append(" · $etaShort left")
+            }
         }
+
+        val publicFallback = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(if (isPausedOnly) "Luna · Paused" else "Luna · Downloading ${snapshot.activeCount.coerceAtLeast(1)} file(s)")
+            .setContentText(if (hasDeterminate) "$percent% complete" else "Unlock to view transfer details")
+            .setProgress(if (hasDeterminate) 100 else 0, percent, !hasDeterminate && (snapshot.activeCount > 0 || extracting))
+            .build()
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openAppIntent())
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicFallback)
             .setProgress(if (hasDeterminate) 100 else 0, percent, !hasDeterminate && (snapshot.activeCount > 0 || extracting))
             .setOnlyAlertOnce(true)
             .setOngoing(true)
@@ -352,11 +390,17 @@ class DownloadForegroundService : Service() {
         }
         builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel all", notificationAction(ACTION_CANCEL_ALL, 2))
         // Android 16 live-update chip; keys are set by string so compileSdk 35 works. Ignored on older versions.
+        val criticalText = when {
+            isPausedOnly -> "Paused"
+            hasDeterminate && etaShort != null -> "$percent% · $etaShort"
+            hasDeterminate -> "$percent%"
+            else -> "${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s"
+        }
         runCatching {
             builder.addExtras(
                 Bundle().apply {
                     putBoolean("android.requestPromotedOngoing", true)
-                    putString("android.shortCriticalText", if (hasDeterminate) "$percent%" else "${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s")
+                    putString("android.shortCriticalText", criticalText)
                 },
             )
         }

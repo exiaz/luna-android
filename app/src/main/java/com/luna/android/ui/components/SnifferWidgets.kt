@@ -41,14 +41,13 @@ internal fun SnifferIconButton(
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val colors = LunaTheme.colors
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(36.dp)
-            .clip(LunaShapes.Inner)
-            .background(colors.tile)
-            .border(1.dp, colors.line, LunaShapes.Inner)
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(Color(0x14FFFFFF))
+            .border(1.dp, Color(0x22FFFFFF), CircleShape)
             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
         content = { content() },

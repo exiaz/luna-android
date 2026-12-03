@@ -359,13 +359,13 @@ fun InAppBrowserScreen(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
-                        .clip(LunaShapes.Control)
-                        .background(colors.card)
-                        .border(1.dp, colors.line, LunaShapes.Control)
-                        .padding(horizontal = 12.dp),
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0x14FFFFFF))
+                        .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(22.dp))
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
@@ -377,7 +377,7 @@ fun InAppBrowserScreen(
                         value = urlInput,
                         onValueChange = { urlInput = it },
                         singleLine = true,
-                        textStyle = LunaTypography.Meta.copy(color = colors.text, fontSize = 12.sp),
+                        textStyle = LunaTypography.Meta.copy(color = colors.text, fontSize = 13.sp),
                         cursorBrush = SolidColor(colors.accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { navigateTo(urlInput) }),
@@ -410,6 +410,13 @@ fun InAppBrowserScreen(
                     }
                 }
             }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.rule),
+            )
 
                     if (isLoading && loadProgress in 1..99) {
                         LinearProgressIndicator(

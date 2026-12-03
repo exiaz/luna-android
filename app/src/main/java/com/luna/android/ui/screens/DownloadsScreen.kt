@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -27,6 +28,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.luna.android.ui.components.LocalMediaThumbnail
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -40,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -109,6 +115,7 @@ fun DownloadsScreen(
     }
 
     val colors = LunaTheme.colors
+    var isGridView by rememberSaveable { mutableStateOf(true) }
     val displayFilters = remember { listOf(QueueFilter.ALL, QueueFilter.ACTIVE, QueueFilter.QUEUED) }
     val activeFilter = if (uiState.selectedFilter in displayFilters) uiState.selectedFilter else QueueFilter.ALL
     val filteredItems = remember(uiState.items, activeFilter) {
@@ -156,21 +163,30 @@ fun DownloadsScreen(
                             )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x18FFFFFF))
-                            .border(1.dp, colors.line, CircleShape)
-                            .clickable(role = Role.Button, onClick = onOpenAddUrl),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add link",
-                            tint = colors.text,
-                            modifier = Modifier.size(22.dp),
+                        ViewModeToggle(
+                            isGrid = isGridView,
+                            onChange = { isGridView = it },
                         )
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x18FFFFFF))
+                                .border(1.dp, colors.line, CircleShape)
+                                .clickable(role = Role.Button, onClick = onOpenAddUrl),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add link",
+                                tint = colors.text,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
 
@@ -200,11 +216,19 @@ fun DownloadsScreen(
                     onCta = onOpenAddUrl,
                 )
             }
-        } else {
+        } else if (isGridView) {
             items(filteredItems, key = { it.id }) { item ->
                 DownloadGridCard(
                     item = item,
                     onClick = { onSelectDetail(item.id) },
+                )
+            }
+        } else {
+            items(filteredItems, key = { it.id }, span = { GridItemSpan(2) }) { item ->
+                DownloadListRow(
+                    item = item,
+                    onClick = { onSelectDetail(item.id) },
+                    onTogglePause = { onToggleItemPause(item.id) },
                 )
             }
         }
@@ -254,6 +278,58 @@ private fun LunaHeaderOrb(
 }
 
 @Composable
+private fun ViewModeToggle(
+    isGrid: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    val colors = LunaTheme.colors
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(26.dp))
+            .background(Color(0x14FFFFFF))
+            .border(1.dp, colors.line, RoundedCornerShape(26.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(if (isGrid) colors.accent else Color.Transparent)
+                .clickable(role = Role.Tab) { onChange(true) },
+            contentAlignment = Alignment.Center,
+        ) {
+            // Simple 2x2 grid glyph
+            Canvas(modifier = Modifier.size(16.dp)) {
+                val c = if (isGrid) colors.onAccent else colors.text
+                val s = size.width * 0.4f
+                val gap = size.width * 0.2f
+                drawRoundRect(c, Offset(0f, 0f), Size(s, s), CornerRadius(3f, 3f))
+                drawRoundRect(c, Offset(s + gap, 0f), Size(s, s), CornerRadius(3f, 3f))
+                drawRoundRect(c, Offset(0f, s + gap), Size(s, s), CornerRadius(3f, 3f))
+                drawRoundRect(c, Offset(s + gap, s + gap), Size(s, s), CornerRadius(3f, 3f))
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(if (!isGrid) colors.accent else Color.Transparent)
+                .clickable(role = Role.Tab) { onChange(false) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Menu,
+                contentDescription = "List view",
+                tint = if (!isGrid) colors.onAccent else colors.text,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun DownloadGridCard(
     item: DownloadItem,
     onClick: () -> Unit,
@@ -275,65 +351,194 @@ private fun DownloadGridCard(
         DownloadStatus.FAILED -> "Failed"
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 138.dp)
+            .heightIn(min = 148.dp)
             .clip(LunaShapes.Card)
             .background(bgBrush)
             .border(1.dp, if (isActive) Color(0x38FFFFFF) else colors.line, LunaShapes.Card)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(13.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+            .clickable(role = Role.Button, onClick = onClick),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (!isActive) {
+            LocalMediaThumbnail(
+                item = item,
+                modifier = Modifier.matchParentSize(),
+            )
             Box(
                 modifier = Modifier
-                    .clip(LunaShapes.Chip)
-                    .border(1.dp, Color(0x60FFFFFF), LunaShapes.Chip)
-                    .padding(horizontal = 9.dp, vertical = 2.dp),
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0x380E0F13), Color(0xAA0E0F13), Color(0xEB0C0D11)),
+                        ),
+                    ),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 148.dp)
+                .padding(13.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                Box(
+                    modifier = Modifier
+                        .clip(LunaShapes.Chip)
+                        .background(Color(0x55000000))
+                        .border(1.dp, Color(0x60FFFFFF), LunaShapes.Chip)
+                        .padding(horizontal = 9.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = extLabel,
+                        style = LunaTypography.Chip.copy(fontSize = 12.sp),
+                        color = colors.text,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x45000000))
+                        .border(1.dp, Color(0x48FFFFFF), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("↗", fontSize = 13.sp, color = colors.text)
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = item.name,
+                    style = LunaTypography.CardTitle.copy(fontSize = 14.sp, lineHeight = 18.sp),
+                    color = colors.text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = statusText,
+                    style = if (isActive) {
+                        LunaTypography.HeroSpeed.copy(fontSize = 22.sp, lineHeight = 26.sp)
+                    } else {
+                        LunaTypography.Meta.copy(fontSize = 12.sp)
+                    },
+                    color = if (isActive) colors.text else colors.muted,
+                )
+                if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.PAUSED) {
+                    Spacer(Modifier.height(2.dp))
+                    LunaProgressBar(progress = item.progress, height = 4.dp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadListRow(
+    item: DownloadItem,
+    onClick: () -> Unit,
+    onTogglePause: () -> Unit,
+) {
+    val colors = LunaTheme.colors
+    val isActive = item.status == DownloadStatus.DOWNLOADING
+    val isPaused = item.status == DownloadStatus.PAUSED
+    val pct = (item.progress * 100f).roundToInt().coerceIn(0, 100)
+    val extLabel = item.name.substringAfterLast('.', "").uppercase().takeIf { it.length in 2..4 }
+        ?: item.category.name
+    val bgBrush = if (isActive) {
+        Brush.linearGradient(listOf(colors.cobaltStart, colors.cobaltEnd))
+    } else {
+        Brush.linearGradient(listOf(Color(0x1CFFFFFF), Color(0x0CFFFFFF)))
+    }
+    val subText = when (item.status) {
+        DownloadStatus.DOWNLOADING -> "$extLabel · $pct% · ${formatSpeedMb(item.speedBytesPerSec)} MB/s"
+        DownloadStatus.PAUSED -> "$extLabel · Paused · $pct%"
+        DownloadStatus.COMPLETED -> "$extLabel · Done · ${formatBytes(item.totalBytes)}"
+        DownloadStatus.FAILED -> "$extLabel · Failed"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(bgBrush)
+            .border(1.dp, if (isActive) Color(0x38FFFFFF) else colors.line, RoundedCornerShape(18.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        LocalMediaThumbnail(
+            item = item,
+            modifier = Modifier
+                .size(54.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.tile)
+                .border(1.dp, colors.line, RoundedCornerShape(12.dp)),
+        ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = extLabel,
-                    style = LunaTypography.Chip.copy(fontSize = 12.sp),
-                    color = colors.text,
+                    style = LunaTypography.Chip.copy(fontSize = 11.sp),
+                    color = colors.muted,
                 )
             }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = item.name,
+                style = LunaTypography.CardTitle.copy(fontSize = 14.sp),
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subText,
+                style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                color = if (isActive) Color(0xFFEEF2FF) else colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isActive || isPaused) {
+                LunaProgressBar(progress = item.progress, height = 4.dp)
+            }
+        }
+
+        if (isActive || isPaused) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(colors.accent)
+                    .clickable(role = Role.Button, onClick = onTogglePause),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isPaused) Icons.Rounded.PlayArrow else LunaIcons.Pause,
+                    contentDescription = if (isPaused) "Resume" else "Pause",
+                    tint = colors.onAccent,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
                     .clip(CircleShape)
                     .border(1.dp, Color(0x48FFFFFF), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("↗", fontSize = 13.sp, color = colors.text)
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = item.name,
-                style = LunaTypography.CardTitle.copy(fontSize = 14.sp, lineHeight = 18.sp),
-                color = colors.text,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = statusText,
-                style = if (isActive) {
-                    LunaTypography.HeroSpeed.copy(fontSize = 22.sp, lineHeight = 26.sp)
-                } else {
-                    LunaTypography.Meta.copy(fontSize = 12.sp)
-                },
-                color = if (isActive) colors.text else colors.muted,
-            )
-            if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.PAUSED) {
-                Spacer(Modifier.height(2.dp))
-                LunaProgressBar(progress = item.progress, height = 4.dp)
             }
         }
     }

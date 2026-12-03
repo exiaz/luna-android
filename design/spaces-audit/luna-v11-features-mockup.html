@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Luna v1.1 — UI Feature Additions Mockup</title>
+<style>
+  html,body{margin:0;padding:0;background:#16171a;color:#faf9f5;font-family:"DM Sans",Inter,system-ui,-apple-system,sans-serif}
+  #luna-v11{
+    --lime:#d3f569;
+    --lime-ink:#141c0b;
+    --blue-a:#3b52d4;
+    --blue-b:#2d40b0;
+    --ink:#faf9f5;
+    --muted:#d0d4d9;
+    --glass-bg:linear-gradient(155deg,rgba(255,255,255,.11),rgba(255,255,255,.04));
+    --glass-border:1px solid rgba(255,255,255,.15);
+    --glass-rim:inset 0 1px 0 rgba(255,255,255,.16);
+    font:15px/1.4 "DM Sans",Inter,system-ui,-apple-system,sans-serif;
+    color:var(--ink);
+    container-type:inline-size;
+    container-name:board;
+    background:radial-gradient(ellipse at 80% 18%,#3f443b,transparent 55%),linear-gradient(135deg,#2d2f34,#1c1d21);
+    min-height:100dvh;
+    box-sizing:border-box;
+  }
+  #luna-v11 *{box-sizing:border-box}
+  #luna-v11 .pair{display:flex;align-items:flex-start;justify-content:center;gap:20px;max-width:880px;margin:0 auto;padding:20px 12px}
+  #luna-v11 .device{
+    width:min(100%,372px);
+    min-width:0;
+    height:min(768px,calc(100dvh - 24px));
+    min-height:610px;
+    padding:12px 14px 12px;
+    display:flex;
+    flex-direction:column;
+    border:4px solid #101112;
+    outline:1px solid rgba(255,255,255,.22);
+    border-radius:36px;
+    container-type:inline-size;
+    container-name:phone;
+    background:
+      radial-gradient(ellipse at 55% -6%,rgba(110,126,64,.42),transparent 42%),
+      radial-gradient(ellipse at 4% 94%,rgba(34,79,56,.45),transparent 48%),
+      radial-gradient(ellipse at 100% 60%,rgba(52,54,102,.48),transparent 50%),
+      #1d1e22;
+    box-shadow:0 16px 38px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.12);
+    position:relative;
+    overflow:hidden;
+  }
+  #luna-v11 .detail{
+    margin-top:32px;
+    background:
+      radial-gradient(ellipse at 12% 96%,rgba(36,68,50,.45),transparent 48%),
+      radial-gradient(ellipse at 92% 82%,rgba(66,44,54,.44),transparent 50%),
+      #1f2024;
+  }
+  #luna-v11 .screen-body{
+    flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;
+    padding:2px 2px 14px;position:relative;
+    scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent;
+  }
+  #luna-v11 .screen-body.browser-mode{padding:0;display:flex;flex-direction:column;overflow:hidden}
+  #luna-v11 .topline{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:0 6px;margin-bottom:8px;color:var(--ink);flex-shrink:0}
+
+  /* Status Bar Live Chip */
+  #luna-v11 .live-chip{
+    display:inline-flex;align-items:center;gap:6px;
+    background:var(--lime);color:var(--lime-ink);
+    border-radius:14px;padding:2px 9px;font-size:11px;font-weight:700;
+    white-space:nowrap;
+  }
+
+  #luna-v11 header,#luna-v11 .identity,#luna-v11 .spread{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  #luna-v11 h2,#luna-v11 h3,#luna-v11 p{color:inherit;margin:0}
+  #luna-v11 h2{font-size:clamp(25px,8cqw,30px);font-weight:600;letter-spacing:-.8px;line-height:1.1;margin:10px 0}
+  #luna-v11 h3{font-size:18px;font-weight:560;letter-spacing:-.3px}
+  #luna-v11 button,#luna-v11 input{font:inherit;color:inherit}
+  #luna-v11 button{
+    border:0;cursor:pointer;background:rgba(255,255,255,.1);
+    border-radius:24px;padding:10px 14px;min-height:48px;
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    transition:background-color .15s ease,transform .12s ease;
+  }
+  #luna-v11 button:active{transform:scale(.98)}
+  #luna-v11 button:focus-visible,#luna-v11 input:focus-visible{outline:3px solid #ffdf98;outline-offset:2px}
+  #luna-v11 [disabled]{opacity:.45;cursor:not-allowed;transform:none}
+  #luna-v11 .icon-btn{width:48px;height:48px;min-width:48px;min-height:48px;padding:0;border-radius:50%;flex:0 0 48px;border:var(--glass-border);box-shadow:var(--glass-rim);background:rgba(255,255,255,.08)}
+  #luna-v11 .orb{width:42px;height:42px;min-width:42px;aspect-ratio:1/1;display:grid;place-items:center;border-radius:50%;background:radial-gradient(circle at 34% 25%,#c5d3be,#7f93a3 45%,#434665 75%);font:24px Georgia;color:#eadcff;flex:0 0 42px;box-shadow:var(--glass-rim)}
+  #luna-v11 .orb-xs{width:26px;height:26px;min-width:26px;min-height:26px;flex:0 0 26px;font-size:15px}
+  #luna-v11 small,.muted{font-size:12px;color:var(--muted);display:block}
+  #luna-v11 .tabs{display:flex;background:rgba(255,255,255,.08);border:var(--glass-border);padding:4px;border-radius:28px;gap:4px}
+  #luna-v11 .tabs button{flex:1;font-size:13px;font-weight:500;min-height:48px;padding:8px 10px;background:rgba(21,21,25,.6)}
+  #luna-v11 .tabs.tabs-sm{padding:3px;border-radius:22px;gap:3px}
+  #luna-v11 .tabs.tabs-sm button{min-height:36px;padding:6px 10px;font-size:12px;border-radius:18px}
+  #luna-v11 .on{background:var(--lime)!important;color:var(--lime-ink)!important;font-weight:600}
+
+  /* View Toggle (Grid / List) */
+  #luna-v11 .view-toggle{display:inline-flex;background:rgba(255,255,255,.08);border:var(--glass-border);border-radius:26px;padding:3px;gap:2px}
+  #luna-v11 .view-toggle button{width:42px;height:42px;min-height:42px;padding:0;border-radius:50%;background:transparent}
+  #luna-v11 .view-toggle button.on{background:var(--lime);color:var(--lime-ink)}
+
+  /* Downloads Grid with Thumbnails */
+  #luna-v11 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+  #luna-v11 .card{
+    position:relative;overflow:hidden;border-radius:22px;
+    background:var(--glass-bg);border:var(--glass-border);box-shadow:var(--glass-rim);
+    padding:12px;min-height:148px;
+    display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;
+    text-align:left;gap:8px;overflow-wrap:anywhere;
+  }
+  #luna-v11 .card.has-thumb{background:#18191e}
+  #luna-v11 .card-thumb{position:absolute;inset:0;z-index:0}
+  #luna-v11 .card-scrim{position:absolute;inset:0;z-index:1;background:linear-gradient(180deg,rgba(14,15,19,.25) 0%,rgba(14,15,19,.72) 52%,rgba(12,13,17,.94) 100%)}
+  #luna-v11 .card-content{position:relative;z-index:2;display:flex;flex-direction:column;justify-content:space-between;height:100%;flex:1;gap:10px}
+  #luna-v11 .blue{background:linear-gradient(135deg,var(--blue-a),var(--blue-b));border:1px solid rgba(255,255,255,.22)}
+  #luna-v11 .tag{font-size:11px;font-weight:700;border:1px solid rgba(255,255,255,.38);background:rgba(0,0,0,.35);border-radius:14px;padding:2px 8px}
+  #luna-v11 .arrow-badge{width:28px;height:28px;border-radius:50%;border:1px solid rgba(255,255,255,.32);background:rgba(0,0,0,.3);display:grid;place-items:center;flex:0 0 28px}
+  #luna-v11 .clamp-2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:600;font-size:13px;line-height:1.25}
+  #luna-v11 .mini-track{display:block;width:100%;height:4px;background:rgba(255,255,255,.28);border-radius:6px;overflow:hidden;margin-top:4px}
+  #luna-v11 .mini-track>i{display:block;height:100%;background:var(--lime);border-radius:6px}
+
+  /* Downloads List View with 56px Thumbnails */
+  #luna-v11 .list-col{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+  #luna-v11 .list-row{
+    display:flex;align-items:center;gap:10px;width:100%;
+    padding:10px;border-radius:18px;text-align:left;
+    background:var(--glass-bg);border:var(--glass-border);box-shadow:var(--glass-rim);
+  }
+  #luna-v11 .list-row.blue{background:linear-gradient(135deg,var(--blue-a),var(--blue-b))}
+  #luna-v11 .thumb-56{width:54px;height:54px;border-radius:12px;flex:0 0 54px;overflow:hidden;border:1px solid rgba(255,255,255,.18);position:relative}
+
+  /* Synthetic Photo/Video Thumbs */
+  #luna-v11 .t-1{background:radial-gradient(circle at 72% 22%,#fff1b4 0 12%,transparent 13%),linear-gradient(148deg,transparent 48%,#728e88 48% 56%,#2e4f44 56%),linear-gradient(42deg,#42575b 42%,#dfbba2 42%,#8f98ab)}
+  #luna-v11 .t-2{background:radial-gradient(circle at 28% 28%,#c7d2fe 0 14%,transparent 15%),linear-gradient(160deg,#1e293b,#3b52d4 55%,#1e1b4b)}
+  #luna-v11 .t-3{background:radial-gradient(circle at 60% 35%,#bbf7d0 0 12%,transparent 13%),linear-gradient(135deg,#1f2937,#0f766e 60%,#134e4a)}
+  #luna-v11 .t-4{background:radial-gradient(circle at 75% 30%,#fde68a 0 12%,transparent 13%),linear-gradient(135deg,#312e81,#be185d 65%,#4c1d95)}
+
+  /* Browser UI Fix (Clean Uniform Circular Controls + Aligned Pill + Crisp Divider) */
+  #luna-v11 .browser-chrome{
+    display:flex;align-items:center;gap:6px;
+    padding:4px 0 10px;
+    border-bottom:1px solid rgba(255,255,255,.14);
+    flex-shrink:0;
+  }
+  #luna-v11 .browser-chrome .icon-btn{width:44px;height:44px;min-width:44px;min-height:44px;flex:0 0 44px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12)}
+  #luna-v11 .browser-url{
+    flex:1;min-width:0;height:44px;min-height:44px;border-radius:22px;
+    background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);
+    padding:0 12px;justify-content:flex-start;text-align:left;gap:8px;
+  }
+  #luna-v11 .browser-url span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:var(--ink)}
+  #luna-v11 .browser-feed{flex:1;min-height:0;overflow-y:auto;padding:12px 2px 72px}
+  #luna-v11 .ig-header{display:flex;align-items:center;justify-content:space-between;padding:4px 4px 12px;border-bottom:1px solid rgba(255,255,255,.08)}
+  #luna-v11 .ig-logo{font-family:Georgia,serif;font-style:italic;font-size:21px;font-weight:700;letter-spacing:-.5px}
+  #luna-v11 .ig-open{min-height:36px;padding:6px 14px;border-radius:18px;background:var(--blue-a);color:#fff;font-size:12px;font-weight:600}
+  #luna-v11 .post-stage{height:210px;border-radius:18px;margin-top:12px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;border:1px solid rgba(255,255,255,.14)}
+  #luna-v11 .fab-pick{
+    position:absolute;right:14px;bottom:76px;z-index:8;
+    min-height:48px;padding:10px 16px;border-radius:24px;
+    background:linear-gradient(135deg,var(--blue-a),var(--blue-b));
+    border:1px solid rgba(255,255,255,.28);
+    box-shadow:0 12px 26px rgba(0,0,0,.48);font-weight:600;font-size:13px;color:#fff;
+  }
+
+  /* Library Multi-Select & Delete History */
+  #luna-v11 input[type=search]{width:100%;min-height:46px;padding:10px 14px;border-radius:16px;background:#141618;border:1px solid rgba(255,255,255,.22);color:var(--ink);margin:8px 0}
+  #luna-v11 .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin:4px 0 8px}
+  #luna-v11 .chip{min-height:40px;padding:6px 14px;border-radius:20px;font-size:12px;background:rgba(255,255,255,.08);border:var(--glass-border);white-space:nowrap}
+  #luna-v11 .lib-row{
+    display:flex;align-items:center;gap:10px;width:100%;
+    padding:9px 10px;border-radius:16px;margin-bottom:8px;
+    background:var(--glass-bg);border:var(--glass-border);text-align:left;
+  }
+  #luna-v11 .lib-row.picked{border-color:var(--lime);background:rgba(211,245,105,.1)}
+  #luna-v11 .chk-dot{width:22px;height:22px;border-radius:50%;border:2px solid rgba(255,255,255,.55);display:grid;place-items:center;flex:0 0 22px;font-size:12px;font-weight:700}
+  #luna-v11 .lib-row.picked .chk-dot{background:var(--lime);border-color:var(--lime);color:var(--lime-ink)}
+  #luna-v11 .picker-bar{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:8px 10px;border-radius:20px;background:rgba(15,16,20,.94);
+    border:1px solid rgba(211,245,105,.38);margin-top:6px;flex-shrink:0;
+  }
+
+  /* Live Notification Simulation Panel */
+  #luna-v11 .notif-card{
+    border-radius:22px;padding:14px 16px;margin:12px 0;
+    background:linear-gradient(155deg,rgba(24,26,32,.96),rgba(16,17,21,.98));
+    border:1px solid rgba(255,255,255,.16);
+    box-shadow:0 14px 32px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.14);
+  }
+  #luna-v11 .shade-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+  #luna-v11 .btn-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  #luna-v11 .btn-row>button{flex:1 1 110px}
+  #luna-v11 .pill-sm{min-height:36px!important;padding:6px 14px!important;font-size:12px;font-weight:600;border-radius:18px!important;white-space:nowrap}
+  #luna-v11 .danger{background:rgba(239,129,151,.16)!important;color:#ef8197!important;border:1px solid rgba(239,129,151,.36)}
+
+  /* Floating Dock */
+  #luna-v11 nav{
+    margin-top:8px;display:flex;justify-content:space-around;align-items:center;
+    background:rgba(255,255,255,.09);border:var(--glass-border);box-shadow:var(--glass-rim);
+    padding:4px;border-radius:32px;backdrop-filter:blur(12px);flex-shrink:0;z-index:5;
+  }
+  #luna-v11 nav button{width:48px;height:48px;min-height:48px;padding:0;border-radius:50%;background:transparent}
+
+  /* Bottom Sheet */
+  #luna-v11 .sheet-backdrop{position:absolute;inset:0;z-index:20;background:rgba(7,9,12,.68);backdrop-filter:blur(8px);display:flex;flex-direction:column;justify-content:flex-end}
+  #luna-v11 .sheet{background:linear-gradient(180deg,#282a31,#1c1d22);border-top:1px solid rgba(255,255,255,.22);border-radius:26px 26px 0 0;padding:12px 14px 16px;display:flex;flex-direction:column;gap:10px}
+  #luna-v11 .sheet-handle{width:38px;height:4px;border-radius:4px;background:rgba(255,255,255,.28);margin:0 auto}
+  #luna-v11 .toast{font-size:12px;color:var(--lime);margin-top:6px}
+
+  @container board (max-width:570px){
+    #luna-v11 .pair{padding:8px}
+    #luna-v11 .device{width:100%;max-width:390px;height:min(768px,calc(100dvh - 16px))}
+    #luna-v11 .detail{display:none}
+  }
+  @media (prefers-reduced-motion:reduce){#luna-v11 button{transition:none}}
+</style>
+</head>
+<body>
+<div id="luna-v11">
+  <div class="pair">
+    <article class="device" id="left" aria-label="Luna App Mockup"></article>
+    <article class="device detail" id="right" aria-label="Live Notification Preview"></article>
+  </div>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('luna-v11');
+  const left = root.querySelector('#left');
+  const right = root.querySelector('#right');
+
+  let tab = 'Downloads';
+  let filter = 'All';
+  let viewMode = 'grid'; // 'grid' | 'list'
+  let libFilter = 'All';
+  let search = '';
+  let selectMode = false;
+  let pickedFiles = new Set(['788666306_bromo.jpg']);
+  let activeSheet = null; // null | 'clearHistory' | 'filePicker' | 'mediaPicker'
+  let toast = '';
+
+  // Live Notification state
+  let liveNotifEnabled = true;
+  let notifMode = 'expanded'; // 'expanded' | 'collapsed' | 'lockscreen'
+  let largeProgress = 68;
+  let largePaused = false;
+
+  const downloads = [
+    { id: 1, name: '4K_Bromo_Drone_Raw.mp4', ext: 'MP4', status: 'active', thumb: 't-1', size: '2.10 GB', doneSize: '1.42 GB', speed: '18.4 MB/s', eta: '38s left' },
+    { id: 2, name: '788666306_18011886905976805.jpg', ext: 'JPG', status: 'done', thumb: 't-2', size: '1.3 MB' },
+    { id: 3, name: '787830786_18011886956976805.jpg', ext: 'JPG', status: 'done', thumb: 't-3', size: '1.2 MB' },
+    { id: 4, name: '789108560_18011886953976805.jpg', ext: 'JPG', status: 'done', thumb: 't-4', size: '2.2 MB' }
+  ];
+
+  const library = [
+    { name: '788666306_bromo.jpg', type: 'Photos', ext: 'JPG', size: '1.3 MB', folder: 'Pictures/Luna/Instagram', thumb: 't-1' },
+    { name: '787830786_caldera.jpg', type: 'Photos', ext: 'JPG', size: '1.2 MB', folder: 'Pictures/Luna/Instagram', thumb: 't-2' },
+    { name: '789108560_sunrise.mp4', type: 'Video', ext: 'MP4', size: '24.8 MB', folder: 'Movies/Luna/Instagram', thumb: 't-3' },
+    { name: 'Route_Guide_2026.pdf', type: 'Files', ext: 'PDF', size: '1.9 MB', folder: 'Download/Luna', thumb: 't-4' }
+  ];
+
+  const ICONS = {
+    home: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+    globe: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+    folder: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>',
+    bell: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+    grid: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>',
+    list: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></svg>',
+    back: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m15 18-6-6 6-6"/></svg>',
+    fwd: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 18 6-6-6-6"/></svg>',
+    reload: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>',
+    trash: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
+    plus: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>',
+    lock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#6fe0a0" stroke-width="2.4"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
+  };
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+  function topBar(showChip) {
+    const chip = showChip && liveNotifEnabled
+      ? '<span class="live-chip">' + (largePaused ? 'II ' : '↓ ') + largeProgress + '% · ' + (largeProgress >= 100 ? 'Done' : largePaused ? 'Paused' : '38s') + '</span>'
+      : '<span>Luna · v1.1</span>';
+    return '<div class="topline"><b>20:53</b>' + chip + '<span>72%</span></div>';
+  }
+
+  function navHtml() {
+    const items = [['Downloads', 'home'], ['Browser', 'globe'], ['Library', 'folder'], ['Live Notif', 'bell']];
+    return '<nav aria-label="Primary navigation">' + items.map(([name, icon]) =>
+      '<button type="button" data-go="' + name + '" class="' + (tab === name ? 'on' : '') + '" aria-label="' + name + '">' + ICONS[icon] + '</button>'
+    ).join('') + '</nav>';
+  }
+
+  function renderDownloads() {
+    const shown = downloads.filter(d => {
+      if (filter === 'Active') return d.status === 'active';
+      if (filter === 'Queued') return d.status === 'done';
+      return true;
+    });
+    const listMarkup = viewMode === 'grid'
+      ? '<div class="grid">' + shown.map(d => {
+          const isActive = d.status === 'active';
+          const statusTxt = isActive ? (largePaused ? 'Paused · ' + largeProgress + '%' : largeProgress + '%') : 'Done';
+          return '<button type="button" class="card has-thumb ' + (isActive ? 'blue' : '') + '" data-go="Live Notif">' +
+            '<div class="card-thumb ' + d.thumb + '"></div><div class="card-scrim"></div>' +
+            '<div class="card-content">' +
+            '<div class="spread"><span class="tag">' + esc(d.ext) + '</span><span class="arrow-badge">↗</span></div>' +
+            '<div><span class="clamp-2">' + esc(d.name) + '</span>' +
+            '<small style="margin-top:3px;color:' + (isActive ? '#fff' : '#d0d4d9') + '">' + statusTxt + '</small>' +
+            (isActive ? '<span class="mini-track"><i style="width:' + largeProgress + '%"></i></span>' : '') +
+            '</div></div></button>';
+        }).join('') + '</div>'
+      : '<div class="list-col">' + shown.map(d => {
+          const isActive = d.status === 'active';
+          const statusTxt = isActive ? (largePaused ? 'Paused · ' + largeProgress + '%' : largeProgress + '% · ' + d.speed) : 'Done · ' + d.size;
+          return '<div class="list-row ' + (isActive ? 'blue' : '') + '">' +
+            '<div class="thumb-56 ' + d.thumb + '"></div>' +
+            '<div style="flex:1;min-width:0"><b style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px">' + esc(d.name) + '</b>' +
+            '<small>' + esc(d.ext) + ' · ' + statusTxt + '</small>' +
+            (isActive ? '<span class="mini-track"><i style="width:' + largeProgress + '%"></i></span>' : '') +
+            '</div>' +
+            (isActive ? '<button type="button" class="icon-btn on" data-toggle-large aria-label="Pause or resume">' + (largePaused ? '▶' : 'II') + '</button>' : '<span class="arrow-badge">↗</span>') +
+            '</div>';
+        }).join('') + '</div>';
+
+    return '<header>' +
+      '<div class="identity"><span class="orb">☾</span><div><small>Download manager</small><h3>Luna</h3></div></div>' +
+      '<div class="identity">' +
+      '<div class="view-toggle" role="group" aria-label="View mode">' +
+      '<button type="button" data-view="grid" class="' + (viewMode === 'grid' ? 'on' : '') + '" aria-label="Grid view">' + ICONS.grid + '</button>' +
+      '<button type="button" data-view="list" class="' + (viewMode === 'list' ? 'on' : '') + '" aria-label="List view">' + ICONS.list + '</button>' +
+      '</div>' +
+      '<button type="button" class="icon-btn" data-open-sheet="filePicker" aria-label="Add or pick files">' + ICONS.plus + '</button>' +
+      '</div></header>' +
+      '<h2>Today\'s<br>downloads</h2>' +
+      '<div class="tabs">' + ['All', 'Active', 'Queued'].map(f =>
+        '<button type="button" data-filter="' + f + '" class="' + (filter === f ? 'on' : '') + '">' + f + '</button>'
+      ).join('') + '</div>' +
+      listMarkup;
+  }
+
+  function renderBrowser() {
+    return '<div class="browser-chrome">' +
+      '<button type="button" class="icon-btn" aria-label="Back">' + ICONS.back + '</button>' +
+      '<button type="button" class="icon-btn" aria-label="Forward" disabled>' + ICONS.fwd + '</button>' +
+      '<button type="button" class="browser-url" aria-label="Address bar">' + ICONS.lock + '<span>instagram.com/p/bromo-4k</span></button>' +
+      '<button type="button" class="icon-btn" aria-label="Reload">' + ICONS.reload + '</button>' +
+      '</div>' +
+      '<div class="browser-feed">' +
+      '<div class="ig-header"><span class="ig-logo">Instagram</span><div class="identity"><button type="button" style="min-height:36px;padding:6px 12px;background:transparent;color:#7c93ff;font-size:13px">Log in</button><button type="button" class="ig-open">Open app</button></div></div>' +
+      '<div class="post-stage t-1"><div class="spread"><span class="tag">@jelajah.bromo</span><span class="tag">1 / 3</span></div>' +
+      '<div style="background:rgba(12,14,18,.62);padding:8px 10px;border-radius:12px"><b>Sunrise over Bromo Caldera</b><small>1080 × 1350 · Clean header, zero overlap</small></div></div>' +
+      '<p style="font-size:13px;color:var(--muted);margin-top:10px">Notice how the circular Back/Forward/Reload controls match the pill height and the clean divider prevents the Instagram top bar from clipping.</p>' +
+      '</div>';
+  }
+
+  function renderLibrary() {
+    const q = search.trim().toLowerCase();
+    const shown = library.filter(f => (libFilter === 'All' || f.type === libFilter) && (!q || f.name.toLowerCase().includes(q)));
+    return '<header style="margin-bottom:6px">' +
+      '<div><h2 style="margin:0">Library</h2><small>' + library.length + ' saved</small></div>' +
+      '<div class="identity">' +
+      '<button type="button" style="min-height:42px;padding:6px 14px;font-size:12px" class="' + (selectMode ? 'on' : '') + '" data-toggle-select>' + (selectMode ? 'Done' : 'Select') + '</button>' +
+      '<button type="button" class="icon-btn" data-open-sheet="clearHistory" aria-label="Clear history">' + ICONS.trash + '</button>' +
+      '</div></header>' +
+      '<input type="search" id="lib-search" value="' + esc(search) + '" placeholder="Search saved files…" aria-label="Search saved files">' +
+      '<div class="chips">' + ['All', 'Photos', 'Video', 'Files'].map(c =>
+        '<button type="button" class="chip ' + (libFilter === c ? 'on' : '') + '" data-lib-filter="' + c + '">' + c + '</button>'
+      ).join('') +
+      '<button type="button" class="chip" data-open-sheet="filePicker">+ Pick files</button>' +
+      '</div>' +
+      (shown.length ? shown.map(f => {
+        const picked = pickedFiles.has(f.name);
+        return '<button type="button" class="lib-row ' + (selectMode && picked ? 'picked' : '') + '" data-lib-item="' + esc(f.name) + '">' +
+          (selectMode ? '<span class="chk-dot">' + (picked ? '✓' : '') + '</span>' : '') +
+          '<div class="thumb-56 ' + f.thumb + '"></div>' +
+          '<div style="flex:1;min-width:0"><b style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px">' + esc(f.name) + '</b>' +
+          '<small>' + esc(f.size) + ' · ' + esc(f.folder) + '</small></div>' +
+          (!selectMode ? '<span class="tag">' + esc(f.ext) + '</span>' : '') +
+          '</button>';
+      }).join('') : '<div class="notif-card" style="text-align:center"><small>No files in Library.</small></div>') +
+      (toast ? '<p class="toast" role="status">' + esc(toast) + '</p>' : '');
+  }
+
+  function renderLiveNotif() {
+    const speed = largePaused ? 'Paused' : (largeProgress >= 100 ? 'Completed' : '18.4 MB/s · 38s left');
+    return '<h2>Live Notification</h2>' +
+      '<small style="margin-bottom:12px">Real-time progress view for large downloads (Android 16 Live Updates &amp; Ongoing Notification)</small>' +
+      '<div class="tabs tabs-sm">' + [['expanded', 'Expanded'], ['collapsed', 'Collapsed'], ['lockscreen', 'Lockscreen']].map(([k, l]) =>
+        '<button type="button" data-nmode="' + k + '" class="' + (notifMode === k ? 'on' : '') + '">' + l + '</button>'
+      ).join('') + '</div>' +
+      '<div class="notif-card">' +
+      '<div class="shade-header"><div class="identity"><span class="orb orb-xs">☾</span><small>Luna · ' + (notifMode === 'lockscreen' ? 'Lockscreen' : 'Active transfer') + '</small></div><span class="live-chip">' + largeProgress + '%</span></div>' +
+      '<b style="display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (notifMode === 'lockscreen' ? 'Downloading 1 large file' : '4K_Bromo_Drone_Raw.mp4') + '</b>' +
+      '<small style="margin-top:4px">' + (notifMode === 'lockscreen' ? 'Unlock to view filename' : '1.42 GB / 2.10 GB · ' + speed) + '</small>' +
+      '<span class="mini-track" style="height:5px;margin:12px 0 8px"><i style="width:' + largeProgress + '%"></i></span>' +
+      (notifMode === 'expanded' ? '<div class="btn-row" style="margin-top:8px"><button type="button" class="on pill-sm" data-toggle-large>' + (largePaused ? 'Resume' : 'Pause') + '</button><button type="button" class="danger pill-sm" data-reset-large>Cancel</button></div>' : '') +
+      '</div>' +
+      '<div class="btn-row" style="margin-top:4px">' +
+      '<button type="button" class="on pill-sm" data-step-progress>+10% Progress</button>' +
+      '<button type="button" class="pill-sm" data-toggle-live-pref>' + (liveNotifEnabled ? 'Live Notif: ON' : 'Live Notif: OFF') + '</button>' +
+      '</div>';
+  }
+
+  function renderSheet() {
+    if (!activeSheet) return '';
+    if (activeSheet === 'clearHistory') {
+      return '<div class="sheet-backdrop" data-backdrop><div class="sheet" role="dialog" aria-modal="true">' +
+        '<div class="sheet-handle"></div>' +
+        '<h3>Delete download history?</h3>' +
+        '<small>Choose whether to remove only the history list or delete the saved files from storage as well.</small>' +
+        '<button type="button" class="on" data-clear-mode="history">Clear history only (keep files)</button>' +
+        '<button type="button" class="danger" data-clear-mode="all">Delete files &amp; history</button>' +
+        '<button type="button" data-close-sheet>Cancel</button>' +
+        '</div></div>';
+    }
+    if (activeSheet === 'filePicker') {
+      return '<div class="sheet-backdrop" data-backdrop><div class="sheet" role="dialog" aria-modal="true">' +
+        '<div class="sheet-handle"></div>' +
+        '<h3>File Picker (Storage)</h3>' +
+        '<small>Select local files or media to import into Luna Library or share.</small>' +
+        '<button type="button" class="lib-row" data-import-file="Drone_Clip_04.mp4"><div class="thumb-56 t-4"></div><div style="flex:1"><b>Drone_Clip_04.mp4</b><small>148 MB · DCIM/Camera</small></div><span class="tag">Add</span></button>' +
+        '<button type="button" class="lib-row" data-import-file="Bromo_RAW_09.jpg"><div class="thumb-56 t-1"></div><div style="flex:1"><b>Bromo_RAW_09.jpg</b><small>12.4 MB · Pictures</small></div><span class="tag">Add</span></button>' +
+        '<button type="button" data-close-sheet>Cancel</button>' +
+        '</div></div>';
+    }
+    return '';
+  }
+
+  function paint() {
+    let body = '';
+    if (tab === 'Downloads') body = renderDownloads();
+    else if (tab === 'Browser') body = renderBrowser();
+    else if (tab === 'Library') body = renderLibrary();
+    else body = renderLiveNotif();
+
+    const pickerBar = tab === 'Library' && selectMode
+      ? '<div class="picker-bar"><b>' + pickedFiles.size + ' selected</b><div class="identity"><button type="button" style="min-height:40px;padding:6px 12px" data-pick-share>Share</button><button type="button" class="danger" style="min-height:40px;padding:6px 12px" data-pick-delete>Delete</button></div></div>'
+      : '';
+    const fab = tab === 'Browser' ? '<button type="button" class="fab-pick" data-go="Downloads">↓ Select media (3)</button>' : '';
+
+    left.innerHTML = topBar(tab !== 'Live Notif') +
+      '<div class="screen-body ' + (tab === 'Browser' ? 'browser-mode' : '') + '">' + body + '</div>' +
+      pickerBar + fab + navHtml() + renderSheet();
+
+    right.innerHTML = topBar(true) + '<div class="screen-body">' + renderLiveNotif() + '</div>';
+  }
+
+  root.addEventListener('input', e => {
+    if (e.target.id === 'lib-search') {
+      search = e.target.value;
+      const p = e.target.selectionStart;
+      paint();
+      const inp = left.querySelector('#lib-search');
+      if (inp) { inp.focus(); inp.setSelectionRange(p, p); }
+    }
+  });
+
+  root.addEventListener('click', e => {
+    if (e.target.hasAttribute('data-backdrop')) { activeSheet = null; paint(); return; }
+    const b = e.target.closest('button');
+    if (!b || b.disabled) return;
+    const d = b.dataset;
+    if (d.go) { tab = d.go; selectMode = false; toast = ''; }
+    else if (d.filter) filter = d.filter;
+    else if (d.view) viewMode = d.view;
+    else if (d.libFilter) libFilter = d.libFilter;
+    else if (d.nmode) notifMode = d.nmode;
+    else if ('toggleSelect' in d) { selectMode = !selectMode; }
+    else if (d.libItem) {
+      if (selectMode) {
+        if (pickedFiles.has(d.libItem)) pickedFiles.delete(d.libItem);
+        else pickedFiles.add(d.libItem);
+      } else {
+        toast = 'Previewing ' + d.libItem;
+      }
+    }
+    else if (d.openSheet) activeSheet = d.openSheet;
+    else if ('closeSheet' in d) activeSheet = null;
+    else if (d.clearMode) {
+      if (d.clearMode === 'all') library.length = 0;
+      else toast = 'Download history cleared (files kept on device)';
+      activeSheet = null;
+    }
+    else if (d.importFile) {
+      library.unshift({ name: d.importFile, type: d.importFile.endsWith('.mp4') ? 'Video' : 'Photos', ext: d.importFile.split('.').pop().toUpperCase(), size: '12.4 MB', folder: 'Luna/Imported', thumb: 't-4' });
+      activeSheet = null;
+      tab = 'Library';
+      toast = 'Added ' + d.importFile + ' from File Picker';
+    }
+    else if ('pickShare' in d) { toast = 'Sharing ' + pickedFiles.size + ' selected files'; selectMode = false; }
+    else if ('pickDelete' in d) {
+      for (let i = library.length - 1; i >= 0; i--) if (pickedFiles.has(library[i].name)) library.splice(i, 1);
+      toast = 'Deleted ' + pickedFiles.size + ' selected files';
+      pickedFiles.clear();
+      selectMode = false;
+    }
+    else if ('toggleLarge' in d) { largePaused = !largePaused; }
+    else if ('stepProgress' in d) { largeProgress = largeProgress >= 100 ? 68 : Math.min(100, largeProgress + 10); }
+    else if ('resetLarge' in d) { largeProgress = 0; largePaused = true; }
+    else if ('toggleLivePref' in d) { liveNotifEnabled = !liveNotifEnabled; }
+    else return;
+    paint();
+  });
+
+  paint();
+})();
+</script>
+</body>
+</html>
