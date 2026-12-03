@@ -60,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.luna.android.extractor.ExtractedMedia
 import com.luna.android.extractor.VideoVariant
 import com.luna.android.ui.model.formatBytes
@@ -73,41 +75,49 @@ fun PostMediaPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (List<ExtractedMedia>) -> Unit,
 ) {
-    BackHandler(onBack = onDismiss)
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xA607090C))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
-        contentAlignment = Alignment.BottomCenter,
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn() + slideInVertically(
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                initialOffsetY = { it / 2 },
-            ),
-            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
-        ) {
-            Box(
-                modifier = Modifier.clickable(
+        BackHandler(onBack = onDismiss)
+        var visible by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { visible = true }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xA607090C))
+                .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {},
+                    onClick = onDismiss,
                 ),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn() + slideInVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    initialOffsetY = { it / 2 },
+                ),
+                exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
             ) {
-                PostMediaPickerSheet(
-                    items = items,
-                    onDismiss = onDismiss,
-                    onConfirm = onConfirm,
-                )
+                Box(
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                ) {
+                    PostMediaPickerSheet(
+                        items = items,
+                        onDismiss = onDismiss,
+                        onConfirm = onConfirm,
+                    )
+                }
             }
         }
     }
@@ -232,7 +242,7 @@ internal fun PostMediaPickerSheet(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false),
+                    .heightIn(min = 180.dp, max = 420.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),

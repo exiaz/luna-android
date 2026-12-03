@@ -244,7 +244,9 @@ fun InAppBrowserScreen(
         webViewRef?.loadUrl(target)
     }
 
-    DisposableEffect(context) {
+    var lastAutoGrabbedClipboard by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(context, isActiveTab) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         fun readCopiedLink(): Boolean {
@@ -253,7 +255,12 @@ fun InAppBrowserScreen(
             }.getOrNull()
             val candidate = UrlExtractor.extractFirstHttpUrl(clipText)
             if (candidate != null && UrlExtractor.isGrabbableSocialUrl(candidate)) {
-                copiedPostUrl = candidate
+                if (isActiveTab && onInspectPostUrl != null && candidate != lastAutoGrabbedClipboard) {
+                    lastAutoGrabbedClipboard = candidate
+                    triggerPostGrab(candidate)
+                } else {
+                    copiedPostUrl = candidate
+                }
                 return true
             }
             return false
@@ -457,6 +464,124 @@ fun InAppBrowserScreen(
                             color = colors.accent,
                             trackColor = colors.tile,
                         )
+                    }
+
+                    // Clipboard "Download This Post" Banner & Inspect Status (docked at top so floating pills never cover it)
+                    AnimatedVisibility(visible = copiedPostUrl != null && onExtractPublicUrl != null) {
+                        val link = copiedPostUrl.orEmpty()
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            shape = LunaShapes.Tile,
+                            color = colors.card,
+                            border = BorderStroke(1.dp, colors.accent),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Post link detected",
+                                        style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
+                                        color = colors.text,
+                                    )
+                                    Text(
+                                        text = link,
+                                        style = LunaTypography.Meta.copy(fontSize = 11.sp),
+                                        color = colors.muted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(LunaShapes.Inner)
+                                        .background(colors.accent)
+                                        .clickable { triggerPostGrab(link) }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        text = "Select media",
+                                        style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
+                                        color = colors.onAccent,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close",
+                                    tint = colors.muted,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(18.dp)
+                                        .clickable { copiedPostUrl = null },
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = isInspectingPost || inspectStatusMessage != null) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            shape = LunaShapes.Inner,
+                            color = colors.tile,
+                            border = BorderStroke(1.dp, colors.line),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (isInspectingPost) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.accent,
+                                    )
+                                    Text(
+                                        text = "Getting HD media...",
+                                        style = LunaTypography.Meta,
+                                        color = colors.text,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                } else {
+                                    Text(
+                                        text = inspectStatusMessage.orEmpty(),
+                                        style = LunaTypography.Meta,
+                                        color = if (inspectStatusMessage?.startsWith("✓") == true) colors.ok else colors.warn,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (inspectStatusMessage?.startsWith("✓") == true) {
+                                        Text(
+                                            text = "View Queue",
+                                            style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.accent,
+                                            modifier = Modifier.clickable {
+                                                inspectStatusMessage = null
+                                                onOpenQueue()
+                                            },
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close",
+                                        tint = colors.muted,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(16.dp)
+                                            .clickable { inspectStatusMessage = null },
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // Full-viewport WebView + Quick Dial Homepage
@@ -682,124 +807,6 @@ fun InAppBrowserScreen(
                                     ) {
                                         Text("Retry", fontWeight = FontWeight.SemiBold)
                                     }
-                                }
-                            }
-                        }
-                    }
-
-                    // Clipboard "Download This Post" Pop-up Banner (docked outside WebView so it's never hidden)
-                    AnimatedVisibility(visible = copiedPostUrl != null && onExtractPublicUrl != null) {
-                        val link = copiedPostUrl.orEmpty()
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            shape = LunaShapes.Tile,
-                            color = colors.card,
-                            border = BorderStroke(1.dp, colors.accent),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Post link detected",
-                                        style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
-                                        color = colors.text,
-                                    )
-                                    Text(
-                                        text = link,
-                                        style = LunaTypography.Meta.copy(fontSize = 11.sp),
-                                        color = colors.muted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(LunaShapes.Inner)
-                                        .background(colors.accent)
-                                        .clickable { triggerPostGrab(link) }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                ) {
-                                    Text(
-                                        text = "Download This Post",
-                                        style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
-                                        color = colors.onAccent,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close",
-                                    tint = colors.muted,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(18.dp)
-                                        .clickable { copiedPostUrl = null },
-                                )
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = isInspectingPost || inspectStatusMessage != null) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            shape = LunaShapes.Inner,
-                            color = colors.tile,
-                            border = BorderStroke(1.dp, colors.line),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                if (isInspectingPost) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = colors.accent,
-                                    )
-                                    Text(
-                                        text = "Getting HD media...",
-                                        style = LunaTypography.Meta,
-                                        color = colors.text,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                } else {
-                                    Text(
-                                        text = inspectStatusMessage.orEmpty(),
-                                        style = LunaTypography.Meta,
-                                        color = if (inspectStatusMessage?.startsWith("✓") == true) colors.ok else colors.warn,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (inspectStatusMessage?.startsWith("✓") == true) {
-                                        Text(
-                                            text = "View Queue",
-                                            style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
-                                            color = colors.accent,
-                                            modifier = Modifier.clickable {
-                                                inspectStatusMessage = null
-                                                onOpenQueue()
-                                            },
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Close",
-                                        tint = colors.muted,
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(16.dp)
-                                            .clickable { inspectStatusMessage = null },
-                                    )
                                 }
                             }
                         }

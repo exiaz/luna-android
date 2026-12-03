@@ -115,15 +115,32 @@ fun LunaApp(
         hasNotificationPermission = granted || checkNotificationPermission(context)
     }
     var liveFilter by rememberSaveable { mutableStateOf(QueueFilter.ALL) }
+    var clipboardPromptUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastPromptedClipboardUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
     DisposableEffect(lifecycleOwner, context) {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = checkNotificationPermission(context)
+                if (FlavorCapabilities.supportsSocialCapture) {
+                    handler.postDelayed({
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        val clip = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
+                        val candidate = UrlExtractor.extractFirstHttpUrl(clip)
+                        if (candidate != null && UrlExtractor.isGrabbableSocialUrl(candidate) && candidate != lastPromptedClipboardUrl) {
+                            lastPromptedClipboardUrl = candidate
+                            clipboardPromptUrl = candidate
+                        }
+                    }, 250L)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            handler.removeCallbacksAndMessages(null)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(appContainer) {
@@ -655,6 +672,58 @@ fun LunaApp(
                             hostState = snackbarHostState,
                             modifier = Modifier.align(Alignment.BottomCenter).zIndex(5f),
                         )
+
+                        clipboardPromptUrl?.let { clipUrl ->
+                            androidx.compose.material3.Surface(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .zIndex(6f),
+                                shape = com.luna.android.ui.theme.LunaShapes.Tile,
+                                color = colors.card,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.accent),
+                                shadowElevation = 12.dp,
+                            ) {
+                                androidx.compose.foundation.layout.Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Post link copied",
+                                            style = com.luna.android.ui.theme.LunaTypography.CardTitle,
+                                            color = colors.text,
+                                        )
+                                        Text(
+                                            text = clipUrl,
+                                            style = com.luna.android.ui.theme.LunaTypography.Meta,
+                                            color = colors.muted,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    androidx.compose.material3.Button(
+                                        onClick = {
+                                            clipboardPromptUrl = null
+                                            startUrlDownload(clipUrl)
+                                        },
+                                        shape = com.luna.android.ui.theme.LunaShapes.Control,
+                                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                            containerColor = colors.accent,
+                                            contentColor = colors.onAccent,
+                                        ),
+                                    ) {
+                                        Text("Select media")
+                                    }
+                                    TextButton(onClick = { clipboardPromptUrl = null }) {
+                                        Text("×", color = colors.muted)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 LunaBottomNav(
