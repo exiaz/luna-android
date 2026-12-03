@@ -242,30 +242,6 @@ fun LunaApp(
         }
     }
 
-    val deviceFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        if (uris.size == 1) {
-            val uri = uris.first()
-            val mime = context.contentResolver.getType(uri) ?: "*/*"
-            runCatching {
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, mime)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }.onFailure { showInfo("Selected 1 file") }
-        } else {
-            runCatching {
-                val share = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                    type = "*/*"
-                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(Intent.createChooser(share, "Share ${uris.size} selected files"))
-            }.onFailure { showInfo("Selected ${uris.size} files") }
-        }
-    }
-
     fun openDownloadedItem(item: DownloadItem) {
         val contentUri = item.contentUri
         val file = if (contentUri == null) {
@@ -537,6 +513,7 @@ fun LunaApp(
                     ) {
                         if (browserMounted || selectedTab == LunaTab.BROWSER) {
                             InAppBrowserScreen(
+                                initialUrl = "",
                                 photoFormat = uiState.photoFormat,
                                 onSelectPhotoFormat = { format ->
                                     if (appContainer == null) stateHolder.setPhotoFormat(format)
@@ -577,6 +554,8 @@ fun LunaApp(
                                         },
                                         onToggleItemPause = ::toggleItemPause,
                                         onRemoveItem = ::removeDownloadItem,
+                                        onShareItems = ::shareMultipleItems,
+                                        onDeleteItems = ::deleteLibraryItems,
                                         onOpenAddUrl = { showAddUrlDialog = true },
                                         onOpenCompletedItem = ::openDownloadedItem,
                                     )
@@ -589,7 +568,6 @@ fun LunaApp(
                                         onRemoveItem = ::removeDownloadItem,
                                         onDeleteItems = ::deleteLibraryItems,
                                         onClearHistory = ::clearLibraryHistory,
-                                        onPickDeviceFiles = { deviceFilePicker.launch(arrayOf("*/*")) },
                                         onOpenAddUrl = { showAddUrlDialog = true },
                                     )
 

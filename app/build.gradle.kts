@@ -27,8 +27,8 @@ android {
         applicationId = "com.luna.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.1.0"
+        versionCode = 15
+        versionName = "1.2.0"
 
         resourceConfigurations += listOf("en", "in", "id")
 
@@ -119,7 +119,6 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.okhttp)
-    implementation(libs.haze)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

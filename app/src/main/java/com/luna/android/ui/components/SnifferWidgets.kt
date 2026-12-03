@@ -44,7 +44,7 @@ internal fun SnifferIconButton(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(44.dp)
+            .size(40.dp)
             .clip(CircleShape)
             .background(Color(0x14FFFFFF))
             .border(1.dp, Color(0x22FFFFFF), CircleShape)

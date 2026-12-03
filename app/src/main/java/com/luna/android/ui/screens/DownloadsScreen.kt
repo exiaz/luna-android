@@ -3,10 +3,12 @@ package com.luna.android.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,7 +62,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +89,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DownloadsScreen(
     uiState: LunaUiState,
@@ -92,6 +100,8 @@ fun DownloadsScreen(
     onSelectFilter: (QueueFilter) -> Unit,
     onToggleItemPause: (String) -> Unit,
     onRemoveItem: (String) -> Unit,
+    onShareItems: (List<DownloadItem>) -> Unit = {},
+    onDeleteItems: (List<DownloadItem>, Boolean) -> Unit = { items, _ -> items.forEach { onRemoveItem(it.id) } },
     onOpenAddUrl: () -> Unit,
     onOpenCompletedItem: (DownloadItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -116,6 +126,13 @@ fun DownloadsScreen(
 
     val colors = LunaTheme.colors
     var isGridView by rememberSaveable { mutableStateOf(true) }
+    var selectMode by rememberSaveable { mutableStateOf(false) }
+    val selectedMap = remember { mutableStateMapOf<String, Boolean>() }
+    val haptics = LocalHapticFeedback.current
+    BackHandler(enabled = selectMode) {
+        selectMode = false
+        selectedMap.clear()
+    }
     val displayFilters = remember { listOf(QueueFilter.ALL, QueueFilter.ACTIVE, QueueFilter.QUEUED) }
     val activeFilter = if (uiState.selectedFilter in displayFilters) uiState.selectedFilter else QueueFilter.ALL
     val filteredItems = remember(uiState.items, activeFilter) {
@@ -130,14 +147,16 @@ fun DownloadsScreen(
             else -> uiState.filteredItems
         }
     }
+    val selectedItems = filteredItems.filter { selectedMap[it.id] == true }
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
         item(span = { GridItemSpan(2) }) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
@@ -218,21 +237,139 @@ fun DownloadsScreen(
             }
         } else if (isGridView) {
             items(filteredItems, key = { it.id }) { item ->
+                val isPicked = selectedMap[item.id] == true
                 DownloadGridCard(
                     item = item,
-                    onClick = { onSelectDetail(item.id) },
+                    selectMode = selectMode,
+                    isSelected = isPicked,
+                    onClick = {
+                        if (selectMode) selectedMap[item.id] = !isPicked
+                        else onSelectDetail(item.id)
+                    },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        selectMode = true
+                        selectedMap[item.id] = true
+                    },
                 )
             }
         } else {
             items(filteredItems, key = { it.id }, span = { GridItemSpan(2) }) { item ->
+                val isPicked = selectedMap[item.id] == true
                 DownloadListRow(
                     item = item,
-                    onClick = { onSelectDetail(item.id) },
+                    selectMode = selectMode,
+                    isSelected = isPicked,
+                    onClick = {
+                        if (selectMode) selectedMap[item.id] = !isPicked
+                        else onSelectDetail(item.id)
+                    },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        selectMode = true
+                        selectedMap[item.id] = true
+                    },
                     onTogglePause = { onToggleItemPause(item.id) },
                 )
             }
         }
     }
+
+    if (selectMode) {
+        val allSelected = filteredItems.isNotEmpty() && selectedItems.size == filteredItems.size
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = colors.island,
+            border = BorderStroke(1.dp, colors.accent),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(colors.tile)
+                            .clickable {
+                                selectMode = false
+                                selectedMap.clear()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Exit selection",
+                            tint = colors.text,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Text(
+                        text = "${selectedItems.size} selected",
+                        style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
+                        color = colors.text,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (allSelected) selectedMap.clear()
+                            else filteredItems.forEach { selectedMap[it.id] = true }
+                        },
+                        shape = LunaShapes.Control,
+                        border = BorderStroke(1.dp, colors.line),
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) {
+                        Text(if (allSelected) "None" else "All", color = colors.text, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (selectedItems.isNotEmpty()) {
+                                onShareItems(selectedItems)
+                                selectMode = false
+                                selectedMap.clear()
+                            }
+                        },
+                        enabled = selectedItems.isNotEmpty(),
+                        shape = LunaShapes.Control,
+                        border = BorderStroke(1.dp, colors.line),
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) {
+                        Text("Share", color = colors.text, fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = {
+                            if (selectedItems.isNotEmpty()) {
+                                onDeleteItems(selectedItems, true)
+                                selectMode = false
+                                selectedMap.clear()
+                            }
+                        },
+                        enabled = selectedItems.isNotEmpty(),
+                        shape = LunaShapes.Control,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.errBg,
+                            contentColor = colors.err,
+                        ),
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) {
+                        Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
 }
 
 @Composable
@@ -329,10 +466,14 @@ private fun ViewModeToggle(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadGridCard(
     item: DownloadItem,
+    selectMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val colors = LunaTheme.colors
     val isActive = item.status == DownloadStatus.DOWNLOADING
@@ -357,8 +498,16 @@ private fun DownloadGridCard(
             .heightIn(min = 148.dp)
             .clip(LunaShapes.Card)
             .background(bgBrush)
-            .border(1.dp, if (isActive) Color(0x38FFFFFF) else colors.line, LunaShapes.Card)
-            .clickable(role = Role.Button, onClick = onClick),
+            .border(
+                if (selectMode && isSelected) 2.dp else 1.dp,
+                when {
+                    selectMode && isSelected -> colors.accent
+                    isActive -> Color(0x38FFFFFF)
+                    else -> colors.line
+                },
+                LunaShapes.Card,
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         if (!isActive) {
             LocalMediaThumbnail(
@@ -401,15 +550,35 @@ private fun DownloadGridCard(
                         color = colors.text,
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x45000000))
-                        .border(1.dp, Color(0x48FFFFFF), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("↗", fontSize = 13.sp, color = colors.text)
+                if (selectMode) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) colors.accent else Color(0x88000000))
+                            .border(1.5.dp, if (isSelected) colors.accent else Color(0xB3FFFFFF), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = colors.onAccent,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x45000000))
+                            .border(1.dp, Color(0x48FFFFFF), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("↗", fontSize = 13.sp, color = colors.text)
+                    }
                 }
             }
 
@@ -439,10 +608,14 @@ private fun DownloadGridCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadListRow(
     item: DownloadItem,
+    selectMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onTogglePause: () -> Unit,
 ) {
     val colors = LunaTheme.colors
@@ -468,12 +641,39 @@ private fun DownloadListRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(bgBrush)
-            .border(1.dp, if (isActive) Color(0x38FFFFFF) else colors.line, RoundedCornerShape(18.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .border(
+                if (selectMode && isSelected) 2.dp else 1.dp,
+                when {
+                    selectMode && isSelected -> colors.accent
+                    isActive -> Color(0x38FFFFFF)
+                    else -> colors.line
+                },
+                RoundedCornerShape(18.dp),
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (selectMode) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (isSelected) colors.accent else Color.Transparent)
+                    .border(2.dp, if (isSelected) colors.accent else colors.muted, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected",
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
         LocalMediaThumbnail(
             item = item,
             modifier = Modifier

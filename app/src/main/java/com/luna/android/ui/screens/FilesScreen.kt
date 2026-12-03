@@ -1,9 +1,12 @@
 package com.luna.android.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +72,7 @@ import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FilesScreen(
     uiState: LunaUiState,
@@ -76,17 +82,22 @@ fun FilesScreen(
     onRemoveItem: (String) -> Unit = {},
     onDeleteItems: (List<DownloadItem>, Boolean) -> Unit = { items, _ -> items.forEach { onRemoveItem(it.id) } },
     onClearHistory: (Boolean) -> Unit = {},
-    onPickDeviceFiles: () -> Unit = {},
     onOpenAddUrl: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
+    val haptics = LocalHapticFeedback.current
     var selectedCategory by rememberSaveable { mutableStateOf<MediaCategory?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectMode by rememberSaveable { mutableStateOf(false) }
     val selectedMap = remember { mutableStateMapOf<String, Boolean>() }
     var actionItem by remember { mutableStateOf<DownloadItem?>(null) }
     var showClearSheet by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = selectMode) {
+        selectMode = false
+        selectedMap.clear()
+    }
 
     val completed = remember(uiState.completedItems, selectedCategory, searchQuery) {
         val q = searchQuery.trim()
@@ -208,7 +219,6 @@ fun FilesScreen(
                 CategoryFilterChip("Files", selectedCategory == MediaCategory.FILE) {
                     selectedCategory = MediaCategory.FILE
                 }
-                CategoryFilterChip("+ Pick files", false, onPickDeviceFiles)
             }
 
             if (completed.isEmpty()) {
@@ -228,19 +238,29 @@ fun FilesScreen(
                         key = { it.id },
                     ) { item ->
                         val isPicked = selectedMap[item.id] == true
-                        LunaCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            backgroundColor = if (selectMode && isPicked) colors.accentSoft else colors.card,
-                            borderColor = if (selectMode && isPicked) colors.accent else colors.line,
-                            contentPadding = PaddingValues(12.dp),
-                            onClick = {
-                                if (selectMode) {
-                                    selectedMap[item.id] = !isPicked
-                                } else {
-                                    actionItem = item
-                                }
-                            },
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(LunaShapes.Card)
+                                .combinedClickable(
+                                    onClick = {
+                                        if (selectMode) {
+                                            selectedMap[item.id] = !isPicked
+                                        } else {
+                                            actionItem = item
+                                        }
+                                    },
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        selectMode = true
+                                        selectedMap[item.id] = true
+                                    },
+                                ),
+                            shape = LunaShapes.Card,
+                            color = if (selectMode && isPicked) colors.accentSoft else colors.card,
+                            border = BorderStroke(1.dp, if (selectMode && isPicked) colors.accent else colors.line),
                         ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -329,12 +349,14 @@ fun FilesScreen(
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
             }
 
             if (selectMode) {
+                val allSelected = completed.isNotEmpty() && selectedItems.size == completed.size
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -353,7 +375,21 @@ fun FilesScreen(
                             style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
                             color = colors.text,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (allSelected) {
+                                        selectedMap.clear()
+                                    } else {
+                                        completed.forEach { selectedMap[it.id] = true }
+                                    }
+                                },
+                                shape = LunaShapes.Control,
+                                border = BorderStroke(1.dp, colors.line),
+                                modifier = Modifier.heightIn(min = 40.dp),
+                            ) {
+                                Text(if (allSelected) "None" else "All", color = colors.text, fontSize = 12.sp)
+                            }
                             OutlinedButton(
                                 onClick = {
                                     if (selectedItems.isNotEmpty()) {

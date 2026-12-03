@@ -44,6 +44,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -51,10 +55,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,6 +98,7 @@ import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
 import java.net.URI
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.launch
@@ -100,7 +106,7 @@ import kotlinx.coroutines.launch
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebViewSnifferDialog(
-    initialUrl: String = "https://www.instagram.com/",
+    initialUrl: String = "",
     photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.ORIGINAL,
     onSelectPhotoFormat: (PhotoDownloadFormat) -> Unit = {},
     onExtractPublicUrl: ((String) -> Unit)? = null,
@@ -136,7 +142,7 @@ fun WebViewSnifferDialog(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun InAppBrowserScreen(
-    initialUrl: String = "https://www.instagram.com/",
+    initialUrl: String = "",
     photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.ORIGINAL,
     onSelectPhotoFormat: (PhotoDownloadFormat) -> Unit = {},
     onExtractPublicUrl: ((String) -> Unit)? = null,
@@ -153,11 +159,12 @@ fun InAppBrowserScreen(
     val coroutineScope = rememberCoroutineScope()
     var currentUrl by remember { mutableStateOf(initialUrl) }
     var urlInput by remember { mutableStateOf(initialUrl) }
+    var showHomePage by remember { mutableStateOf(initialUrl.isBlank()) }
+    var homeSearchQuery by remember { mutableStateOf("") }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
-    var canGoForward by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
-    var isLoading by remember { mutableStateOf(true) }
+    var isLoading by remember { mutableStateOf(initialUrl.isNotBlank()) }
     var pageError by remember { mutableStateOf<String?>(null) }
     var activeAccount by remember { mutableStateOf<String?>(extractAccountFromUrl(initialUrl)) }
     var copiedPostUrl by remember { mutableStateOf<String?>(null) }
@@ -220,17 +227,20 @@ fun InAppBrowserScreen(
     fun navigateTo(raw: String) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
-        val target = if (trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
-        ) {
-            trimmed
-        } else {
-            "https://$trimmed"
+        val looksLikeUrl = trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            (!trimmed.contains(' ') && trimmed.contains('.') && trimmed.length > 3)
+        val target = when {
+            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            looksLikeUrl -> "https://$trimmed"
+            else -> "https://www.google.com/search?q=${URLEncoder.encode(trimmed, "UTF-8")}"
         }
+        showHomePage = false
         currentUrl = target
         urlInput = target
         activeAccount = extractAccountFromUrl(target)
         pageError = null
+        isLoading = true
         webViewRef?.loadUrl(target)
     }
 
@@ -277,14 +287,15 @@ fun InAppBrowserScreen(
     }
     val canGrabCurrentUrl = onExtractPublicUrl != null && UrlExtractor.isGrabbableSocialUrl(currentUrl)
 
-    BackHandler(enabled = isActiveTab && (inspectedPostMedia.isNotEmpty() || showMediaSheet || canGoBack || showCloseButton)) {
+    BackHandler(enabled = isActiveTab && (inspectedPostMedia.isNotEmpty() || showMediaSheet || !showHomePage || showCloseButton)) {
         when {
             inspectedPostMedia.isNotEmpty() -> inspectedPostMedia = emptyList()
             showMediaSheet -> showMediaSheet = false
-            webViewRef?.canGoBack() == true -> {
+            !showHomePage && webViewRef?.canGoBack() == true -> {
                 pageError = null
                 webViewRef?.goBack()
             }
+            !showHomePage -> showHomePage = true
             else -> onBackOrClose()
         }
     }
@@ -316,42 +327,44 @@ fun InAppBrowserScreen(
 
     Box(modifier = modifier.fillMaxSize().background(colors.panel)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // IG / Threads-style single-row browser chrome bar
+            // Chromium-style single-row browser chrome bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.panel)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SnifferIconButton(
                     onClick = {
-                        if (webViewRef?.canGoBack() == true) {
-                            pageError = null
-                            webViewRef?.goBack()
+                        when {
+                            !showHomePage && webViewRef?.canGoBack() == true -> {
+                                pageError = null
+                                webViewRef?.goBack()
+                            }
+                            !showHomePage -> showHomePage = true
+                            else -> onBackOrClose()
                         }
                     },
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
-                        tint = if (canGoBack) colors.text else colors.faint,
+                        tint = if (!showHomePage) colors.text else colors.muted,
                         modifier = Modifier.size(18.dp),
                     )
                 }
                 SnifferIconButton(
                     onClick = {
-                        if (webViewRef?.canGoForward() == true) {
-                            pageError = null
-                            webViewRef?.goForward()
-                        }
+                        showHomePage = true
+                        homeSearchQuery = ""
                     },
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = "Forward",
-                        tint = if (canGoForward) colors.text else colors.faint,
+                        imageVector = Icons.Rounded.Home,
+                        contentDescription = "Browser home",
+                        tint = if (showHomePage) colors.accent else colors.text,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -359,42 +372,61 @@ fun InAppBrowserScreen(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(21.dp))
                         .background(Color(0x14FFFFFF))
-                        .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(22.dp))
-                        .padding(horizontal = 14.dp),
+                        .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(21.dp))
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Lock,
+                        imageVector = if (showHomePage) Icons.Rounded.Search else Icons.Rounded.Lock,
                         contentDescription = null,
-                        tint = colors.ok,
-                        modifier = Modifier.size(14.dp),
+                        tint = if (showHomePage) colors.muted else colors.ok,
+                        modifier = Modifier.size(15.dp),
                     )
-                    BasicTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it },
-                        singleLine = true,
-                        textStyle = LunaTypography.Meta.copy(color = colors.text, fontSize = 13.sp),
-                        cursorBrush = SolidColor(colors.accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { navigateTo(urlInput) }),
-                        modifier = Modifier.weight(1f),
-                    )
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (urlInput.isEmpty() || showHomePage) {
+                            Text(
+                                text = "Search Google or type URL",
+                                style = LunaTypography.Meta.copy(color = colors.faint, fontSize = 13.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = if (showHomePage) "" else urlInput,
+                            onValueChange = {
+                                if (showHomePage) showHomePage = false
+                                urlInput = it
+                            },
+                            singleLine = true,
+                            textStyle = LunaTypography.Meta.copy(color = colors.text, fontSize = 13.sp),
+                            cursorBrush = SolidColor(colors.accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { navigateTo(urlInput) }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
 
                 SnifferIconButton(
                     onClick = {
-                        pageError = null
-                        webViewRef?.reload()
+                        if (showHomePage) return@SnifferIconButton
+                        if (isLoading) {
+                            webViewRef?.stopLoading()
+                            isLoading = false
+                        } else {
+                            pageError = null
+                            webViewRef?.reload()
+                        }
                     },
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Reload",
-                        tint = colors.text,
+                        imageVector = if (!showHomePage && isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                        contentDescription = if (!showHomePage && isLoading) "Stop" else "Reload",
+                        tint = if (showHomePage) colors.faint else colors.text,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -418,7 +450,7 @@ fun InAppBrowserScreen(
                     .background(colors.rule),
             )
 
-                    if (isLoading && loadProgress in 1..99) {
+                    if (!showHomePage && isLoading && loadProgress in 1..99) {
                         LinearProgressIndicator(
                             progress = { loadProgress / 100f },
                             modifier = Modifier.fillMaxWidth().height(2.dp),
@@ -427,7 +459,7 @@ fun InAppBrowserScreen(
                         )
                     }
 
-                    // Full-viewport WebView
+                    // Full-viewport WebView + Quick Dial Homepage
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -454,15 +486,25 @@ fun InAppBrowserScreen(
 
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
-                                    settings.databaseEnabled = true
+                                    settings.textZoom = 100
                                     settings.useWideViewPort = true
                                     settings.loadWithOverviewMode = true
+                                    settings.setSupportZoom(true)
+                                    settings.builtInZoomControls = true
+                                    settings.displayZoomControls = false
                                     settings.javaScriptCanOpenWindowsAutomatically = true
                                     settings.setSupportMultipleWindows(false)
                                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                     settings.mediaPlaybackRequiresUserGesture = false
                                     settings.cacheMode = WebSettings.LOAD_DEFAULT
-                                    settings.userAgentString = CHROME_MOBILE_UA
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                        settings.safeBrowsingEnabled = true
+                                    }
+                                    val defaultUa = runCatching { WebSettings.getDefaultUserAgent(ctx) }.getOrNull()
+                                    settings.userAgentString = defaultUa
+                                        ?.replace("; wv", "")
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: CHROME_MOBILE_UA
 
                                     val bridge = LunaSnifferBridge(
                                         onMediaBatch = { batch -> post { mergeDetectedItems(batch) } },
@@ -509,7 +551,6 @@ fun InAppBrowserScreen(
                                             pageError = null
                                             isLoading = true
                                             canGoBack = view?.canGoBack() == true
-                                            canGoForward = view?.canGoForward() == true
                                             if (!url.isNullOrBlank() && url != currentUrl) {
                                                 // Discard stale post scan results after navigation.
                                                 inspectedPostMedia = emptyList()
@@ -524,7 +565,6 @@ fun InAppBrowserScreen(
                                         override fun onPageFinished(view: WebView?, url: String?) {
                                             isLoading = false
                                             canGoBack = view?.canGoBack() == true
-                                            canGoForward = view?.canGoForward() == true
                                             if (!url.isNullOrBlank()) {
                                                 currentUrl = url
                                                 urlInput = url
@@ -588,13 +628,24 @@ fun InAppBrowserScreen(
                                             return super.shouldInterceptRequest(view, request)
                                         }
                                     }
-                                    loadUrl(initialUrl)
+                                    if (initialUrl.isNotBlank()) {
+                                        loadUrl(initialUrl)
+                                    }
                                     webViewRef = this
                                 }
                             },
                         )
 
-                        if (pageError != null) {
+                        if (showHomePage) {
+                            BrowserQuickDialHome(
+                                query = homeSearchQuery,
+                                onQueryChange = { homeSearchQuery = it },
+                                onSubmit = { navigateTo(it) },
+                                onSelectSite = { url -> navigateTo(url) },
+                            )
+                        }
+
+                        if (!showHomePage && pageError != null) {
                             Surface(
                                 modifier = Modifier
                                     .align(Alignment.Center)
@@ -757,7 +808,7 @@ fun InAppBrowserScreen(
                     // Floating Cobalt Pill Action (replaces bulky bottom tray)
                 }
 
-                if (detectedItems.isNotEmpty() || canGrabCurrentUrl) {
+                if (!showHomePage && (detectedItems.isNotEmpty() || canGrabCurrentUrl)) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -1082,4 +1133,161 @@ fun InAppBrowserScreen(
                     )
                 }
             }
+}
+
+private data class QuickDialSite(
+    val name: String,
+    val subtitle: String,
+    val url: String,
+    val badge: String,
+    val color: Color,
+)
+
+private val QUICK_DIAL_SITES = listOf(
+    QuickDialSite("Instagram", "Reels, Posts & Stories", "https://www.instagram.com/", "IG", Color(0xFFE1306C)),
+    QuickDialSite("Threads", "Posts & Clips", "https://www.threads.net/", "@", Color(0xFF4C566A)),
+    QuickDialSite("TikTok", "Short Videos", "https://www.tiktok.com/", "TT", Color(0xFF00F2EA)),
+    QuickDialSite("X", "Videos & Photos", "https://x.com/", "X", Color(0xFF1D9BF0)),
+    QuickDialSite("YouTube", "Videos & Shorts", "https://m.youtube.com/", "YT", Color(0xFFFF0033)),
+    QuickDialSite("Pinterest", "Pins & Boards", "https://www.pinterest.com/", "P", Color(0xFFE60023)),
+    QuickDialSite("Facebook", "Reels & Watch", "https://m.facebook.com/", "FB", Color(0xFF1877F2)),
+    QuickDialSite("Google", "Web Search", "https://www.google.com/", "G", Color(0xFF34A853)),
+)
+
+@Composable
+private fun BrowserQuickDialHome(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmit: (String) -> Unit,
+    onSelectSite: (String) -> Unit,
+) {
+    val colors = LunaTheme.colors
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.panel),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(span = { GridItemSpan(2) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Explore & Download",
+                    style = LunaTypography.PageTitle.copy(fontSize = 26.sp),
+                    color = colors.text,
+                )
+                Text(
+                    text = "Powered by Chromium · Search Google or pick a favorite site to grab HD media.",
+                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    color = colors.muted,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(25.dp))
+                        .background(colors.card)
+                        .border(1.dp, colors.line, RoundedCornerShape(25.dp))
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search Google or enter URL…",
+                                style = LunaTypography.Body.copy(color = colors.faint),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = LunaTypography.Body.copy(color = colors.text),
+                            cursorBrush = SolidColor(colors.accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { onSubmit(query) }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (query.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.accent)
+                                .clickable { onSubmit(query) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "Go",
+                                style = LunaTypography.Chip,
+                                color = colors.onAccent,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Quick dial",
+                    style = LunaTypography.CardTitle.copy(fontSize = 14.sp),
+                    color = colors.muted,
+                )
+            }
+        }
+
+        items(QUICK_DIAL_SITES, key = { it.url }) { site ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(LunaShapes.Card)
+                    .background(colors.card)
+                    .border(1.dp, colors.line, LunaShapes.Card)
+                    .clickable { onSelectSite(site.url) }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(site.color.copy(alpha = 0.22f))
+                        .border(1.dp, site.color.copy(alpha = 0.65f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = site.badge,
+                        style = LunaTypography.CardTitle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        color = site.color,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = site.name,
+                        style = LunaTypography.CardTitle.copy(fontSize = 14.sp),
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = site.subtitle,
+                        style = LunaTypography.Meta.copy(fontSize = 11.sp),
+                        color = colors.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
 }
