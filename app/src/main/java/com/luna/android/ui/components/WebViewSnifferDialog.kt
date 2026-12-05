@@ -77,6 +77,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -162,6 +163,7 @@ fun InAppBrowserScreen(
     var showHomePage by remember { mutableStateOf(initialUrl.isBlank()) }
     var homeSearchQuery by remember { mutableStateOf("") }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var pendingLoadUrl by remember { mutableStateOf<String?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(initialUrl.isNotBlank()) }
@@ -241,12 +243,19 @@ fun InAppBrowserScreen(
         activeAccount = extractAccountFromUrl(target)
         pageError = null
         isLoading = true
-        webViewRef?.loadUrl(target)
+        val wv = webViewRef
+        if (wv != null) {
+            pendingLoadUrl = null
+            wv.loadUrl(target)
+        } else {
+            pendingLoadUrl = target
+        }
     }
 
     var lastAutoGrabbedClipboard by remember { mutableStateOf<String?>(null) }
+    val activeTabState by rememberUpdatedState(isActiveTab)
 
-    DisposableEffect(context, isActiveTab) {
+    DisposableEffect(context) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         fun readCopiedLink(): Boolean {
@@ -255,7 +264,7 @@ fun InAppBrowserScreen(
             }.getOrNull()
             val candidate = UrlExtractor.extractFirstHttpUrl(clipText)
             if (candidate != null && UrlExtractor.isGrabbableSocialUrl(candidate)) {
-                if (isActiveTab && onInspectPostUrl != null && candidate != lastAutoGrabbedClipboard) {
+                if (activeTabState && onInspectPostUrl != null && candidate != lastAutoGrabbedClipboard) {
                     lastAutoGrabbedClipboard = candidate
                     triggerPostGrab(candidate)
                 } else {
@@ -274,7 +283,6 @@ fun InAppBrowserScreen(
             handler.removeCallbacksAndMessages(null)
             clipboard?.removePrimaryClipChangedListener(clipListener)
             runCatching { CookieManager.getInstance().flush() }
-            webViewRef = null
         }
     }
 
@@ -592,7 +600,15 @@ fun InAppBrowserScreen(
                     ) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
+                            update = { wv ->
+                                webViewRef = wv
+                                pendingLoadUrl?.let { url ->
+                                    pendingLoadUrl = null
+                                    wv.loadUrl(url)
+                                }
+                            },
                             onRelease = { wv ->
+                                if (webViewRef === wv) webViewRef = null
                                 wv.stopLoading()
                                 wv.removeJavascriptInterface("LunaSniffer")
                                 wv.destroy()
