@@ -18,6 +18,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.luna.android.LunaApplication
 import com.luna.android.MainActivity
+import com.luna.android.advanced.AdvancedOptions
 import com.luna.android.advanced.shouldUseAdvanced
 import com.luna.android.engine.DownloadSource
 import com.luna.android.engine.EngineStatus
@@ -144,7 +145,10 @@ class DownloadForegroundService : Service() {
                     )
                 }
                 if (source != null) {
-                    controller.enqueue(rawUrl, destination, explicitFileName, source = source)
+                    controller.enqueue(
+                        rawUrl, destination, explicitFileName,
+                        maxSegments = appContainer.segmentsPerFile.value, source = source,
+                    )
                 } else if (appContainer.advancedEngineEnabled.value && appContainer.advancedEngine.isSupported &&
                     shouldUseAdvanced(rawUrl)
                 ) {
@@ -197,7 +201,12 @@ class DownloadForegroundService : Service() {
             try {
                 if (!controller.isExternal(id)) return@launch
                 val result = try {
-                    appContainer.advancedEngine.download(rawUrl, id, destination) { percent, eta ->
+                    val options = AdvancedOptions(
+                        appContainer.advancedQuality.value,
+                        appContainer.advancedAllowPlaylist.value,
+                        appContainer.cookieForUrl(rawUrl),
+                    )
+                    appContainer.advancedEngine.download(rawUrl, id, destination, options) { percent, eta ->
                         controller.updateExternal(id, percent, eta)
                     }.getOrThrow()
                 } catch (_: Exception) {
@@ -208,6 +217,11 @@ class DownloadForegroundService : Service() {
                     if (!controller.isExternal(id)) return@launch
                     val finalized = appContainer.finalizeAndPublish(result.file, rawUrl)
                     controller.completeExternal(id, finalized.file, finalized.folder, finalized.contentUri)
+                    for (file in result.extraFiles) {
+                        val extra = appContainer.finalizeAndPublish(file, rawUrl)
+                        val extraId = controller.startExternal(rawUrl, extra.file.name)
+                        controller.completeExternal(extraId, extra.file, extra.folder, extra.contentUri)
+                    }
                 } else {
                     withContext(Dispatchers.Main.immediate) {
                         if (!controller.isExternal(id)) return@withContext
@@ -254,7 +268,10 @@ class DownloadForegroundService : Service() {
                         )
                     } else {
                         extracted.forEach { media ->
-                            controller.enqueue(media.url, destination, media.fileName, source = media.source)
+                            controller.enqueue(
+                                media.url, destination, media.fileName,
+                                maxSegments = appContainer.segmentsPerFile.value, source = media.source,
+                            )
                         }
                     }
                 } finally {
@@ -265,7 +282,7 @@ class DownloadForegroundService : Service() {
                 }
             }
         } else {
-            controller.enqueue(rawUrl, destination, explicitFileName)
+            controller.enqueue(rawUrl, destination, explicitFileName, maxSegments = appContainer.segmentsPerFile.value)
         }
     }
 

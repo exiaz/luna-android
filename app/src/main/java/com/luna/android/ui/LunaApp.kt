@@ -64,6 +64,7 @@ import com.luna.android.storage.FolderSettings
 import android.net.Uri
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
+import com.luna.android.advanced.AdvancedQuality
 import com.luna.android.advanced.shouldUseAdvanced
 import com.luna.android.appearance.AppIcon
 import com.luna.android.appearance.AppIconSwitcher
@@ -179,6 +180,9 @@ fun LunaApp(
     } else {
         val snapshot by appContainer.controller.state.collectAsStateWithLifecycle()
         val speedLimitEnabled by appContainer.speedLimitEnabled.collectAsStateWithLifecycle()
+        val speedLimitMbps by appContainer.speedLimitMbps.collectAsStateWithLifecycle()
+        val maxParallelDownloads by appContainer.maxParallelDownloads.collectAsStateWithLifecycle()
+        val segmentsPerFile by appContainer.segmentsPerFile.collectAsStateWithLifecycle()
         val wifiOnly by appContainer.wifiOnly.collectAsStateWithLifecycle()
         val backgroundClipboardMonitor by appContainer.backgroundClipboardMonitor.collectAsStateWithLifecycle()
         val photoFormat by appContainer.photoFormat.collectAsStateWithLifecycle()
@@ -187,6 +191,9 @@ fun LunaApp(
             items = remember(snapshot.items, folders) { snapshot.items.map { it.toUiItem(folders) } },
             selectedFilter = liveFilter,
             speedLimitEnabled = speedLimitEnabled,
+            speedLimitMbps = speedLimitMbps,
+            maxParallelDownloads = maxParallelDownloads,
+            segmentsPerFile = segmentsPerFile,
             wifiOnly = wifiOnly,
             backgroundClipboardMonitor = backgroundClipboardMonitor,
             photoFormat = photoFormat,
@@ -201,7 +208,10 @@ fun LunaApp(
     var selectedTab by rememberSaveable { mutableStateOf(LunaTab.DOWNLOADS) }
     var selectedDetailId by rememberSaveable { mutableStateOf<String?>(null) }
     var browserMounted by rememberSaveable { mutableStateOf(false) }
-    var dynamicIslandEnabled by rememberSaveable { mutableStateOf(true) }
+    val dynamicIslandEnabled = if (appContainer == null) true else {
+        val enabled by appContainer.dynamicIslandEnabled.collectAsStateWithLifecycle()
+        enabled
+    }
     var islandExpanded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(selectedTab) {
         if (selectedTab == LunaTab.BROWSER) browserMounted = true
@@ -233,6 +243,8 @@ fun LunaApp(
         val enabled by appContainer.advancedEngineEnabled.collectAsStateWithLifecycle()
         enabled
     }
+    val advancedQuality = appContainer?.advancedQuality?.collectAsStateWithLifecycle()?.value ?: AdvancedQuality.BEST
+    val advancedAllowPlaylist = appContainer?.advancedAllowPlaylist?.collectAsStateWithLifecycle()?.value ?: false
     var engineVersion by remember { mutableStateOf<String?>(null) }
     var engineUpdateStatus by remember { mutableStateOf<String?>(null) }
     var engineUpdating by remember { mutableStateOf(false) }
@@ -450,19 +462,6 @@ fun LunaApp(
         startUrlDownload(url)
     }
 
-    fun togglePauseAll() {
-        if (appContainer == null) {
-            stateHolder.togglePauseAll()
-        } else {
-            val snapshot = appContainer.controller.state.value
-            if (snapshot.activeCount > 0 || snapshot.queuedCount > 0) {
-                DownloadForegroundService.pauseAll(context)
-            } else if (snapshot.pausedCount > 0) {
-                DownloadForegroundService.resumeAll(context)
-            }
-        }
-    }
-
     fun toggleItemPause(id: String) {
         if (appContainer == null) {
             stateHolder.toggleItemPause(id)
@@ -471,7 +470,7 @@ fun LunaApp(
             when (item.status) {
                 EngineStatus.DOWNLOADING, EngineStatus.PROBING, EngineStatus.QUEUED ->
                     DownloadForegroundService.pause(context, id)
-                EngineStatus.PAUSED, EngineStatus.FAILED ->
+                EngineStatus.PAUSED, EngineStatus.FAILED, EngineStatus.LINK_EXPIRED ->
                     DownloadForegroundService.resume(context, id)
                 else -> Unit
             }
@@ -493,9 +492,7 @@ fun LunaApp(
         if (appContainer == null) {
             stateHolder.toggleSpeedLimit()
         } else {
-            val next = !appContainer.speedLimitEnabled.value
-            appContainer.speedLimitEnabled.value = next
-            appContainer.controller.setSpeedLimitBytesPerSec(if (next) 5L * 1024L * 1024L else 0L)
+            appContainer.setSpeedLimit(!appContainer.speedLimitEnabled.value)
         }
     }
 
@@ -570,6 +567,22 @@ fun LunaApp(
                                             if (appContainer == null) stateHolder.setFilter(filter) else liveFilter = filter
                                         },
                                         onToggleItemPause = ::toggleItemPause,
+                                        onPauseAll = {
+                                            if (appContainer == null) stateHolder.togglePauseAll()
+                                            else DownloadForegroundService.pauseAll(context)
+                                        },
+                                        onResumeAll = {
+                                            if (appContainer == null) stateHolder.togglePauseAll()
+                                            else DownloadForegroundService.resumeAll(context)
+                                        },
+                                        onRetryAllFailed = {
+                                            if (appContainer == null) {
+                                                uiState.items.filter { it.status == DownloadStatus.FAILED }
+                                                    .forEach { stateHolder.toggleItemPause(it.id) }
+                                            } else {
+                                                appContainer.controller.retryAllFailed(appContainer.downloadDir)
+                                            }
+                                        },
                                         onRemoveItem = ::removeDownloadItem,
                                         onShareItems = ::shareMultipleItems,
                                         onDeleteItems = ::deleteLibraryItems,
@@ -586,6 +599,7 @@ fun LunaApp(
                                         onDeleteItems = ::deleteLibraryItems,
                                         onClearHistory = ::clearLibraryHistory,
                                         onOpenAddUrl = { showAddUrlDialog = true },
+                                        onRedownloadItem = { item -> item.sourceUrl?.let(::startUrlDownload) },
                                     )
 
                                     LunaTab.SETTINGS -> SettingsScreen(
@@ -634,6 +648,12 @@ fun LunaApp(
                                         engineVersion = engineVersion,
                                         engineUpdateStatus = engineUpdateStatus,
                                         engineUpdating = engineUpdating,
+                                        selectedQuality = advancedQuality,
+                                        allowPlaylist = advancedAllowPlaylist,
+                                        onSelectQuality = { appContainer?.setAdvancedQuality(it) },
+                                        onToggleAllowPlaylist = {
+                                            appContainer?.let { it.setAdvancedAllowPlaylist(!it.advancedAllowPlaylist.value) }
+                                        },
                                         onToggleEngine = {
                                             appContainer?.let { it.advancedEngineEnabled.value = !it.advancedEngineEnabled.value }
                                         },
@@ -650,17 +670,21 @@ fun LunaApp(
                                         },
                                         dynamicIslandEnabled = dynamicIslandEnabled,
                                         onToggleDynamicIsland = {
-                                            dynamicIslandEnabled = !dynamicIslandEnabled
-                                            if (!dynamicIslandEnabled) islandExpanded = false
+                                            appContainer?.setDynamicIslandEnabled(!dynamicIslandEnabled)
+                                            if (dynamicIslandEnabled) islandExpanded = false
                                         },
                                         onToggleWifiOnly = {
                                             if (appContainer == null) stateHolder.toggleWifiOnly()
-                                            else appContainer.wifiOnly.value = !appContainer.wifiOnly.value
+                                            else appContainer.setWifiOnly(!appContainer.wifiOnly.value)
                                         },
                                         onToggleBackgroundClipboard = {
                                             if (appContainer == null) stateHolder.toggleBackgroundClipboard()
-                                            else appContainer.backgroundClipboardMonitor.value = !appContainer.backgroundClipboardMonitor.value
+                                            else appContainer.setBackgroundClipboardMonitor(!appContainer.backgroundClipboardMonitor.value)
                                         },
+                                        onToggleSpeedLimit = ::toggleSpeedLimit,
+                                        onSelectSpeedLimitMbps = { mbps -> appContainer?.setSpeedLimit(uiState.speedLimitEnabled, mbps) },
+                                        onSelectMaxParallel = { appContainer?.setMaxParallelDownloads(it) },
+                                        onSelectSegmentsPerFile = { appContainer?.setSegmentsPerFile(it) },
                                     )
 
                                     LunaTab.BROWSER -> Unit
@@ -884,7 +908,8 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
         else -> MediaCategory.FILE
     }
     val uiStatus = when (status) {
-        EngineStatus.QUEUED, EngineStatus.PROBING, EngineStatus.DOWNLOADING -> DownloadStatus.DOWNLOADING
+        EngineStatus.QUEUED -> DownloadStatus.QUEUED
+        EngineStatus.PROBING, EngineStatus.DOWNLOADING -> DownloadStatus.DOWNLOADING
         EngineStatus.PAUSED -> DownloadStatus.PAUSED
         EngineStatus.COMPLETED -> DownloadStatus.COMPLETED
         EngineStatus.LINK_EXPIRED, EngineStatus.FAILED -> DownloadStatus.FAILED
@@ -893,6 +918,7 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
     val progress = externalProgress
         ?: if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
     val eta = when {
+        uiStatus == DownloadStatus.QUEUED -> "Queued"
         uiStatus == DownloadStatus.PAUSED -> "Paused"
         uiStatus == DownloadStatus.COMPLETED -> "Done"
         uiStatus == DownloadStatus.FAILED -> errorMessage ?: "Failed"
@@ -928,5 +954,6 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
         localFilePath = finalFilePath.takeIf { it.isNotBlank() },
         isExternal = isExternal,
         contentUri = contentUri,
+        sourceUrl = source?.postUrl ?: url,
     )
 }

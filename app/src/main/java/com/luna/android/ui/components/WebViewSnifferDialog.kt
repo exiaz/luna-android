@@ -3,6 +3,7 @@ package com.luna.android.ui.components
 import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Color as AndroidColor
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -20,9 +21,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -55,11 +58,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +75,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -78,6 +84,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +92,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,6 +112,7 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -165,6 +175,18 @@ fun InAppBrowserScreen(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pendingLoadUrl by remember { mutableStateOf<String?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
+    var desktopMode by rememberSaveable { mutableStateOf(false) }
+    val mobileUserAgent = remember(context) {
+        runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
+            ?.replace("; wv", "")
+            ?.takeIf { it.isNotBlank() }
+            ?: CHROME_MOBILE_UA
+    }
+    val browserPrefs = remember(context) {
+        context.getSharedPreferences("luna_browser_prefs", Context.MODE_PRIVATE)
+    }
+    var bookmarks by remember(browserPrefs) { mutableStateOf(browserPrefs.readBrowserBookmarks()) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(initialUrl.isNotBlank()) }
     var pageError by remember { mutableStateOf<String?>(null) }
@@ -254,6 +276,32 @@ fun InAppBrowserScreen(
 
     var lastAutoGrabbedClipboard by remember { mutableStateOf<String?>(null) }
     val activeTabState by rememberUpdatedState(isActiveTab)
+
+    LaunchedEffect(isActiveTab, webViewRef) {
+        if (isActiveTab) {
+            webViewRef?.onResume()
+            webViewRef?.resumeTimers()
+        } else {
+            webViewRef?.onPause()
+            webViewRef?.pauseTimers()
+        }
+    }
+
+    DisposableEffect(browserPrefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "bookmarks" || key == null) bookmarks = browserPrefs.readBrowserBookmarks()
+        }
+        browserPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { browserPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    fun toggleBookmark(url: String) {
+        val updated = browserPrefs.readBrowserBookmarks().toMutableMap()
+        if (updated.remove(url) == null) {
+            updated[url] = webViewRef?.title?.takeIf { it.isNotBlank() } ?: hostOf(url) ?: url
+        }
+        browserPrefs.edit().putString("bookmarks", JSONObject(updated).toString()).apply()
+    }
 
     DisposableEffect(context) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -370,6 +418,24 @@ fun InAppBrowserScreen(
                         modifier = Modifier.size(18.dp),
                     )
                 }
+                val forwardEnabled = !showHomePage && canGoForward
+                SnifferIconButton(
+                    onClick = {
+                        if (forwardEnabled) {
+                            pageError = null
+                            webViewRef?.goForward()
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Forward",
+                        tint = if (forwardEnabled) colors.text else colors.faint,
+                        modifier = Modifier.size(18.dp).semantics {
+                            if (!forwardEnabled) disabled()
+                        },
+                    )
+                }
                 SnifferIconButton(
                     onClick = {
                         showHomePage = true
@@ -452,6 +518,37 @@ fun InAppBrowserScreen(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close",
                             tint = colors.text,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SnifferIconButton(
+                    onClick = {
+                        desktopMode = !desktopMode
+                        webViewRef?.applyBrowserMode(desktopMode, mobileUserAgent)
+                        if (!showHomePage) webViewRef?.reload()
+                    },
+                ) {
+                    Text(
+                        text = "PC",
+                        style = LunaTypography.Chip,
+                        color = if (desktopMode) colors.accent else colors.muted,
+                    )
+                }
+                if (!showHomePage && hostOf(currentUrl) != null) {
+                    val bookmarked = currentUrl in bookmarks
+                    SnifferIconButton(onClick = { toggleBookmark(currentUrl) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = if (bookmarked) "Remove bookmark" else "Add bookmark",
+                            tint = if (bookmarked) colors.accent else colors.muted,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -602,6 +699,7 @@ fun InAppBrowserScreen(
                             modifier = Modifier.fillMaxSize(),
                             update = { wv ->
                                 webViewRef = wv
+                                wv.applyBrowserMode(desktopMode, mobileUserAgent)
                                 pendingLoadUrl?.let { url ->
                                     pendingLoadUrl = null
                                     wv.loadUrl(url)
@@ -628,8 +726,6 @@ fun InAppBrowserScreen(
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
                                     settings.textZoom = 100
-                                    settings.useWideViewPort = true
-                                    settings.loadWithOverviewMode = true
                                     settings.setSupportZoom(true)
                                     settings.builtInZoomControls = true
                                     settings.displayZoomControls = false
@@ -641,11 +737,7 @@ fun InAppBrowserScreen(
                                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                                         settings.safeBrowsingEnabled = true
                                     }
-                                    val defaultUa = runCatching { WebSettings.getDefaultUserAgent(ctx) }.getOrNull()
-                                    settings.userAgentString = defaultUa
-                                        ?.replace("; wv", "")
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?: CHROME_MOBILE_UA
+                                    applyBrowserMode(desktopMode, mobileUserAgent)
 
                                     val bridge = LunaSnifferBridge(
                                         onMediaBatch = { batch -> post { mergeDetectedItems(batch) } },
@@ -692,6 +784,7 @@ fun InAppBrowserScreen(
                                             pageError = null
                                             isLoading = true
                                             canGoBack = view?.canGoBack() == true
+                                            canGoForward = view?.canGoForward() == true
                                             if (!url.isNullOrBlank() && url != currentUrl) {
                                                 // Discard stale post scan results after navigation.
                                                 inspectedPostMedia = emptyList()
@@ -706,6 +799,7 @@ fun InAppBrowserScreen(
                                         override fun onPageFinished(view: WebView?, url: String?) {
                                             isLoading = false
                                             canGoBack = view?.canGoBack() == true
+                                            canGoForward = view?.canGoForward() == true
                                             if (!url.isNullOrBlank()) {
                                                 currentUrl = url
                                                 urlInput = url
@@ -713,6 +807,12 @@ fun InAppBrowserScreen(
                                             }
                                             runCatching { CookieManager.getInstance().flush() }
                                             view?.evaluateJavascript(DOM_SCANNER_JS, null)
+                                        }
+
+                                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                            super.doUpdateVisitedHistory(view, url, isReload)
+                                            canGoBack = view?.canGoBack() == true
+                                            canGoForward = view?.canGoForward() == true
                                         }
 
                                         override fun onReceivedError(
@@ -783,6 +883,11 @@ fun InAppBrowserScreen(
                                 onQueryChange = { homeSearchQuery = it },
                                 onSubmit = { navigateTo(it) },
                                 onSelectSite = { url -> navigateTo(url) },
+                                bookmarks = bookmarks,
+                                onRemoveBookmark = { url ->
+                                    val updated = browserPrefs.readBrowserBookmarks() - url
+                                    browserPrefs.edit().putString("bookmarks", JSONObject(updated).toString()).apply()
+                                },
                             )
                         }
 
@@ -1158,12 +1263,30 @@ fun InAppBrowserScreen(
             }
 }
 
+private fun WebView.applyBrowserMode(desktopMode: Boolean, mobileUserAgent: String) {
+    val userAgent = if (desktopMode) {
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    } else {
+        mobileUserAgent
+    }
+    if (settings.userAgentString != userAgent) settings.userAgentString = userAgent
+    settings.useWideViewPort = desktopMode
+    settings.loadWithOverviewMode = desktopMode
+}
+
+private fun SharedPreferences.readBrowserBookmarks(): Map<String, String> {
+    val entries = runCatching { JSONObject(getString("bookmarks", "{}").orEmpty()) }.getOrNull()
+        ?: return emptyMap()
+    return entries.keys().asSequence().associateWith { entries.optString(it, it) }
+}
+
 private data class QuickDialSite(
     val name: String,
     val subtitle: String,
     val url: String,
     val badge: String,
     val color: Color,
+    val isBookmark: Boolean = false,
 )
 
 private val QUICK_DIAL_SITES = listOf(
@@ -1177,14 +1300,20 @@ private val QUICK_DIAL_SITES = listOf(
     QuickDialSite("Google", "Web Search", "https://www.google.com/", "G", Color(0xFF34A853)),
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BrowserQuickDialHome(
     query: String,
     onQueryChange: (String) -> Unit,
     onSubmit: (String) -> Unit,
     onSelectSite: (String) -> Unit,
+    bookmarks: Map<String, String>,
+    onRemoveBookmark: (String) -> Unit,
 ) {
     val colors = LunaTheme.colors
+    val savedSites = bookmarks.map { (url, title) ->
+        QuickDialSite(title, hostOf(url) ?: url, url, "★", colors.accent, isBookmark = true)
+    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = Modifier
@@ -1268,14 +1397,18 @@ private fun BrowserQuickDialHome(
             }
         }
 
-        items(QUICK_DIAL_SITES, key = { it.url }) { site ->
+        items(savedSites + QUICK_DIAL_SITES, key = { "${it.isBookmark}:${it.url}" }) { site ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(LunaShapes.Card)
                     .background(colors.card)
                     .border(1.dp, colors.line, LunaShapes.Card)
-                    .clickable { onSelectSite(site.url) }
+                    .combinedClickable(
+                        onClick = { onSelectSite(site.url) },
+                        onLongClickLabel = if (site.isBookmark) "Remove bookmark" else null,
+                        onLongClick = if (site.isBookmark) ({ onRemoveBookmark(site.url) }) else null,
+                    )
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

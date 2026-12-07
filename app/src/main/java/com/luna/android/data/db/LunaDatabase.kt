@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 @Database(
     entities = [DownloadEntity::class, DownloadSegmentEntity::class, DownloadHistoryEntity::class],
     version = 4,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class LunaDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao

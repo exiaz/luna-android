@@ -12,7 +12,7 @@ import org.json.JSONObject
 internal class LunaSnifferBridge(
     private val onMediaBatch: (List<DetectedMediaItem>) -> Unit,
     private val onActiveAccount: (String?) -> Unit,
-    // shortcut: host check cannot tell cross-origin iframes apart; upgrade to WebViewCompat.addWebMessageListener with origin rules.
+    // Top-frame script guard + trusted-host check + strict http(s) scheme/host validation below.
     private val isTrusted: () -> Boolean = { true },
 ) {
     @JavascriptInterface
@@ -23,19 +23,21 @@ internal class LunaSnifferBridge(
             for (i in 0 until array.length()) {
                 val obj: JSONObject = array.optJSONObject(i) ?: continue
                 val url = obj.optString("url").trim()
-                if (!url.startsWith("http", ignoreCase = true)) continue
+                if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) continue
+                val host = runCatching { URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault("")
+                if (host.isBlank()) continue
                 val lower = url.lowercase(Locale.ROOT)
                 if (SNIFF_JUNK_PATTERNS.any { it in lower }) continue
                 val isVideo = obj.optBoolean("isVideo", VIDEO_SNIFF_REGEX.containsMatchIn(lower))
-                val thumb = obj.optString("poster").trim().takeIf { it.startsWith("http", ignoreCase = true) }
-                    ?: if (!isVideo) url else null
+                val thumb = obj.optString("poster").trim().takeIf {
+                    it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true)
+                } ?: if (!isVideo) url else null
                 val width = obj.optInt("width", 0).takeIf { it > 0 }
                 val height = obj.optInt("height", 0).takeIf { it > 0 }
                 val author = normalizeAuthor(obj.optString("author"))
                 val caption = obj.optString("caption").trim().takeIf { it.isNotBlank() }?.take(140)
                 val isAvatar = obj.optBoolean("isAvatar", false) || isAvatarMediaUrl(url, width, height)
                 val fromApi = obj.optBoolean("fromApi", false)
-                val host = runCatching { URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault("")
                 add(
                     DetectedMediaItem(
                         url = url,

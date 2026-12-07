@@ -64,12 +64,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.luna.android.R
 import com.luna.android.storage.PhotoDownloadFormat
 import com.luna.android.ui.model.DownloadStatus
 import com.luna.android.ui.model.LunaTab
@@ -162,10 +164,11 @@ fun LunaStatusPill(
 ) {
     val colors = LunaTheme.colors
     val (label, fg, bg) = when (status) {
-        DownloadStatus.DOWNLOADING -> Triple("Downloading", colors.accent, colors.accentSoft)
-        DownloadStatus.PAUSED -> Triple("Paused", colors.warn, colors.warnBg)
-        DownloadStatus.COMPLETED -> Triple("Done", colors.ok, colors.okBg)
-        DownloadStatus.FAILED -> Triple("Failed", colors.err, colors.errBg)
+        DownloadStatus.DOWNLOADING -> Triple(stringResource(R.string.status_downloading), colors.accent, colors.accentSoft)
+        DownloadStatus.QUEUED -> Triple(stringResource(R.string.status_queued), colors.muted, colors.tile)
+        DownloadStatus.PAUSED -> Triple(stringResource(R.string.status_paused), colors.warn, colors.warnBg)
+        DownloadStatus.COMPLETED -> Triple(stringResource(R.string.status_done), colors.ok, colors.okBg)
+        DownloadStatus.FAILED -> Triple(stringResource(R.string.status_failed), colors.err, colors.errBg)
     }
     Box(
         modifier = modifier
@@ -240,16 +243,17 @@ fun LiveControlBar(
             )
             // Nothing to pause or resume: hide the button instead of offering a no-op.
             if (hasActive || pausedCount > 0) {
+                val transferAction = stringResource(if (hasActive) R.string.action_pause_all else R.string.action_resume_all)
                 ControlButton(
-                    label = if (hasActive) "Pause all" else "Resume all",
-                    description = if (hasActive) "Pause all downloads" else "Resume all downloads",
+                    label = transferAction,
+                    description = transferAction,
                     primary = true,
                     onClick = onTogglePauseAll,
                 )
             }
             ControlButton(
                 icon = Icons.Rounded.Add,
-                description = "Add link",
+                description = stringResource(R.string.action_add_link),
                 onClick = onAddUrl,
             )
         }
@@ -369,28 +373,28 @@ fun LunaBottomNav(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             NavTabItem(
-                label = LunaTab.DOWNLOADS.label,
+                label = stringResource(R.string.nav_downloads),
                 icon = Icons.Rounded.Home,
                 selected = selectedTab == LunaTab.DOWNLOADS,
                 badgeCount = activeCount,
                 onClick = { onSelectTab(LunaTab.DOWNLOADS) },
             )
             NavTabItem(
-                label = LunaTab.BROWSER.label,
+                label = stringResource(R.string.nav_browser),
                 icon = LunaIcons.Language,
                 selected = selectedTab == LunaTab.BROWSER,
                 badgeCount = 0,
                 onClick = { onSelectTab(LunaTab.BROWSER) },
             )
             NavTabItem(
-                label = LunaTab.LIBRARY.label,
+                label = stringResource(R.string.nav_library),
                 icon = LunaIcons.Folder,
                 selected = selectedTab == LunaTab.LIBRARY,
                 badgeCount = 0,
                 onClick = { onSelectTab(LunaTab.LIBRARY) },
             )
             NavTabItem(
-                label = LunaTab.SETTINGS.label,
+                label = stringResource(R.string.nav_settings),
                 icon = Icons.Rounded.Settings,
                 selected = selectedTab == LunaTab.SETTINGS,
                 badgeCount = 0,
@@ -504,7 +508,7 @@ fun AddUrlDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Add link",
+                        text = stringResource(R.string.action_add_link),
                         style = LunaTypography.PageTitle.copy(fontSize = 20.sp),
                         color = colors.text,
                     )

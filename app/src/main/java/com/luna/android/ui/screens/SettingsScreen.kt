@@ -1,11 +1,16 @@
 package com.luna.android.ui.screens
 
+import android.app.AppOpsManager
+import android.os.Build
+import android.os.Process
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -30,11 +37,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.ImageBitmap
+import com.luna.android.R
+import com.luna.android.advanced.AdvancedQuality
 import com.luna.android.appearance.AppIcon
 import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.storage.FolderSettings
@@ -77,6 +89,14 @@ fun SettingsScreen(
     onToggleWifiOnly: () -> Unit,
     onToggleBackgroundClipboard: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleSpeedLimit: () -> Unit = {},
+    onSelectSpeedLimitMbps: (Int) -> Unit = {},
+    onSelectMaxParallel: (Int) -> Unit = {},
+    onSelectSegmentsPerFile: (Int) -> Unit = {},
+    selectedQuality: AdvancedQuality = AdvancedQuality.BEST,
+    allowPlaylist: Boolean = false,
+    onSelectQuality: (AdvancedQuality) -> Unit = {},
+    onToggleAllowPlaylist: () -> Unit = {},
 ) {
     val colors = LunaTheme.colors
     val versionLabel = "v${com.luna.android.BuildConfig.VERSION_NAME.substringBefore('-')}"
@@ -105,11 +125,14 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom,
         ) {
+            val titlePrefix = stringResource(R.string.settings_title_prefix)
+            val titleAccent = stringResource(R.string.settings_title_accent)
             Text(
                 text = buildAnnotatedString {
-                    append("Luna ")
+                    append(titlePrefix)
+                    append(' ')
                     withStyle(SpanStyle(color = colors.accent)) {
-                        append("settings")
+                        append(titleAccent)
                     }
                 },
                 style = LunaTypography.PageTitle,
@@ -152,6 +175,10 @@ fun SettingsScreen(
             updating = engineUpdating,
             onToggle = onToggleEngine,
             onUpdate = onUpdateEngine,
+            selectedQuality = selectedQuality,
+            allowPlaylist = allowPlaylist,
+            onSelectQuality = onSelectQuality,
+            onToggleAllowPlaylist = onToggleAllowPlaylist,
         )
 
         // Engine & Storage Card
@@ -160,7 +187,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
         ) {
             Text(
-                text = "Engine & storage",
+                text = stringResource(R.string.section_engine_storage),
                 style = LunaTypography.CardTitle,
                 color = colors.accent,
             )
@@ -181,7 +208,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Photo format",
+                    text = stringResource(R.string.label_photo_format),
                     style = LunaTypography.Body,
                     color = colors.muted,
                 )
@@ -208,6 +235,36 @@ fun SettingsScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
+            SettingNumberOptions(
+                label = stringResource(R.string.label_parallel_downloads),
+                options = listOf(1, 2, 3, 4, 5),
+                selected = uiState.maxParallelDownloads,
+                onSelect = onSelectMaxParallel,
+            )
+            Spacer(Modifier.height(8.dp))
+            SettingNumberOptions(
+                label = stringResource(R.string.label_segments_per_file),
+                options = listOf(4, 8, 12, 16),
+                selected = uiState.segmentsPerFile,
+                onSelect = onSelectSegmentsPerFile,
+            )
+            Spacer(Modifier.height(8.dp))
+            SettingSwitchRow(
+                title = stringResource(R.string.label_speed_limit),
+                subtitle = "Set a maximum download speed",
+                checked = uiState.speedLimitEnabled,
+                onCheckedChange = onToggleSpeedLimit,
+            )
+            if (uiState.speedLimitEnabled) {
+                Spacer(Modifier.height(8.dp))
+                SettingNumberOptions(
+                    label = "Download speed (MB/s)",
+                    options = listOf(2, 5, 10, 20),
+                    selected = uiState.speedLimitMbps,
+                    onSelect = onSelectSpeedLimitMbps,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = "Info (read-only)",
                 style = LunaTypography.Meta,
@@ -215,10 +272,6 @@ fun SettingsScreen(
             )
             Spacer(Modifier.height(6.dp))
             SettingInfoRow(label = "Video format", value = "MP4")
-            Spacer(Modifier.height(8.dp))
-            SettingInfoRow(label = "Max parallel downloads", value = "3")
-            Spacer(Modifier.height(8.dp))
-            SettingInfoRow(label = "Segments per file", value = "8 (1–16 adaptive)")
         }
 
         // Network & Notifications Card
@@ -227,7 +280,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
         ) {
             Text(
-                text = "Battery & notifications",
+                text = stringResource(R.string.section_battery_notifications),
                 style = LunaTypography.CardTitle,
                 color = colors.accent,
             )
@@ -241,7 +294,7 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
-                        text = "Live notification permission",
+                        text = stringResource(R.string.label_live_notification),
                         style = LunaTypography.CardTitle,
                         color = colors.text,
                     )
@@ -267,14 +320,14 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(10.dp))
             SettingSwitchRow(
-                title = "In-app Dynamic Island",
+                title = stringResource(R.string.label_dynamic_island),
                 subtitle = "Show live transfer pill while browsing other tabs",
                 checked = dynamicIslandEnabled,
                 onCheckedChange = onToggleDynamicIsland,
             )
             Spacer(Modifier.height(10.dp))
             SettingSwitchRow(
-                title = "Wi-Fi only",
+                title = stringResource(R.string.label_wifi_only),
                 subtitle = "Pause active downloads on mobile data",
                 checked = uiState.wifiOnly,
                 onCheckedChange = onToggleWifiOnly,
@@ -283,25 +336,94 @@ fun SettingsScreen(
 
         // Quick Grab Clipboard Monitor
         if (FlavorCapabilities.supportsBackgroundClipboard) {
+            val context = LocalContext.current
+            val appOp = "android:read_clipboard_in_background"
+            val permissionGranted = runCatching {
+                val appOps = context.getSystemService(AppOpsManager::class.java)
+                val uid = Process.myUid()
+                @Suppress("DEPRECATION")
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    appOps?.unsafeCheckOpNoThrow(appOp, uid, context.packageName)
+                } else {
+                    appOps?.checkOpNoThrow(appOp, uid, context.packageName)
+                }
+                mode == AppOpsManager.MODE_ALLOWED
+            }.getOrDefault(false)
             LunaCard(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(16.dp),
             ) {
                 Text(
-                    text = "Quick grab",
+                    text = stringResource(R.string.section_quick_grab),
                     style = LunaTypography.CardTitle,
                     color = colors.accent,
                 )
                 Spacer(Modifier.height(8.dp))
-                SettingSwitchRow(
-                    title = "Background clipboard monitor",
-                    subtitle = "Uses ADB / Shizuku READ_CLIPBOARD_IN_BACKGROUND (no Accessibility)",
-                    checked = uiState.backgroundClipboardMonitor,
-                    onCheckedChange = onToggleBackgroundClipboard,
+                Text(
+                    text = "Background clipboard monitor",
+                    style = LunaTypography.CardTitle,
+                    color = colors.text,
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(LunaShapes.Chip)
+                        .background(if (permissionGranted) colors.okBg else colors.warnBg)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = if (permissionGranted) "Permission granted" else "Needs ADB / Shizuku",
+                        style = LunaTypography.Chip,
+                        color = if (permissionGranted) colors.ok else colors.warn,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "adb shell appops set ${context.packageName} READ_CLIPBOARD_IN_BACKGROUND allow",
+                    style = LunaTypography.Meta,
+                    color = colors.muted,
                 )
             }
         }
         Spacer(Modifier.height(LocalOverlayInsets.current.calculateBottomPadding() + 12.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingNumberOptions(
+    label: String,
+    options: List<Int>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val colors = LunaTheme.colors
+    Text(text = label, style = LunaTypography.Body, color = colors.muted)
+    Spacer(Modifier.height(4.dp))
+    FlowRow(
+        modifier = Modifier.selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { option ->
+            val isSelected = option == selected
+            Box(
+                modifier = Modifier
+                    .clip(LunaShapes.Chip)
+                    .background(if (isSelected) colors.accent else colors.tile)
+                    .then(if (isSelected) Modifier else Modifier.border(1.dp, colors.line, LunaShapes.Chip))
+                    .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(option) })
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = option.toString(),
+                    style = LunaTypography.Chip,
+                    color = if (isSelected) colors.onAccent else colors.text,
+                )
+            }
+        }
     }
 }
 

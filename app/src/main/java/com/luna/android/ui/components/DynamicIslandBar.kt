@@ -73,9 +73,18 @@ fun DynamicIslandBar(
     ) {
         if (item == null) return@AnimatedVisibility
         val isPaused = item.status == DownloadStatus.PAUSED
+        val isQueued = item.status == DownloadStatus.QUEUED
+        val statusLabel = when {
+            isPaused -> "Paused"
+            isQueued -> "Queued"
+            else -> "Downloading"
+        }
         val pct = (item.progress * 100f).roundToInt().coerceIn(0, 100)
-        val badgeText = if (isPaused) "II $pct%" else "↓ $pct%"
-        val prefix = if (isPaused) "Paused · " else "Downloading · "
+        val badgeText = when {
+            isPaused -> "II $pct%"
+            isQueued -> "$pct%"
+            else -> "↓ $pct%"
+        }
 
         Surface(
             modifier = Modifier
@@ -100,7 +109,7 @@ fun DynamicIslandBar(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "$prefix${item.name}",
+                        text = "$statusLabel · ${item.name}",
                         style = LunaTypography.Body.copy(fontWeight = FontWeight.Medium),
                         color = colors.text,
                         maxLines = 1,
@@ -141,7 +150,7 @@ fun DynamicIslandBar(
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             Text(
-                                text = if (isPaused) "Paused" else "Downloading",
+                                text = statusLabel,
                                 style = LunaTypography.Chip.copy(fontSize = 12.sp),
                                 color = colors.text,
                             )
@@ -177,9 +186,11 @@ fun DynamicIslandBar(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        val speedLabel = if (isPaused) "Paused" else "${formatSpeedMb(item.speedBytesPerSec)} MB/s"
+                        val progressLabel = if (isPaused || isQueued) "$pct%" else {
+                            "$pct% · ${formatSpeedMb(item.speedBytesPerSec)} MB/s"
+                        }
                         Text(
-                            text = "$pct% · $speedLabel",
+                            text = progressLabel,
                             style = LunaTypography.Meta.copy(fontSize = 12.sp),
                             color = colors.muted,
                         )

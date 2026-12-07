@@ -17,6 +17,7 @@ private object UnsupportedAdvancedEngine : AdvancedEngine {
         url: String,
         taskId: String,
         destDir: File,
+        options: AdvancedOptions,
         onProgress: (percent: Float, etaSeconds: Long) -> Unit,
     ): Result<AdvancedResult> = unsupported()
 

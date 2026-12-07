@@ -18,6 +18,7 @@ enum class MediaCategory {
 
 enum class DownloadStatus {
     DOWNLOADING,
+    QUEUED,
     PAUSED,
     COMPLETED,
     FAILED,
@@ -56,6 +57,8 @@ data class DownloadItem(
     val localFilePath: String? = null,
     val isExternal: Boolean = false,
     val contentUri: String? = null,
+    val sourceUrl: String? = null,
+    val createdAtMs: Long = 0L,
 )
 
 internal fun DownloadItem.externalProgressLabel(): String = buildString {
@@ -68,11 +71,15 @@ data class LunaUiState(
     val items: List<DownloadItem> = defaultSampleItems(),
     val selectedFilter: QueueFilter = QueueFilter.ALL,
     val speedLimitEnabled: Boolean = false,
-    val speedLimitLabel: String = "5 MB/s",
+    val speedLimitMbps: Int = 5,
     val wifiOnly: Boolean = true,
     val backgroundClipboardMonitor: Boolean = false,
     val photoFormat: PhotoDownloadFormat = PhotoDownloadFormat.ORIGINAL,
+    val maxParallelDownloads: Int = 3,
+    val segmentsPerFile: Int = 8,
 ) {
+    val speedLimitLabel: String get() = "$speedLimitMbps MB/s"
+
     val activeItems: List<DownloadItem>
         get() = items.filter { it.status == DownloadStatus.DOWNLOADING }
 
@@ -81,6 +88,10 @@ data class LunaUiState(
 
     val pausedCount: Int
         get() = items.count { it.status == DownloadStatus.PAUSED }
+
+    val queuedCount: Int get() = items.count { it.status == DownloadStatus.QUEUED }
+
+    val failedCount: Int get() = items.count { it.status == DownloadStatus.FAILED }
 
     val completedItems: List<DownloadItem>
         get() = items.filter { it.status == DownloadStatus.COMPLETED }
@@ -93,16 +104,21 @@ data class LunaUiState(
 
     val primaryActiveItem: DownloadItem?
         get() = activeItems.firstOrNull()
+            ?: items.firstOrNull { it.status == DownloadStatus.QUEUED }
             ?: items.firstOrNull { it.status == DownloadStatus.PAUSED }
 
     val filteredItems: List<DownloadItem>
         get() = when (selectedFilter) {
             QueueFilter.ALL -> items
-            QueueFilter.ACTIVE -> items.filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PAUSED }
-            QueueFilter.QUEUED -> items.filter { it.status == DownloadStatus.COMPLETED || it.status == DownloadStatus.FAILED }
+            QueueFilter.ACTIVE -> items.filter {
+                it.status == DownloadStatus.DOWNLOADING ||
+                    it.status == DownloadStatus.QUEUED ||
+                    it.status == DownloadStatus.PAUSED
+            }
+            QueueFilter.QUEUED -> items.filter { it.status == DownloadStatus.QUEUED }
             QueueFilter.DOWNLOADING -> items.filter { it.status == DownloadStatus.DOWNLOADING }
             QueueFilter.PAUSED -> items.filter { it.status == DownloadStatus.PAUSED }
-            QueueFilter.DONE -> items.filter { it.status == DownloadStatus.COMPLETED }
+            QueueFilter.DONE -> items.filter { it.status == DownloadStatus.COMPLETED || it.status == DownloadStatus.FAILED }
         }
 }
 
@@ -118,7 +134,7 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
                 item
             } else {
                 when (item.status) {
-                    DownloadStatus.DOWNLOADING -> item.copy(
+                    DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> item.copy(
                         status = DownloadStatus.PAUSED,
                         speedBytesPerSec = 0L,
                         etaLabel = "Paused",
@@ -136,10 +152,10 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
     }
 
     fun togglePauseAll() {
-        val hasActive = uiState.activeCount > 0
+        val hasActive = uiState.activeCount + uiState.queuedCount > 0
         val updated = uiState.items.map { item ->
             when {
-                hasActive && item.status == DownloadStatus.DOWNLOADING -> item.copy(
+                hasActive && (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED) -> item.copy(
                     status = DownloadStatus.PAUSED,
                     speedBytesPerSec = 0L,
                     etaLabel = "Paused",

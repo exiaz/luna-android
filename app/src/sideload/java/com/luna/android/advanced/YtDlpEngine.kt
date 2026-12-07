@@ -31,6 +31,7 @@ internal class YtDlpEngine(private val appContext: Context) : AdvancedEngine {
         url: String,
         taskId: String,
         destDir: File,
+        options: AdvancedOptions,
         onProgress: (percent: Float, etaSeconds: Long) -> Unit,
     ): Result<AdvancedResult> {
         prepare().getOrElse { return Result.failure(it) }
@@ -43,8 +44,14 @@ internal class YtDlpEngine(private val appContext: Context) : AdvancedEngine {
 
                 // A relative template: an absolute one would make yt-dlp ignore the -P paths below.
                 val outputTemplate = "%(title).80B [%(id)s].%(ext)s"
+                val cookiesFile = options.cookieHeader?.takeIf { it.isNotBlank() }
+                    ?.let { buildNetscapeCookiesFile(url, it) }
+                    ?.let { contents ->
+                        tempDir.mkdirs()
+                        File(tempDir, "cookies.txt").apply { writeText(contents) }
+                    }
                 val request = YoutubeDLRequest(url)
-                request.addCommands(ytDlpArguments(url, outputTemplate))
+                request.addCommands(ytDlpArguments(url, outputTemplate, options, cookiesFile?.absolutePath))
                 request.addOption("-P", "home:${destDir.absolutePath}")
                 request.addOption("-P", "temp:${tempDir.absolutePath}")
                 val response = YoutubeDL.getInstance().execute(request, taskId) { percent, eta, _ ->
@@ -52,12 +59,18 @@ internal class YtDlpEngine(private val appContext: Context) : AdvancedEngine {
                     // progress; treating that as 0% would keep resetting the bar.
                     if (percent >= 0f) onProgress(percent.coerceIn(0f, 100f), eta.coerceAtLeast(0L))
                 }
-                val file = response.out.lineSequence().lastOrNull { it.isNotBlank() }?.let(::File)
-                if (file == null || !file.isFile || file.length() == 0L) {
+                val files = response.out.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .map(::File)
+                    .filter { it.isFile && it.length() > 0L }
+                    .toList()
+                if (files.isEmpty()) {
                     val message = response.err.trim().takeLast(300).ifEmpty { "Download output is missing or empty" }
                     throw IOException(message)
                 }
-                Result.success(AdvancedResult(file, file.nameWithoutExtension))
+                val file = files.first()
+                Result.success(AdvancedResult(file, file.nameWithoutExtension, files.drop(1)))
             } catch (error: CancellationException) {
                 throw error
             } catch (_: YoutubeDL.CanceledException) {

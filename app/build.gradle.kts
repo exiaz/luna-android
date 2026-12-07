@@ -27,8 +27,8 @@ android {
         applicationId = "com.luna.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.2.1"
+        versionCode = 17
+        versionName = "1.3.0"
 
         resourceConfigurations += listOf("en", "in", "id")
 
@@ -106,6 +106,10 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {

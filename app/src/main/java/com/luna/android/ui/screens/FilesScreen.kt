@@ -1,5 +1,6 @@
 package com.luna.android.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -24,6 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +46,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,12 +58,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.luna.android.R
 import com.luna.android.ui.components.LocalMediaThumbnail
 import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaCard
@@ -71,6 +79,15 @@ import com.luna.android.ui.theme.LunaIcons
 import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+enum class LibrarySort(val label: String) {
+    NEWEST("Newest"),
+    LARGEST("Largest"),
+    NAME("A–Z"),
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -84,12 +101,17 @@ fun FilesScreen(
     onClearHistory: (Boolean) -> Unit = {},
     onOpenAddUrl: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onRedownloadItem: (DownloadItem) -> Unit = {},
 ) {
     val colors = LunaTheme.colors
+    val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     var selectedCategory by rememberSaveable { mutableStateOf<MediaCategory?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectMode by rememberSaveable { mutableStateOf(false) }
+    var isGridView by rememberSaveable { mutableStateOf(false) }
+    var sortOrder by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
+    var missingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val selectedMap = remember { mutableStateMapOf<String, Boolean>() }
     var actionItem by remember { mutableStateOf<DownloadItem?>(null) }
     var showClearSheet by remember { mutableStateOf(false) }
@@ -99,14 +121,33 @@ fun FilesScreen(
         selectedMap.clear()
     }
 
-    val completed = remember(uiState.completedItems, selectedCategory, searchQuery) {
+    val completed = remember(uiState.completedItems, selectedCategory, searchQuery, sortOrder) {
         val q = searchQuery.trim()
-        uiState.completedItems.filter { item ->
+        val filtered = uiState.completedItems.filter { item ->
             val passCat = selectedCategory == null || item.category == selectedCategory
             val passQuery = q.isEmpty() || item.name.contains(q, ignoreCase = true)
             passCat && passQuery
         }
+        when (sortOrder) {
+            LibrarySort.NEWEST -> filtered
+            LibrarySort.LARGEST -> filtered.sortedByDescending { it.totalBytes }
+            LibrarySort.NAME -> filtered.sortedBy { it.name.lowercase() }
+        }
     }
+
+    LaunchedEffect(completed) {
+        missingIds = withContext(Dispatchers.IO) {
+            completed.asSequence().filter { item ->
+                val exists = item.contentUri?.let { uri ->
+                    runCatching {
+                        context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.use { true } ?: false
+                    }.getOrDefault(false)
+                } ?: item.localFilePath?.let { File(it).exists() } ?: false
+                !exists
+            }.map { it.id }.toSet()
+        }
+    }
+
     val selectedItems = completed.filter { selectedMap[it.id] == true }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -123,12 +164,12 @@ fun FilesScreen(
             ) {
                 Column {
                     Text(
-                        text = "Library",
+                        text = stringResource(R.string.library_title),
                         style = LunaTypography.PageTitle.copy(fontSize = 28.sp),
                         color = colors.text,
                     )
                     Text(
-                        text = "${uiState.completedItems.size} saved",
+                        text = stringResource(R.string.library_saved_count, uiState.completedItems.size),
                         style = LunaTypography.Meta.copy(fontSize = 12.sp),
                         color = colors.muted,
                     )
@@ -137,6 +178,9 @@ fun FilesScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    CategoryFilterChip(if (isGridView) "List" else "Grid", selected = false) {
+                        isGridView = !isGridView
+                    }
                     if (completed.isNotEmpty()) {
                         Box(
                             modifier = Modifier
@@ -152,7 +196,7 @@ fun FilesScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = if (selectMode) "Done" else "Select",
+                                text = stringResource(if (selectMode) R.string.action_done else R.string.action_select),
                                 style = LunaTypography.Chip.copy(fontSize = 12.sp),
                                 color = if (selectMode) colors.onAccent else colors.text,
                             )
@@ -170,7 +214,7 @@ fun FilesScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Clear history",
+                                contentDescription = stringResource(R.string.action_clear_history),
                                 tint = colors.text,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -182,7 +226,7 @@ fun FilesScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search saved files…", color = colors.faint) },
+                placeholder = { Text(stringResource(R.string.library_search_placeholder), color = colors.faint) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -209,24 +253,105 @@ fun FilesScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CategoryFilterChip("All", selectedCategory == null) { selectedCategory = null }
-                CategoryFilterChip("Photos", selectedCategory == MediaCategory.PHOTO) {
+                CategoryFilterChip(stringResource(R.string.cat_all), selectedCategory == null) { selectedCategory = null }
+                CategoryFilterChip(stringResource(R.string.cat_photos), selectedCategory == MediaCategory.PHOTO) {
                     selectedCategory = MediaCategory.PHOTO
                 }
-                CategoryFilterChip("Video", selectedCategory == MediaCategory.VIDEO) {
+                CategoryFilterChip(stringResource(R.string.cat_video), selectedCategory == MediaCategory.VIDEO) {
                     selectedCategory = MediaCategory.VIDEO
                 }
-                CategoryFilterChip("Files", selectedCategory == MediaCategory.FILE) {
+                CategoryFilterChip(stringResource(R.string.cat_files), selectedCategory == MediaCategory.FILE) {
                     selectedCategory = MediaCategory.FILE
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LibrarySort.entries.forEach { order ->
+                    val label = stringResource(
+                        when (order) {
+                            LibrarySort.NEWEST -> R.string.sort_newest
+                            LibrarySort.LARGEST -> R.string.sort_largest
+                            LibrarySort.NAME -> R.string.sort_name
+                        },
+                    )
+                    CategoryFilterChip(label, selected = sortOrder == order) { sortOrder = order }
                 }
             }
 
             if (completed.isEmpty()) {
                 LunaEmptyState(
                     text = if (searchQuery.isBlank()) "No saved files in this category." else "No files match \"$searchQuery\".",
-                    ctaLabel = "Add link",
+                    ctaLabel = stringResource(R.string.action_add_link),
                     onCta = onOpenAddUrl,
                 )
+            } else if (isGridView) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = LocalOverlayInsets.current.calculateBottomPadding() + 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(completed, key = { it.id }) { item ->
+                        val isPicked = selectMode && selectedMap[item.id] == true
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(LunaShapes.Card)
+                                .combinedClickable(
+                                    onClick = {
+                                        if (selectMode) selectedMap[item.id] = !isPicked else actionItem = item
+                                    },
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        selectMode = true
+                                        selectedMap[item.id] = true
+                                    },
+                                ),
+                            shape = LunaShapes.Card,
+                            color = if (isPicked) colors.accentSoft else colors.card,
+                            border = BorderStroke(1.dp, if (isPicked) colors.accent else colors.line),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box {
+                                    LibraryThumbnail(item, Modifier.fillMaxWidth().height(96.dp))
+                                    if (isPicked) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected",
+                                            tint = colors.onAccent,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(24.dp)
+                                                .background(colors.accent, CircleShape)
+                                                .padding(4.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = item.name,
+                                    style = LunaTypography.CardTitle.copy(fontSize = 14.sp),
+                                    color = colors.text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = formatBytes(item.totalBytes),
+                                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                                    color = colors.muted,
+                                )
+                                if (item.id in missingIds) MissingFileTag()
+                            }
+                        }
+                    }
+                }
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
@@ -290,28 +415,7 @@ fun FilesScreen(
                                     }
                                 }
 
-                                val fallbackIcon = when (item.category) {
-                                    MediaCategory.VIDEO -> LunaIcons.Movie
-                                    MediaCategory.PHOTO -> LunaIcons.Image
-                                    else -> LunaIcons.InsertDriveFile
-                                }
-                                LocalMediaThumbnail(
-                                    item = item,
-                                    modifier = Modifier
-                                        .size(50.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(colors.tile)
-                                        .border(1.dp, colors.line, RoundedCornerShape(12.dp)),
-                                ) {
-                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = fallbackIcon,
-                                            contentDescription = null,
-                                            tint = colors.accent,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
+                                LibraryThumbnail(item, Modifier.size(50.dp))
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -329,6 +433,7 @@ fun FilesScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    if (item.id in missingIds) MissingFileTag()
                                 }
 
                                 if (!selectMode) {
@@ -342,7 +447,7 @@ fun FilesScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            text = "Actions",
+                                            text = stringResource(R.string.action_actions),
                                             style = LunaTypography.Chip.copy(fontSize = 12.sp),
                                             color = colors.text,
                                         )
@@ -388,7 +493,7 @@ fun FilesScreen(
                                 border = BorderStroke(1.dp, colors.line),
                                 modifier = Modifier.heightIn(min = 40.dp),
                             ) {
-                                Text(if (allSelected) "None" else "All", color = colors.text, fontSize = 12.sp)
+                                Text(stringResource(if (allSelected) R.string.action_none else R.string.action_all), color = colors.text, fontSize = 12.sp)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -403,7 +508,7 @@ fun FilesScreen(
                                 border = BorderStroke(1.dp, colors.line),
                                 modifier = Modifier.heightIn(min = 40.dp),
                             ) {
-                                Text("Share", color = colors.text, fontSize = 12.sp)
+                                Text(stringResource(R.string.action_share), color = colors.text, fontSize = 12.sp)
                             }
                             Button(
                                 onClick = {
@@ -421,7 +526,7 @@ fun FilesScreen(
                                 ),
                                 modifier = Modifier.heightIn(min = 40.dp),
                             ) {
-                                Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.action_delete), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -496,6 +601,22 @@ fun FilesScreen(
                                 )
                             }
                         }
+                        if (item.id in missingIds && !item.sourceUrl.isNullOrBlank()) {
+                            Button(
+                                onClick = {
+                                    actionItem = null
+                                    onRedownloadItem(item)
+                                },
+                                shape = LunaShapes.Control,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.accent,
+                                    contentColor = colors.onAccent,
+                                ),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.action_redownload), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -512,7 +633,7 @@ fun FilesScreen(
                                 ),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) {
-                                Text("Open", fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.action_open), fontWeight = FontWeight.SemiBold)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -523,7 +644,7 @@ fun FilesScreen(
                                 border = BorderStroke(1.dp, colors.line),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) {
-                                Text("Share", color = colors.text)
+                                Text(stringResource(R.string.action_share), color = colors.text)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -534,7 +655,7 @@ fun FilesScreen(
                                 border = BorderStroke(1.dp, colors.line),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                             ) {
-                                Text("Delete", color = colors.err)
+                                Text(stringResource(R.string.action_delete), color = colors.err)
                             }
                         }
                     }
@@ -632,6 +753,43 @@ fun FilesScreen(
             }
         }
     }
+}
+
+@Composable
+private fun LibraryThumbnail(item: DownloadItem, modifier: Modifier) {
+    val colors = LunaTheme.colors
+    val shape = RoundedCornerShape(12.dp)
+    val fallbackIcon = when (item.category) {
+        MediaCategory.VIDEO -> LunaIcons.Movie
+        MediaCategory.PHOTO -> LunaIcons.Image
+        else -> LunaIcons.InsertDriveFile
+    }
+    LocalMediaThumbnail(
+        item = item,
+        modifier = modifier.clip(shape).background(colors.tile).border(1.dp, colors.line, shape),
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = fallbackIcon,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MissingFileTag() {
+    val colors = LunaTheme.colors
+    Text(
+        text = stringResource(R.string.library_file_missing),
+        style = LunaTypography.Meta.copy(fontSize = 11.sp),
+        color = colors.err,
+        modifier = Modifier
+            .background(colors.err.copy(alpha = 0.10f), LunaShapes.Control)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }
 
 @Composable

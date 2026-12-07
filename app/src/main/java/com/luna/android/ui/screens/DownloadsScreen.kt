@@ -46,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,11 +66,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.luna.android.R
 import com.luna.android.appearance.AppIcon
 import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.components.LunaEmptyState
@@ -105,13 +108,16 @@ fun DownloadsScreen(
     onOpenAddUrl: () -> Unit,
     onOpenCompletedItem: (DownloadItem) -> Unit,
     modifier: Modifier = Modifier,
+    onPauseAll: () -> Unit = {},
+    onResumeAll: () -> Unit = {},
+    onRetryAllFailed: () -> Unit = {},
 ) {
     val detailItem = selectedDetailId?.let { id -> uiState.items.firstOrNull { it.id == id } }
     if (detailItem != null) {
         TransferDetailView(
             item = detailItem,
             totalItems = uiState.items.size,
-            queuedCount = uiState.items.count { it.status != DownloadStatus.DOWNLOADING && it.status != DownloadStatus.COMPLETED },
+            queuedCount = uiState.queuedCount,
             onBack = { onSelectDetail(null) },
             onTogglePause = { onToggleItemPause(detailItem.id) },
             onOpenFile = { onOpenCompletedItem(detailItem) },
@@ -133,21 +139,19 @@ fun DownloadsScreen(
         selectMode = false
         selectedMap.clear()
     }
-    val displayFilters = remember { listOf(QueueFilter.ALL, QueueFilter.ACTIVE, QueueFilter.QUEUED) }
+    val displayFilters = remember { listOf(QueueFilter.ALL, QueueFilter.ACTIVE, QueueFilter.DONE) }
     val activeFilter = if (uiState.selectedFilter in displayFilters) uiState.selectedFilter else QueueFilter.ALL
+    val activeFilterIndex = displayFilters.indexOf(activeFilter)
+    val filterLabels = listOf(
+        stringResource(R.string.filter_all),
+        stringResource(R.string.filter_active),
+        stringResource(R.string.filter_done),
+    )
     val filteredItems = remember(uiState.items, activeFilter) {
-        when (activeFilter) {
-            QueueFilter.ALL -> uiState.items
-            QueueFilter.ACTIVE -> uiState.items.filter {
-                it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PAUSED
-            }
-            QueueFilter.QUEUED -> uiState.items.filter {
-                it.status == DownloadStatus.COMPLETED || it.status == DownloadStatus.FAILED
-            }
-            else -> uiState.filteredItems
-        }
+        if (activeFilter == QueueFilter.ALL) uiState.items else uiState.filteredItems
     }
     val selectedItems = filteredItems.filter { selectedMap[it.id] == true }
+    val canPauseAll = uiState.activeCount + uiState.queuedCount > 0
 
     Column(modifier = modifier.fillMaxSize()) {
         LazyVerticalGrid(
@@ -171,7 +175,7 @@ fun DownloadsScreen(
                         LunaHeaderOrb(currentIcon = currentIcon, customLogo = customLogo)
                         Column {
                             Text(
-                                text = "Download manager",
+                                text = stringResource(R.string.downloads_subtitle),
                                 style = LunaTypography.Meta.copy(fontSize = 12.sp),
                                 color = colors.muted,
                             )
@@ -201,7 +205,7 @@ fun DownloadsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
-                                contentDescription = "Add link",
+                                contentDescription = stringResource(R.string.action_add_link),
                                 tint = colors.text,
                                 modifier = Modifier.size(22.dp),
                             )
@@ -210,7 +214,7 @@ fun DownloadsScreen(
                 }
 
                 Text(
-                    text = "Today's\ndownloads",
+                    text = stringResource(R.string.downloads_title),
                     style = LunaTypography.PageTitle.copy(
                         fontSize = 28.sp,
                         lineHeight = 31.sp,
@@ -220,18 +224,32 @@ fun DownloadsScreen(
                 )
 
                 SegmentedFilterPill(
-                    options = displayFilters.map { it.label },
-                    selectedIndex = displayFilters.indexOf(activeFilter).coerceAtLeast(0),
+                    options = filterLabels,
+                    selectedIndex = activeFilterIndex,
                     onSelect = { idx -> onSelectFilter(displayFilters[idx]) },
                 )
+                if (!selectMode && (canPauseAll || uiState.pausedCount > 0 || uiState.failedCount > 0)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (canPauseAll) {
+                            TextButton(onClick = onPauseAll) { Text(stringResource(R.string.action_pause_all), color = colors.accent) }
+                        } else if (uiState.pausedCount > 0) {
+                            TextButton(onClick = onResumeAll) { Text(stringResource(R.string.action_resume_all), color = colors.accent) }
+                        }
+                        if (uiState.failedCount > 0) {
+                            TextButton(onClick = onRetryAllFailed) {
+                                Text(stringResource(R.string.action_retry_failed, uiState.failedCount), color = colors.accent)
+                            }
+                        }
+                    }
+                }
             }
         }
 
         if (filteredItems.isEmpty()) {
             item(span = { GridItemSpan(2) }) {
                 LunaEmptyState(
-                    text = "No items in ${activeFilter.label}.",
-                    ctaLabel = "Add link",
+                    text = stringResource(R.string.downloads_empty_filter, filterLabels[activeFilterIndex]),
+                    ctaLabel = stringResource(R.string.action_add_link),
                     onCta = onOpenAddUrl,
                 )
             }
@@ -330,7 +348,7 @@ fun DownloadsScreen(
                         border = BorderStroke(1.dp, colors.line),
                         modifier = Modifier.heightIn(min = 40.dp),
                     ) {
-                        Text(if (allSelected) "None" else "All", color = colors.text, fontSize = 12.sp)
+                        Text(stringResource(if (allSelected) R.string.action_none else R.string.action_all), color = colors.text, fontSize = 12.sp)
                     }
                     OutlinedButton(
                         onClick = {
@@ -345,7 +363,7 @@ fun DownloadsScreen(
                         border = BorderStroke(1.dp, colors.line),
                         modifier = Modifier.heightIn(min = 40.dp),
                     ) {
-                        Text("Share", color = colors.text, fontSize = 12.sp)
+                        Text(stringResource(R.string.action_share), color = colors.text, fontSize = 12.sp)
                     }
                     Button(
                         onClick = {
@@ -363,7 +381,7 @@ fun DownloadsScreen(
                         ),
                         modifier = Modifier.heightIn(min = 40.dp),
                     ) {
-                        Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.action_delete), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -487,9 +505,10 @@ private fun DownloadGridCard(
     }
     val statusText = when (item.status) {
         DownloadStatus.DOWNLOADING -> "$pct%"
-        DownloadStatus.PAUSED -> "Paused · $pct%"
-        DownloadStatus.COMPLETED -> "Done"
-        DownloadStatus.FAILED -> "Failed"
+        DownloadStatus.QUEUED -> stringResource(R.string.status_queued)
+        DownloadStatus.PAUSED -> "${stringResource(R.string.status_paused)} · $pct%"
+        DownloadStatus.COMPLETED -> stringResource(R.string.status_done)
+        DownloadStatus.FAILED -> stringResource(R.string.status_failed)
     }
 
     Box(
@@ -630,10 +649,11 @@ private fun DownloadListRow(
         Brush.linearGradient(listOf(Color(0x1CFFFFFF), Color(0x0CFFFFFF)))
     }
     val subText = when (item.status) {
+        DownloadStatus.QUEUED -> "$extLabel · ${stringResource(R.string.status_queued)}"
         DownloadStatus.DOWNLOADING -> "$extLabel · $pct% · ${formatSpeedMb(item.speedBytesPerSec)} MB/s"
-        DownloadStatus.PAUSED -> "$extLabel · Paused · $pct%"
-        DownloadStatus.COMPLETED -> "$extLabel · Done · ${formatBytes(item.totalBytes)}"
-        DownloadStatus.FAILED -> "$extLabel · Failed"
+        DownloadStatus.PAUSED -> "$extLabel · ${stringResource(R.string.status_paused)} · $pct%"
+        DownloadStatus.COMPLETED -> "$extLabel · ${stringResource(R.string.status_done)} · ${formatBytes(item.totalBytes)}"
+        DownloadStatus.FAILED -> "$extLabel · ${stringResource(R.string.status_failed)}"
     }
 
     Row(
@@ -714,7 +734,7 @@ private fun DownloadListRow(
             }
         }
 
-        if (isActive || isPaused) {
+        if (isActive || isPaused || item.status == DownloadStatus.QUEUED) {
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -765,8 +785,18 @@ private fun TransferDetailView(
     val extLabel = item.name.substringAfterLast('.', "").uppercase().takeIf { it.length in 2..4 }
         ?: item.category.name
 
+    val statusLabel = stringResource(
+        when (item.status) {
+            DownloadStatus.DOWNLOADING -> R.string.status_downloading
+            DownloadStatus.QUEUED -> R.string.status_queued
+            DownloadStatus.PAUSED -> R.string.status_paused
+            DownloadStatus.COMPLETED -> R.string.status_done
+            DownloadStatus.FAILED -> R.string.status_failed
+        },
+    )
     val heading = when (item.status) {
         DownloadStatus.DOWNLOADING -> "Transfer progress"
+        DownloadStatus.QUEUED -> "Transfer queued"
         DownloadStatus.PAUSED -> "Transfer paused"
         DownloadStatus.COMPLETED -> "Completed"
         DownloadStatus.FAILED -> "Transfer failed"
@@ -828,7 +858,7 @@ private fun TransferDetailView(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "$extLabel · ${item.status.name.lowercase().replaceFirstChar { it.uppercase() }} · ${item.sourceLabel}",
+                    text = "$extLabel · $statusLabel · ${item.sourceLabel}",
                     style = LunaTypography.Meta.copy(fontSize = 12.sp),
                     color = Color(0xFFEEF2FF),
                 )
@@ -885,12 +915,7 @@ private fun TransferDetailView(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (periodTab == 0) {
-                        when (item.status) {
-                            DownloadStatus.DOWNLOADING -> "Running"
-                            DownloadStatus.PAUSED -> "Paused"
-                            DownloadStatus.COMPLETED -> "Done"
-                            DownloadStatus.FAILED -> "Failed"
-                        }
+                        statusLabel
                     } else {
                         "$totalItems files"
                     },

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.width
 
 internal const val DOM_SCANNER_JS = """
 (function() {
+  if (window !== window.top) return;
   if (window.__lunaSnifferInstalled) {
     if (window.__lunaScanNow) window.__lunaScanNow();
     return;

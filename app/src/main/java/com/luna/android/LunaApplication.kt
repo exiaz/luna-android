@@ -6,6 +6,7 @@ import android.os.Environment
 import android.webkit.CookieManager
 import com.luna.android.advanced.AdvancedEngine
 import com.luna.android.advanced.AdvancedEngineProvider
+import com.luna.android.advanced.AdvancedQuality
 import com.luna.android.data.db.LunaDatabase
 import com.luna.android.engine.RoomDownloadStore
 import com.luna.android.engine.SegDownloadEngine
@@ -108,6 +109,8 @@ class AppContainer(context: Context) {
     val engine: SegDownloadEngine = SegDownloadEngine(okHttpClient, store, rateLimiter = rateLimiter)
     val advancedEngine: AdvancedEngine = AdvancedEngineProvider.create(context)
     val advancedEngineEnabled: MutableStateFlow<Boolean> = MutableStateFlow(prefs.getBoolean("advanced_engine", false))
+    val advancedQuality = MutableStateFlow(AdvancedQuality.fromName(prefs.getString("advanced_quality", null)))
+    val advancedAllowPlaylist = MutableStateFlow(prefs.getBoolean("advanced_allow_playlist", false))
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val networkMonitor: NetworkMonitor = NetworkMonitor(context)
     val extractorClient: OkHttpClient = OkHttpClient.Builder()
@@ -118,14 +121,18 @@ class AppContainer(context: Context) {
         .build()
     val socialExtractor: Tier1SocialExtractor = Tier1SocialExtractor(
         client = extractorClient,
-        cookieProvider = { url -> cookieFor(url, url.toHttpUrlOrNull()) },
+        cookieProvider = ::cookieForUrl,
         probeSizes = true,
     )
     val mediaPublisher: MediaStoragePublisher = MediaStoragePublisher(context)
     val mediaPostProcessor: MediaPostProcessor = MediaPostProcessor()
-    val speedLimitEnabled: MutableStateFlow<Boolean> = MutableStateFlow(false)
-    val wifiOnly: MutableStateFlow<Boolean> = MutableStateFlow(true)
-    val backgroundClipboardMonitor: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val speedLimitEnabled = MutableStateFlow(prefs.getBoolean("speed_limit_enabled", false))
+    val speedLimitMbps = MutableStateFlow(prefs.getInt("speed_limit_mbps", 5).coerceIn(1, 50))
+    val wifiOnly = MutableStateFlow(prefs.getBoolean("wifi_only", true))
+    val dynamicIslandEnabled = MutableStateFlow(prefs.getBoolean("dynamic_island_enabled", true))
+    val maxParallelDownloads = MutableStateFlow(prefs.getInt("max_parallel_downloads", 3).coerceIn(1, 5))
+    val segmentsPerFile = MutableStateFlow(prefs.getInt("segments_per_file", 8).coerceIn(1, 16))
+    val backgroundClipboardMonitor = MutableStateFlow(prefs.getBoolean("background_clipboard", false))
     val photoFormat: MutableStateFlow<PhotoDownloadFormat> = MutableStateFlow(
         // One-time reset: the old JPG default re-encoded WebP/PNG photos, so move everyone to ORIGINAL.
         if (prefs.getBoolean("photo_format_original_default", false)) {
@@ -145,7 +152,7 @@ class AppContainer(context: Context) {
         engine = engine,
         store = store,
         scope = appScope,
-        maxParallel = 3,
+        maxParallel = maxParallelDownloads.value,
         rateLimiter = rateLimiter,
         refreshMedia = socialExtractor::refreshMedia,
         onDownloadCompleted = { record ->
@@ -178,6 +185,8 @@ class AppContainer(context: Context) {
     )
 
     init {
+        rateLimiter.setLimitBytesPerSec(if (speedLimitEnabled.value) speedLimitMbps.value * 1024L * 1024L else 0L)
+        controller.setDefaultMaxSegments(segmentsPerFile.value)
         appScope.launch {
             advancedEngineEnabled.collect { prefs.edit().putBoolean("advanced_engine", it).apply() }
         }
@@ -246,6 +255,8 @@ class AppContainer(context: Context) {
     private fun loadSession(platform: SocialPlatform): Map<String, String>? =
         sessionVault.load(platform.vaultKey)?.let { decodeSession(it, platform.origins.first()) }
 
+    fun cookieForUrl(url: String): String? = cookieFor(url, url.toHttpUrlOrNull())
+
     private fun cookieFor(url: String, parsedUrl: HttpUrl?): String? {
         if (parsedUrl?.isHttps != true) return null // never attach session cookies to cleartext requests
         val webCookie = runCatching { CookieManager.getInstance().getCookie(url) }
@@ -276,6 +287,53 @@ class AppContainer(context: Context) {
             }
         }
         cookies.flush()
+    }
+
+    fun setAdvancedQuality(q: AdvancedQuality) {
+        advancedQuality.value = q
+        prefs.edit().putString("advanced_quality", q.name).apply()
+    }
+
+    fun setAdvancedAllowPlaylist(allow: Boolean) {
+        advancedAllowPlaylist.value = allow
+        prefs.edit().putBoolean("advanced_allow_playlist", allow).apply()
+    }
+
+    fun setWifiOnly(enabled: Boolean) {
+        wifiOnly.value = enabled
+        prefs.edit().putBoolean("wifi_only", enabled).apply()
+    }
+
+    fun setSpeedLimit(enabled: Boolean, mbps: Int = speedLimitMbps.value) {
+        val coerced = mbps.coerceIn(1, 50)
+        speedLimitEnabled.value = enabled
+        speedLimitMbps.value = coerced
+        prefs.edit().putBoolean("speed_limit_enabled", enabled).putInt("speed_limit_mbps", coerced).apply()
+        controller.setSpeedLimitBytesPerSec(if (enabled) coerced * 1024L * 1024L else 0L)
+    }
+
+    fun setDynamicIslandEnabled(enabled: Boolean) {
+        dynamicIslandEnabled.value = enabled
+        prefs.edit().putBoolean("dynamic_island_enabled", enabled).apply()
+    }
+
+    fun setMaxParallelDownloads(count: Int) {
+        val coerced = count.coerceIn(1, 5)
+        maxParallelDownloads.value = coerced
+        prefs.edit().putInt("max_parallel_downloads", coerced).apply()
+        controller.setMaxParallel(coerced)
+    }
+
+    fun setSegmentsPerFile(count: Int) {
+        val coerced = count.coerceIn(1, 16)
+        segmentsPerFile.value = coerced
+        prefs.edit().putInt("segments_per_file", coerced).apply()
+        controller.setDefaultMaxSegments(coerced)
+    }
+
+    fun setBackgroundClipboardMonitor(enabled: Boolean) {
+        backgroundClipboardMonitor.value = enabled
+        prefs.edit().putBoolean("background_clipboard", enabled).apply()
     }
 
     fun setFolderSettings(settings: FolderSettings) {

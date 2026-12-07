@@ -65,7 +65,7 @@ class DownloadQueueController(
     private val engine: SegDownloadEngine,
     private val store: DownloadStore,
     private val scope: CoroutineScope,
-    private val maxParallel: Int = 3,
+    maxParallel: Int = 3,
     private val rateLimiter: TokenBucketRateLimiter? = null,
     private val onDownloadCompleted: (suspend (DownloadRecord) -> DownloadRecord)? = null,
     private val refreshMedia: (suspend (DownloadSource, String) -> String?)? = null,
@@ -76,6 +76,8 @@ class DownloadQueueController(
     }
 
     private val lock = Any()
+    @Volatile private var maxParallelLimit: Int = maxParallel.coerceIn(1, 5)
+    @Volatile private var defaultMaxSegments: Int = 8
     private val entries = linkedMapOf<String, Entry>()
     private val jobs = mutableMapOf<String, Job>()
     private val cancelling = mutableSetOf<String>()
@@ -112,7 +114,7 @@ class DownloadQueueController(
         }
     }
 
-    fun enqueue(url: String, destinationDir: File, fileName: String? = null, maxSegments: Int = 8, source: DownloadSource? = null): String =
+    fun enqueue(url: String, destinationDir: File, fileName: String? = null, maxSegments: Int = defaultMaxSegments, source: DownloadSource? = null): String =
         synchronized(lock) {
             val id = UUID.randomUUID().toString()
             val item = TrackedDownload(id, url, fileName.orEmpty(), "", "", -1L, 0L, 0L, 0, 0, EngineStatus.QUEUED, source = source)
@@ -252,6 +254,11 @@ class DownloadQueueController(
 
     fun resumeAll(destinationDir: File) = resumeMatching(destinationDir) { true }
 
+    fun retryAllFailed(destinationDir: File) =
+        resumeMatching(destinationDir, includeTerminal = true) {
+            it.status == EngineStatus.FAILED || it.status == EngineStatus.LINK_EXPIRED
+        }
+
     fun resumeWifiPaused(destinationDir: File) =
         resumeMatching(destinationDir) { it.pausedByWifiConstraint }
 
@@ -283,6 +290,17 @@ class DownloadQueueController(
 
     fun setSpeedLimitBytesPerSec(bytesPerSec: Long) {
         rateLimiter?.setLimitBytesPerSec(bytesPerSec)
+    }
+
+    fun setMaxParallel(count: Int) {
+        synchronized(lock) {
+            maxParallelLimit = count.coerceIn(1, 5)
+            dispatch()
+        }
+    }
+
+    fun setDefaultMaxSegments(count: Int) {
+        defaultMaxSegments = count.coerceIn(1, 16)
     }
 
     fun hasWifiPausedItems(): Boolean = state.value.items.any { it.pausedByWifiConstraint }
@@ -323,7 +341,7 @@ class DownloadQueueController(
     }
 
     private fun dispatch() {
-        while (jobs.size < maxParallel && scope.isActive) {
+        while (jobs.size < maxParallelLimit && scope.isActive) {
             val entry = entries.values.firstOrNull {
                 it.request != null && it.item.status == EngineStatus.QUEUED && it.item.id !in jobs
             }
