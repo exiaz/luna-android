@@ -14,6 +14,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.DrawableRes
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -22,6 +23,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -93,7 +95,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -102,6 +106,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.luna.android.R
 import com.luna.android.extractor.ExtractedMedia
 import com.luna.android.engine.DownloadSource
 import com.luna.android.extractor.UrlExtractor
@@ -1324,20 +1329,19 @@ private data class QuickDialSite(
     val name: String,
     val subtitle: String,
     val url: String,
-    val badge: String,
-    val color: Color,
+    @DrawableRes val iconRes: Int? = null,
     val isBookmark: Boolean = false,
 )
 
 private val QUICK_DIAL_SITES = listOf(
-    QuickDialSite("Instagram", "Reels, Posts & Stories", "https://www.instagram.com/", "IG", Color(0xFFE1306C)),
-    QuickDialSite("Threads", "Posts & Clips", "https://www.threads.net/", "@", Color(0xFF4C566A)),
-    QuickDialSite("TikTok", "Short Videos", "https://www.tiktok.com/", "TT", Color(0xFF00F2EA)),
-    QuickDialSite("X", "Videos & Photos", "https://x.com/", "X", Color(0xFF1D9BF0)),
-    QuickDialSite("YouTube", "Videos & Shorts", "https://m.youtube.com/", "YT", Color(0xFFFF0033)),
-    QuickDialSite("Pinterest", "Pins & Boards", "https://www.pinterest.com/", "P", Color(0xFFE60023)),
-    QuickDialSite("Facebook", "Reels & Watch", "https://m.facebook.com/", "FB", Color(0xFF1877F2)),
-    QuickDialSite("Google", "Web Search", "https://www.google.com/", "G", Color(0xFF34A853)),
+    QuickDialSite("Instagram", "Reels & Stories", "https://www.instagram.com/", R.drawable.ic_brand_instagram),
+    QuickDialSite("Threads", "Posts & Clips", "https://www.threads.net/", R.drawable.ic_brand_threads),
+    QuickDialSite("TikTok", "Short Videos", "https://www.tiktok.com/", R.drawable.ic_brand_tiktok),
+    QuickDialSite("X", "Videos & Photos", "https://x.com/", R.drawable.ic_brand_x),
+    QuickDialSite("YouTube", "Videos & Shorts", "https://m.youtube.com/", R.drawable.ic_brand_youtube),
+    QuickDialSite("Pinterest", "Pins & Boards", "https://www.pinterest.com/", R.drawable.ic_brand_pinterest),
+    QuickDialSite("Facebook", "Reels & Watch", "https://m.facebook.com/", R.drawable.ic_brand_facebook),
+    QuickDialSite("Google", "Web Search", "https://www.google.com/", R.drawable.ic_brand_google),
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1349,7 +1353,7 @@ private fun BrowserQuickDialHome(
 ) {
     val colors = LunaTheme.colors
     val savedSites = bookmarks.map { (url, title) ->
-        QuickDialSite(title, hostOf(url) ?: url, url, "★", colors.accent, isBookmark = true)
+        QuickDialSite(title, hostOf(url) ?: url, url, iconRes = null, isBookmark = true)
     }
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
@@ -1400,16 +1404,26 @@ private fun BrowserQuickDialHome(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(CircleShape)
-                        .background(site.color.copy(alpha = 0.22f))
-                        .border(1.dp, site.color.copy(alpha = 0.65f), CircleShape),
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.tile)
+                        .border(1.dp, colors.line, RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = site.badge,
-                        style = LunaTypography.CardTitle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                        color = site.color,
-                    )
+                    if (site.iconRes != null) {
+                        Image(
+                            painter = painterResource(site.iconRes),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
