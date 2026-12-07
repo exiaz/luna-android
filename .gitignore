@@ -21,12 +21,10 @@ google-services.json
 .kotlin/
 .cxx/
 
-# Design screenshots (kept local)
-design/*.png
-design/**/*.png
-
 # Built APKs copied by app/build.gradle.kts (copy*ApkToDist)
 dist/
 
-# Impeccable local cache
-.impeccable/hook.cache.json
+# Local agent & tooling files
+.agents/
+.codex/
+.impeccable/
