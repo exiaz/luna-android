@@ -121,17 +121,25 @@ fun LunaApp(
 
     DisposableEffect(lifecycleOwner, context) {
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        fun checkClipboard(): Boolean {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val clip = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
+            if (clip.isNullOrBlank()) return false
+            val candidate = UrlExtractor.extractFirstHttpUrl(clip)
+            if (candidate != null && UrlExtractor.isGrabbableSocialUrl(candidate) && candidate != lastPromptedClipboardUrl) {
+                lastPromptedClipboardUrl = candidate
+                clipboardPromptUrl = candidate
+            }
+            return true
+        }
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = checkNotificationPermission(context)
                 if (FlavorCapabilities.supportsSocialCapture) {
+                    handler.removeCallbacksAndMessages(null)
                     handler.postDelayed({
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                        val clip = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
-                        val candidate = UrlExtractor.extractFirstHttpUrl(clip)
-                        if (candidate != null && UrlExtractor.isGrabbableSocialUrl(candidate) && candidate != lastPromptedClipboardUrl) {
-                            lastPromptedClipboardUrl = candidate
-                            clipboardPromptUrl = candidate
+                        if (!checkClipboard()) {
+                            handler.postDelayed({ checkClipboard() }, 400L)
                         }
                     }, 250L)
                 }
@@ -403,7 +411,9 @@ fun LunaApp(
         deleteLibraryItems(completed, deleteFromStorage)
     }
 
-    fun startUrlDownload(url: String) {
+    fun startUrlDownload(rawInput: String) {
+        val url = UrlExtractor.extractFirstHttpUrl(rawInput) ?: rawInput.trim()
+        if (url.isBlank()) return
         if (appContainer != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -411,9 +421,29 @@ fun LunaApp(
             ) {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            if (appContainer.advancedEngineEnabled.value && appContainer.advancedEngine.isSupported &&
+            val useAdvanced = appContainer.advancedEngineEnabled.value &&
+                appContainer.advancedEngine.isSupported &&
                 shouldUseAdvanced(url)
-            ) {
+            if (shouldTrySocialPickerFirst(url, FlavorCapabilities.supportsSocialCapture)) {
+                showInfo("Fetching HD media...")
+                scope.launch {
+                    val extracted = runCatching { appContainer.socialExtractor.extract(url) }
+                        .getOrDefault(emptyList())
+                    when {
+                        extracted.isNotEmpty() -> {
+                            pendingPickerMedia = extracted
+                        }
+                        useAdvanced -> {
+                            DownloadForegroundService.enqueue(context, url)
+                            selectedTab = LunaTab.DOWNLOADS
+                            showInfo("Downloading with yt-dlp...")
+                        }
+                        else -> {
+                            showInfo("Couldn't fetch public media. Try the Browser tab.")
+                        }
+                    }
+                }
+            } else if (useAdvanced) {
                 DownloadForegroundService.enqueue(context, url)
                 selectedTab = LunaTab.DOWNLOADS
             } else if (FlavorCapabilities.supportsSocialCapture &&
@@ -423,13 +453,10 @@ fun LunaApp(
                 scope.launch {
                     val extracted = runCatching { appContainer.socialExtractor.extract(url) }
                         .getOrDefault(emptyList())
-                    when {
-                        extracted.isEmpty() -> {
-                            showInfo("Couldn't fetch public media. Try the Browser tab.")
-                        }
-                        else -> {
-                            pendingPickerMedia = extracted
-                        }
+                    if (extracted.isEmpty()) {
+                        showInfo("Couldn't fetch public media. Try the Browser tab.")
+                    } else {
+                        pendingPickerMedia = extracted
                     }
                 }
             } else {
@@ -732,6 +759,7 @@ fun LunaApp(
                                     androidx.compose.material3.Button(
                                         onClick = {
                                             clipboardPromptUrl = null
+                                            lastPromptedClipboardUrl = null
                                             startUrlDownload(clipUrl)
                                         },
                                         shape = com.luna.android.ui.theme.LunaShapes.Control,
@@ -742,7 +770,10 @@ fun LunaApp(
                                     ) {
                                         Text("Select media")
                                     }
-                                    TextButton(onClick = { clipboardPromptUrl = null }) {
+                                    TextButton(onClick = {
+                                        clipboardPromptUrl = null
+                                        lastPromptedClipboardUrl = null
+                                    }) {
                                         Text("×", color = colors.muted)
                                     }
                                 }
@@ -956,4 +987,10 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
         contentUri = contentUri,
         sourceUrl = source?.postUrl ?: url,
     )
+}
+
+internal fun shouldTrySocialPickerFirst(url: String, supportsSocialCapture: Boolean): Boolean {
+    if (!supportsSocialCapture) return false
+    val platform = UrlExtractor.classifyPlatform(url)
+    return platform != SocialPlatform.DIRECT && platform != SocialPlatform.YOUTUBE
 }

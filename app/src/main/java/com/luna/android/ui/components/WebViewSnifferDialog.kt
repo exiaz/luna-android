@@ -221,6 +221,8 @@ fun InAppBrowserScreen(
         }
     }
 
+    var lastAutoGrabbedClipboard by remember { mutableStateOf<String?>(null) }
+
     fun triggerPostGrab(targetUrl: String) {
         if (onInspectPostUrl == null) {
             copiedPostUrl = null
@@ -236,6 +238,7 @@ fun InAppBrowserScreen(
             isInspectingPost = false
             when {
                 mediaList.isEmpty() -> {
+                    lastAutoGrabbedClipboard = null
                     inspectStatusMessage = "Couldn't get HD media. Open the post, then tap View Media."
                 }
                 else -> {
@@ -274,7 +277,6 @@ fun InAppBrowserScreen(
         }
     }
 
-    var lastAutoGrabbedClipboard by remember { mutableStateOf<String?>(null) }
     val activeTabState by rememberUpdatedState(isActiveTab)
 
     LaunchedEffect(isActiveTab, webViewRef) {
@@ -352,7 +354,10 @@ fun InAppBrowserScreen(
 
     BackHandler(enabled = isActiveTab && (inspectedPostMedia.isNotEmpty() || showMediaSheet || !showHomePage || showCloseButton)) {
         when {
-            inspectedPostMedia.isNotEmpty() -> inspectedPostMedia = emptyList()
+            inspectedPostMedia.isNotEmpty() -> {
+                inspectedPostMedia = emptyList()
+                lastAutoGrabbedClipboard = null
+            }
             showMediaSheet -> showMediaSheet = false
             !showHomePage && webViewRef?.canGoBack() == true -> {
                 pageError = null
@@ -1236,7 +1241,10 @@ fun InAppBrowserScreen(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                            ) { inspectedPostMedia = emptyList() },
+                            ) {
+                                inspectedPostMedia = emptyList()
+                                lastAutoGrabbedClipboard = null
+                            },
                     )
                 }
 
@@ -1249,7 +1257,10 @@ fun InAppBrowserScreen(
                     PostMediaPickerSheet(
                         items = inspectedPostMedia,
                         selectedIndices = selectedPostIndices,
-                        onDismiss = { inspectedPostMedia = emptyList() },
+                        onDismiss = {
+                            inspectedPostMedia = emptyList()
+                            lastAutoGrabbedClipboard = null
+                        },
                         onConfirm = { chosen ->
                             chosen.forEach { media ->
                                 queuedUrls[media.url] = true

@@ -35,3 +35,18 @@ Requirements: JDK 17, Android SDK (compileSdk 35, minSdk 26).
 ```
 
 For release signing, configure `LUNA_KEYSTORE_PATH`, `LUNA_KEYSTORE_PASSWORD`, `LUNA_KEY_ALIAS`, and `LUNA_KEY_PASSWORD` in `local.properties` or environment variables.
+
+## Tech Stack & Tools
+
+- **Language & UI**: Kotlin 2.0, Jetpack Compose (BOM `2024.10.01`), Material 3
+- **Networking & Concurrency**: OkHttp 4.12, Kotlin Coroutines
+- **Persistence & Background Work**: Room 2.6 (with KSP), AndroidX WorkManager, Android Keystore (`SessionVault`)
+- **Advanced Media Engine (`sideload` flavor)**: [`youtubedl-android`](https://github.com/yausername/youtubedl-android) (`yt-dlp` + FFmpeg)
+- **Browser & Media Sniffer**: Android System WebView
+- **Build & Testing**: Android Gradle Plugin 8.7.3, JUnit 4, OkHttp MockWebServer, Kotlinx Coroutines Test
+
+## License
+
+Luna Android source code is licensed under the [MIT License](LICENSE).
+
+Third-party components bundled in the `sideload` flavor (`youtubedl-android`, `yt-dlp`, and `FFmpeg`) remain subject to their respective open-source licenses.
