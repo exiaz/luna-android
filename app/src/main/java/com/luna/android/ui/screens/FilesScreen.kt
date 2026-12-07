@@ -69,8 +69,9 @@ import androidx.compose.ui.unit.sp
 import com.luna.android.R
 import com.luna.android.ui.components.LocalMediaThumbnail
 import com.luna.android.ui.components.LocalOverlayInsets
-import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.components.LunaEmptyState
+import com.luna.android.ui.components.SelectionActionBar
+import com.luna.android.ui.components.ViewModeToggle
 import com.luna.android.ui.model.DownloadItem
 import com.luna.android.ui.model.LunaUiState
 import com.luna.android.ui.model.MediaCategory
@@ -178,9 +179,10 @@ fun FilesScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CategoryFilterChip(if (isGridView) "List" else "Grid", selected = false) {
-                        isGridView = !isGridView
-                    }
+                    ViewModeToggle(
+                        isGrid = isGridView,
+                        onChange = { isGridView = it },
+                    )
                     if (completed.isNotEmpty()) {
                         Box(
                             modifier = Modifier
@@ -283,7 +285,11 @@ fun FilesScreen(
 
             if (completed.isEmpty()) {
                 LunaEmptyState(
-                    text = if (searchQuery.isBlank()) "No saved files in this category." else "No files match \"$searchQuery\".",
+                    text = if (searchQuery.isBlank()) {
+                        stringResource(R.string.library_empty_category)
+                    } else {
+                        stringResource(R.string.library_empty_search, searchQuery)
+                    },
                     ctaLabel = stringResource(R.string.action_add_link),
                     onCta = onOpenAddUrl,
                 )
@@ -372,7 +378,7 @@ fun FilesScreen(
                                         if (selectMode) {
                                             selectedMap[item.id] = !isPicked
                                         } else {
-                                            actionItem = item
+                                            onOpenItem(item)
                                         }
                                     },
                                     onLongClick = {
@@ -462,75 +468,35 @@ fun FilesScreen(
 
             if (selectMode) {
                 val allSelected = completed.isNotEmpty() && selectedItems.size == completed.size
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    color = colors.island,
-                    border = BorderStroke(1.dp, colors.accent),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "${selectedItems.size} selected",
-                            style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
-                            color = colors.text,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (allSelected) {
-                                        selectedMap.clear()
-                                    } else {
-                                        completed.forEach { selectedMap[it.id] = true }
-                                    }
-                                },
-                                shape = LunaShapes.Control,
-                                border = BorderStroke(1.dp, colors.line),
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) {
-                                Text(stringResource(if (allSelected) R.string.action_none else R.string.action_all), color = colors.text, fontSize = 12.sp)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    if (selectedItems.isNotEmpty()) {
-                                        onShareItems(selectedItems)
-                                        selectMode = false
-                                        selectedMap.clear()
-                                    }
-                                },
-                                enabled = selectedItems.isNotEmpty(),
-                                shape = LunaShapes.Control,
-                                border = BorderStroke(1.dp, colors.line),
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) {
-                                Text(stringResource(R.string.action_share), color = colors.text, fontSize = 12.sp)
-                            }
-                            Button(
-                                onClick = {
-                                    if (selectedItems.isNotEmpty()) {
-                                        onDeleteItems(selectedItems, true)
-                                        selectMode = false
-                                        selectedMap.clear()
-                                    }
-                                },
-                                enabled = selectedItems.isNotEmpty(),
-                                shape = LunaShapes.Control,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.errBg,
-                                    contentColor = colors.err,
-                                ),
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) {
-                                Text(stringResource(R.string.action_delete), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                SelectionActionBar(
+                    selectedCount = selectedItems.size,
+                    allSelected = allSelected,
+                    onExit = {
+                        selectMode = false
+                        selectedMap.clear()
+                    },
+                    onToggleSelectAll = {
+                        if (allSelected) {
+                            selectedMap.clear()
+                        } else {
+                            completed.forEach { selectedMap[it.id] = true }
                         }
-                    }
-                }
+                    },
+                    onShare = {
+                        if (selectedItems.isNotEmpty()) {
+                            onShareItems(selectedItems)
+                            selectMode = false
+                            selectedMap.clear()
+                        }
+                    },
+                    onDelete = {
+                        if (selectedItems.isNotEmpty()) {
+                            onDeleteItems(selectedItems, true)
+                            selectMode = false
+                            selectedMap.clear()
+                        }
+                    },
+                )
             }
         }
 
@@ -702,12 +668,12 @@ fun FilesScreen(
                                 .align(Alignment.CenterHorizontally),
                         )
                         Text(
-                            text = "Delete download history?",
+                            text = stringResource(R.string.library_clear_title),
                             style = LunaTypography.PageTitle.copy(fontSize = 19.sp),
                             color = colors.text,
                         )
                         Text(
-                            text = "Choose whether to clear only the list in Luna or also delete the saved files from your device.",
+                            text = stringResource(R.string.library_clear_body),
                             style = LunaTypography.Body,
                             color = colors.muted,
                         )
@@ -725,7 +691,7 @@ fun FilesScreen(
                             ),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
-                            Text("Clear history only (keep files)", fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.library_clear_history_only), fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
                             onClick = {
@@ -738,7 +704,7 @@ fun FilesScreen(
                             border = BorderStroke(1.dp, colors.err),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
-                            Text("Delete files & history", color = colors.err, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.library_delete_files_and_history), color = colors.err, fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
                             onClick = { showClearSheet = false },
@@ -746,7 +712,7 @@ fun FilesScreen(
                             border = BorderStroke(1.dp, colors.line),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
-                            Text("Cancel", color = colors.text)
+                            Text(stringResource(R.string.action_cancel), color = colors.text)
                         }
                     }
                 }

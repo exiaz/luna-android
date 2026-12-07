@@ -31,11 +31,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.luna.android.ui.components.LocalMediaThumbnail
+import com.luna.android.ui.components.SelectionActionBar
+import com.luna.android.ui.components.ViewModeToggle
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -295,97 +295,33 @@ fun DownloadsScreen(
 
     if (selectMode) {
         val allSelected = filteredItems.isNotEmpty() && selectedItems.size == filteredItems.size
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            shape = RoundedCornerShape(22.dp),
-            color = colors.island,
-            border = BorderStroke(1.dp, colors.accent),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(colors.tile)
-                            .clickable {
-                                selectMode = false
-                                selectedMap.clear()
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Exit selection",
-                            tint = colors.text,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    Text(
-                        text = "${selectedItems.size} selected",
-                        style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
-                        color = colors.text,
-                    )
+        SelectionActionBar(
+            selectedCount = selectedItems.size,
+            allSelected = allSelected,
+            onExit = {
+                selectMode = false
+                selectedMap.clear()
+            },
+            onToggleSelectAll = {
+                if (allSelected) selectedMap.clear()
+                else filteredItems.forEach { selectedMap[it.id] = true }
+            },
+            onShare = {
+                if (selectedItems.isNotEmpty()) {
+                    onShareItems(selectedItems)
+                    selectMode = false
+                    selectedMap.clear()
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            if (allSelected) selectedMap.clear()
-                            else filteredItems.forEach { selectedMap[it.id] = true }
-                        },
-                        shape = LunaShapes.Control,
-                        border = BorderStroke(1.dp, colors.line),
-                        modifier = Modifier.heightIn(min = 40.dp),
-                    ) {
-                        Text(stringResource(if (allSelected) R.string.action_none else R.string.action_all), color = colors.text, fontSize = 12.sp)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            if (selectedItems.isNotEmpty()) {
-                                onShareItems(selectedItems)
-                                selectMode = false
-                                selectedMap.clear()
-                            }
-                        },
-                        enabled = selectedItems.isNotEmpty(),
-                        shape = LunaShapes.Control,
-                        border = BorderStroke(1.dp, colors.line),
-                        modifier = Modifier.heightIn(min = 40.dp),
-                    ) {
-                        Text(stringResource(R.string.action_share), color = colors.text, fontSize = 12.sp)
-                    }
-                    Button(
-                        onClick = {
-                            if (selectedItems.isNotEmpty()) {
-                                onDeleteItems(selectedItems, true)
-                                selectMode = false
-                                selectedMap.clear()
-                            }
-                        },
-                        enabled = selectedItems.isNotEmpty(),
-                        shape = LunaShapes.Control,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.errBg,
-                            contentColor = colors.err,
-                        ),
-                        modifier = Modifier.heightIn(min = 40.dp),
-                    ) {
-                        Text(stringResource(R.string.action_delete), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
+            },
+            onDelete = {
+                if (selectedItems.isNotEmpty()) {
+                    onDeleteItems(selectedItems, true)
+                    selectMode = false
+                    selectedMap.clear()
                 }
-            }
-        }
+            },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        )
     }
 }
 }
@@ -432,57 +368,7 @@ private fun LunaHeaderOrb(
     }
 }
 
-@Composable
-private fun ViewModeToggle(
-    isGrid: Boolean,
-    onChange: (Boolean) -> Unit,
-) {
-    val colors = LunaTheme.colors
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(26.dp))
-            .background(Color(0x14FFFFFF))
-            .border(1.dp, colors.line, RoundedCornerShape(26.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
-                .background(if (isGrid) colors.accent else Color.Transparent)
-                .clickable(role = Role.Tab) { onChange(true) },
-            contentAlignment = Alignment.Center,
-        ) {
-            // Simple 2x2 grid glyph
-            Canvas(modifier = Modifier.size(16.dp)) {
-                val c = if (isGrid) colors.onAccent else colors.text
-                val s = size.width * 0.4f
-                val gap = size.width * 0.2f
-                drawRoundRect(c, Offset(0f, 0f), Size(s, s), CornerRadius(3f, 3f))
-                drawRoundRect(c, Offset(s + gap, 0f), Size(s, s), CornerRadius(3f, 3f))
-                drawRoundRect(c, Offset(0f, s + gap), Size(s, s), CornerRadius(3f, 3f))
-                drawRoundRect(c, Offset(s + gap, s + gap), Size(s, s), CornerRadius(3f, 3f))
-            }
-        }
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(CircleShape)
-                .background(if (!isGrid) colors.accent else Color.Transparent)
-                .clickable(role = Role.Tab) { onChange(false) },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Menu,
-                contentDescription = "List view",
-                tint = if (!isGrid) colors.onAccent else colors.text,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
+
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -734,31 +620,33 @@ private fun DownloadListRow(
             }
         }
 
-        if (isActive || isPaused || item.status == DownloadStatus.QUEUED) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(colors.accent)
-                    .clickable(role = Role.Button, onClick = onTogglePause),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (isPaused) Icons.Rounded.PlayArrow else LunaIcons.Pause,
-                    contentDescription = if (isPaused) "Resume" else "Pause",
-                    tint = colors.onAccent,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, Color(0x48FFFFFF), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("↗", fontSize = 13.sp, color = colors.text)
+        if (!selectMode) {
+            if (isActive || isPaused || item.status == DownloadStatus.QUEUED) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent)
+                        .clickable(role = Role.Button, onClick = onTogglePause),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isPaused) Icons.Rounded.PlayArrow else LunaIcons.Pause,
+                        contentDescription = if (isPaused) "Resume" else "Pause",
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, Color(0x48FFFFFF), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("↗", fontSize = 13.sp, color = colors.text)
+                }
             }
         }
     }

@@ -1,8 +1,12 @@
 package com.luna.android.ui.screens
 
 import android.app.AppOpsManager
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,13 +41,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.ImageBitmap
 import com.luna.android.R
 import com.luna.android.advanced.AdvancedQuality
@@ -86,6 +94,8 @@ fun SettingsScreen(
     onUpdateEngine: () -> Unit = {},
     dynamicIslandEnabled: Boolean = true,
     onToggleDynamicIsland: () -> Unit = {},
+    liveNotificationEnabled: Boolean = true,
+    onToggleLiveNotification: () -> Unit = {},
     onToggleWifiOnly: () -> Unit,
     onToggleBackgroundClipboard: () -> Unit,
     modifier: Modifier = Modifier,
@@ -135,7 +145,7 @@ fun SettingsScreen(
                         append(titleAccent)
                     }
                 },
-                style = LunaTypography.PageTitle,
+                style = LunaTypography.PageTitle.copy(fontSize = 28.sp, lineHeight = 31.sp),
                 color = colors.text,
             )
             Box(
@@ -202,35 +212,37 @@ fun SettingsScreen(
                 onCheckedChange = { onChangeFolders(folders.copy(platformSubfolders = !folders.platformSubfolders)) },
             )
             Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Text(
+                text = stringResource(R.string.label_photo_format),
+                style = LunaTypography.Body,
+                color = colors.muted,
+            )
+            Spacer(Modifier.height(6.dp))
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                modifier = Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.label_photo_format),
-                    style = LunaTypography.Body,
-                    color = colors.muted,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PhotoDownloadFormat.entries.forEach { format ->
-                        val selected = uiState.photoFormat == format
-                        Box(
-                            modifier = Modifier
-                                .clip(LunaShapes.Chip)
-                                .background(if (selected) colors.accent else colors.tile)
-                                .then(
-                                    if (!selected) Modifier.border(1.dp, colors.line, LunaShapes.Chip) else Modifier
-                                )
-                                .clickable { onSelectPhotoFormat(format) }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = format.label,
-                                style = LunaTypography.Chip,
-                                color = if (selected) colors.onAccent else colors.text,
+                PhotoDownloadFormat.entries.forEach { format ->
+                    val selected = uiState.photoFormat == format
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .clip(LunaShapes.Chip)
+                            .background(if (selected) colors.accent else colors.tile)
+                            .then(
+                                if (!selected) Modifier.border(1.dp, colors.line, LunaShapes.Chip) else Modifier
                             )
-                        }
+                            .selectable(selected = selected, role = Role.RadioButton) { onSelectPhotoFormat(format) }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = format.label,
+                            style = LunaTypography.Chip,
+                            color = if (selected) colors.onAccent else colors.text,
+                        )
                     }
                 }
             }
@@ -265,16 +277,24 @@ fun SettingsScreen(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Text(
-                text = "Info (read-only)",
-                style = LunaTypography.Meta,
-                color = colors.faint,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(colors.rule),
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
             SettingInfoRow(label = "Video format", value = "MP4")
         }
 
         // Network & Notifications Card
+        val batteryContext = LocalContext.current
+        val ignoringBatteryOptimizations = remember(batteryContext) {
+            runCatching {
+                batteryContext.getSystemService(PowerManager::class.java)
+                    ?.isIgnoringBatteryOptimizations(batteryContext.packageName) == true
+            }.getOrDefault(true)
+        }
         LunaCard(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(16.dp),
@@ -312,12 +332,19 @@ fun SettingsScreen(
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = if (hasNotificationPermission) "Allowed" else "Tap to allow",
+                        text = stringResource(if (hasNotificationPermission) R.string.status_allowed else R.string.status_tap_to_allow),
                         style = LunaTypography.Chip,
                         color = if (hasNotificationPermission) colors.ok else colors.warn,
                     )
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            SettingSwitchRow(
+                title = stringResource(R.string.label_live_notification_toggle),
+                subtitle = stringResource(R.string.subtitle_live_notification_toggle),
+                checked = liveNotificationEnabled,
+                onCheckedChange = onToggleLiveNotification,
+            )
             Spacer(Modifier.height(10.dp))
             SettingSwitchRow(
                 title = stringResource(R.string.label_dynamic_island),
@@ -332,11 +359,59 @@ fun SettingsScreen(
                 checked = uiState.wifiOnly,
                 onCheckedChange = onToggleWifiOnly,
             )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !ignoringBatteryOptimizations) {
+                        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { batteryContext.startActivity(intent) }.onFailure {
+                            val appIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", batteryContext.packageName, null)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching { batteryContext.startActivity(appIntent) }
+                        }
+                    },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = stringResource(R.string.label_battery_unrestricted),
+                        style = LunaTypography.CardTitle,
+                        color = colors.text,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.subtitle_battery_unrestricted),
+                        style = LunaTypography.Meta,
+                        color = colors.muted,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(LunaShapes.Chip)
+                        .background(if (ignoringBatteryOptimizations) colors.okBg else colors.warnBg)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (ignoringBatteryOptimizations) R.string.status_unrestricted else R.string.status_optimized,
+                        ),
+                        style = LunaTypography.Chip,
+                        color = if (ignoringBatteryOptimizations) colors.ok else colors.warn,
+                    )
+                }
+            }
         }
 
         // Quick Grab Clipboard Monitor
         if (FlavorCapabilities.supportsBackgroundClipboard) {
             val context = LocalContext.current
+            val clipboard = LocalClipboardManager.current
             val appOp = "android:read_clipboard_in_background"
             val permissionGranted = runCatching {
                 val appOps = context.getSystemService(AppOpsManager::class.java)
@@ -349,6 +424,8 @@ fun SettingsScreen(
                 }
                 mode == AppOpsManager.MODE_ALLOWED
             }.getOrDefault(false)
+            val adbCmd = "adb shell appops set ${context.packageName} READ_CLIPBOARD_IN_BACKGROUND allow"
+            var copiedAdb by remember { mutableStateOf(false) }
             LunaCard(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(16.dp),
@@ -359,30 +436,60 @@ fun SettingsScreen(
                     color = colors.accent,
                 )
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Background clipboard monitor",
-                    style = LunaTypography.CardTitle,
-                    color = colors.text,
+                SettingSwitchRow(
+                    title = stringResource(R.string.label_bg_clipboard),
+                    subtitle = stringResource(R.string.subtitle_bg_clipboard_no_adb),
+                    checked = uiState.backgroundClipboardMonitor,
+                    onCheckedChange = onToggleBackgroundClipboard,
                 )
-                Spacer(Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(LunaShapes.Chip)
-                        .background(if (permissionGranted) colors.okBg else colors.warnBg)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(LunaShapes.Chip)
+                            .background(if (permissionGranted) colors.okBg else colors.warnBg)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = if (permissionGranted) "Permission granted" else "Needs ADB / Shizuku",
+                            style = LunaTypography.Chip,
+                            color = if (permissionGranted) colors.ok else colors.warn,
+                        )
+                    }
+                    if (!permissionGranted) {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(LunaShapes.Chip)
+                                .background(colors.tile)
+                                .border(1.dp, colors.line, LunaShapes.Chip)
+                                .clickable {
+                                    clipboard.setText(AnnotatedString(adbCmd))
+                                    copiedAdb = true
+                                }
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (copiedAdb) "Copied" else stringResource(R.string.action_copy),
+                                style = LunaTypography.Chip,
+                                color = colors.accent,
+                            )
+                        }
+                    }
+                }
+                if (!permissionGranted) {
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (permissionGranted) "Permission granted" else "Needs ADB / Shizuku",
-                        style = LunaTypography.Chip,
-                        color = if (permissionGranted) colors.ok else colors.warn,
+                        text = adbCmd,
+                        style = LunaTypography.Meta,
+                        color = colors.muted,
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "adb shell appops set ${context.packageName} READ_CLIPBOARD_IN_BACKGROUND allow",
-                    style = LunaTypography.Meta,
-                    color = colors.muted,
-                )
             }
         }
         Spacer(Modifier.height(LocalOverlayInsets.current.calculateBottomPadding() + 12.dp))
@@ -504,9 +611,15 @@ private fun FolderRow(kind: MediaKind, path: String, onChange: () -> Unit) {
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(text = kind.label, style = LunaTypography.CardTitle, color = colors.text)
-            Text(text = path, style = LunaTypography.Meta, color = colors.muted)
+            Text(
+                text = path,
+                style = LunaTypography.Meta,
+                color = colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(text = "Change", style = LunaTypography.Chip, color = colors.accent)
+        Text(text = stringResource(R.string.action_change), style = LunaTypography.Chip, color = colors.accent)
     }
 }
 
@@ -527,7 +640,11 @@ private fun FolderDialog(
         title = { Text("${kind.label} folder", style = LunaTypography.CardTitle, color = colors.text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     kind.allowedRoots.forEach { option ->
                         val selected = option == root
                         Box(
@@ -535,7 +652,7 @@ private fun FolderDialog(
                                 .clip(LunaShapes.Chip)
                                 .background(if (selected) colors.accent else colors.tile)
                                 .clickable { root = option }
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = 40.dp)
                                 .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.Center,
                         ) {

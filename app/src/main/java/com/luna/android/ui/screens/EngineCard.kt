@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -31,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.luna.android.R
 import com.luna.android.advanced.AdvancedQuality
 import com.luna.android.ui.components.LunaCard
+import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
 import java.util.Locale
@@ -135,21 +134,32 @@ fun EngineCard(
         if (enabled) {
             Spacer(Modifier.height(10.dp))
             Text(text = "Quality", style = LunaTypography.Body, color = colors.muted)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 AdvancedQuality.entries.forEach { quality ->
-                    FilterChip(
-                        selected = quality == selectedQuality,
-                        onClick = { onSelectQuality(quality) },
-                        label = { Text(quality.label, style = LunaTypography.Chip) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = colors.tile,
-                            labelColor = colors.text,
-                            selectedContainerColor = colors.accent,
-                            selectedLabelColor = colors.onAccent,
-                        ),
-                    )
+                    val selected = quality == selectedQuality
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .clip(LunaShapes.Chip)
+                            .background(if (selected) colors.accent else colors.tile)
+                            .then(if (selected) Modifier else Modifier.border(1.dp, colors.line, LunaShapes.Chip))
+                            .clickable(role = Role.RadioButton) { onSelectQuality(quality) }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = quality.label,
+                            style = LunaTypography.Chip,
+                            color = if (selected) colors.onAccent else colors.text,
+                        )
+                    }
                 }
             }
+            Spacer(Modifier.height(6.dp))
             val mediaType = if (selectedQuality.audioOnly) "audio" else "video"
             val format = selectedQuality.outputFormat.uppercase(Locale.ROOT)
             Text(text = "Format: $format $mediaType", style = LunaTypography.Meta, color = colors.faint)

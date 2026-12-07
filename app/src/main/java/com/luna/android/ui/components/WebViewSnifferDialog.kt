@@ -26,6 +26,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -171,7 +173,6 @@ fun InAppBrowserScreen(
     var currentUrl by remember { mutableStateOf(initialUrl) }
     var urlInput by remember { mutableStateOf(initialUrl) }
     var showHomePage by remember { mutableStateOf(initialUrl.isBlank()) }
-    var homeSearchQuery by remember { mutableStateOf("") }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pendingLoadUrl by remember { mutableStateOf<String?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
@@ -239,7 +240,7 @@ fun InAppBrowserScreen(
             when {
                 mediaList.isEmpty() -> {
                     lastAutoGrabbedClipboard = null
-                    inspectStatusMessage = "Couldn't get HD media. Open the post, then tap View Media."
+                    inspectStatusMessage = "Couldn't get HD media. Open the post, then tap Select media."
                 }
                 else -> {
                     val deduped = mediaList.distinctBy { canonicalMediaKey(it.url) }
@@ -444,7 +445,6 @@ fun InAppBrowserScreen(
                 SnifferIconButton(
                     onClick = {
                         showHomePage = true
-                        homeSearchQuery = ""
                     },
                 ) {
                     Icon(
@@ -529,33 +529,35 @@ fun InAppBrowserScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SnifferIconButton(
-                    onClick = {
-                        desktopMode = !desktopMode
-                        webViewRef?.applyBrowserMode(desktopMode, mobileUserAgent)
-                        if (!showHomePage) webViewRef?.reload()
-                    },
+            if (!showHomePage) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "PC",
-                        style = LunaTypography.Chip,
-                        color = if (desktopMode) colors.accent else colors.muted,
-                    )
-                }
-                if (!showHomePage && hostOf(currentUrl) != null) {
-                    val bookmarked = currentUrl in bookmarks
-                    SnifferIconButton(onClick = { toggleBookmark(currentUrl) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = if (bookmarked) "Remove bookmark" else "Add bookmark",
-                            tint = if (bookmarked) colors.accent else colors.muted,
-                            modifier = Modifier.size(18.dp),
+                    SnifferIconButton(
+                        onClick = {
+                            desktopMode = !desktopMode
+                            webViewRef?.applyBrowserMode(desktopMode, mobileUserAgent)
+                            webViewRef?.reload()
+                        },
+                    ) {
+                        Text(
+                            text = "PC",
+                            style = LunaTypography.Chip,
+                            color = if (desktopMode) colors.accent else colors.muted,
                         )
+                    }
+                    if (hostOf(currentUrl) != null) {
+                        val bookmarked = currentUrl in bookmarks
+                        SnifferIconButton(onClick = { toggleBookmark(currentUrl) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = if (bookmarked) "Remove bookmark" else "Add bookmark",
+                                tint = if (bookmarked) colors.accent else colors.muted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -621,15 +623,20 @@ fun InAppBrowserScreen(
                                         color = colors.onAccent,
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close",
-                                    tint = colors.muted,
+                                Box(
                                     modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(18.dp)
+                                        .size(36.dp)
+                                        .clip(CircleShape)
                                         .clickable { copiedPostUrl = null },
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close",
+                                        tint = colors.muted,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -680,15 +687,20 @@ fun InAppBrowserScreen(
                                             },
                                         )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Close",
-                                        tint = colors.muted,
+                                    Box(
                                         modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(16.dp)
+                                            .size(36.dp)
+                                            .clip(CircleShape)
                                             .clickable { inspectStatusMessage = null },
-                                    )
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Close",
+                                            tint = colors.muted,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -884,9 +896,6 @@ fun InAppBrowserScreen(
 
                         if (showHomePage) {
                             BrowserQuickDialHome(
-                                query = homeSearchQuery,
-                                onQueryChange = { homeSearchQuery = it },
-                                onSubmit = { navigateTo(it) },
                                 onSelectSite = { url -> navigateTo(url) },
                                 bookmarks = bookmarks,
                                 onRemoveBookmark = { url ->
@@ -1013,9 +1022,9 @@ fun InAppBrowserScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .fillMaxHeight(0.75f),
-                        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
                         color = colors.panel,
-                        border = BorderStroke(1.dp, Color(0x40D8B4E8)),
+                        border = BorderStroke(1.dp, colors.line),
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Box(
@@ -1040,21 +1049,38 @@ fun InAppBrowserScreen(
                                     style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
                                     color = colors.text,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text(
-                                        text = "Clear",
-                                        style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.muted,
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
                                         modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clickable { confirmClear = true },
-                                    )
-                                    Text(
-                                        text = "Close",
-                                        style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.accent,
-                                        modifier = Modifier.clickable { showMediaSheet = false },
-                                    )
+                                            .heightIn(min = 36.dp)
+                                            .clip(LunaShapes.Chip)
+                                            .clickable { confirmClear = true }
+                                            .padding(horizontal = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "Clear",
+                                            style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.muted,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .heightIn(min = 36.dp)
+                                            .clip(LunaShapes.Chip)
+                                            .clickable { showMediaSheet = false }
+                                            .padding(horizontal = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "Close",
+                                            style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.accent,
+                                        )
+                                    }
                                 }
                             }
 
@@ -1062,6 +1088,7 @@ fun InAppBrowserScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
                                     .padding(horizontal = 16.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1094,6 +1121,7 @@ fun InAppBrowserScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
                                     .padding(horizontal = 16.dp)
                                     .padding(bottom = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1182,13 +1210,14 @@ fun InAppBrowserScreen(
                                     .fillMaxWidth()
                                     .background(colors.panel)
                                     .border(1.dp, colors.rule)
+                                    .navigationBarsPadding()
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(42.dp)
+                                        .heightIn(min = 48.dp)
                                         .clip(LunaShapes.Control)
                                         .background(colors.tile)
                                         .border(1.dp, colors.line, LunaShapes.Control)
@@ -1204,7 +1233,7 @@ fun InAppBrowserScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1.3f)
-                                        .height(42.dp)
+                                        .heightIn(min = 48.dp)
                                         .clip(LunaShapes.Control)
                                         .background(if (filteredItems.isNotEmpty()) colors.accent else colors.tile)
                                         .clickable(enabled = filteredItems.isNotEmpty()) {
@@ -1314,9 +1343,6 @@ private val QUICK_DIAL_SITES = listOf(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BrowserQuickDialHome(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onSubmit: (String) -> Unit,
     onSelectSite: (String) -> Unit,
     bookmarks: Map<String, String>,
     onRemoveBookmark: (String) -> Unit,
@@ -1335,70 +1361,17 @@ private fun BrowserQuickDialHome(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(span = { GridItemSpan(2) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Explore & Download",
                     style = LunaTypography.PageTitle.copy(fontSize = 26.sp),
                     color = colors.text,
                 )
                 Text(
-                    text = "Powered by Chromium · Search Google or pick a favorite site to grab HD media.",
+                    text = "Powered by Chromium · Use the address bar above to search Google or pick a site below.",
                     style = LunaTypography.Meta.copy(fontSize = 12.sp),
                     color = colors.muted,
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .clip(RoundedCornerShape(25.dp))
-                        .background(colors.card)
-                        .border(1.dp, colors.line, RoundedCornerShape(25.dp))
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "Search Google or enter URL…",
-                                style = LunaTypography.Body.copy(color = colors.faint),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BasicTextField(
-                            value = query,
-                            onValueChange = onQueryChange,
-                            singleLine = true,
-                            textStyle = LunaTypography.Body.copy(color = colors.text),
-                            cursorBrush = SolidColor(colors.accent),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { onSubmit(query) }),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (query.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(colors.accent)
-                                .clickable { onSubmit(query) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = "Go",
-                                style = LunaTypography.Chip,
-                                color = colors.onAccent,
-                            )
-                        }
-                    }
-                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Quick dial",

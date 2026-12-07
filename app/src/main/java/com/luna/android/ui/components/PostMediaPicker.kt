@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -90,6 +91,7 @@ fun PostMediaPickerDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xA607090C))
+                .statusBarsPadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -151,7 +153,7 @@ internal fun PostMediaPickerSheet(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 600.dp),
+            .heightIn(max = 640.dp),
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         color = colors.panel,
         border = BorderStroke(1.dp, colors.line),
@@ -242,7 +244,7 @@ internal fun PostMediaPickerSheet(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp, max = 420.dp),
+                    .weight(1f, fill = false),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),

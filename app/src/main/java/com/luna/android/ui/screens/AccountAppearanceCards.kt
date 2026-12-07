@@ -29,9 +29,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.luna.android.R
 import com.luna.android.appearance.AppIcon
 import com.luna.android.storage.SocialPlatform
 import com.luna.android.ui.components.LunaCard
@@ -51,7 +53,7 @@ fun AppearanceCard(
 ) {
     val colors = LunaTheme.colors
     LunaCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-        Text(text = "Icon & custom logo", style = LunaTypography.CardTitle, color = colors.accent)
+        Text(text = stringResource(R.string.section_appearance), style = LunaTypography.CardTitle, color = colors.accent)
         Spacer(Modifier.height(10.dp))
 
         // Live squircle launcher preview
@@ -153,16 +155,8 @@ fun AppearanceCard(
         }
 
         Spacer(Modifier.height(10.dp))
-        PillButton(
-            text = if (customLogo != null) "Change or remove photo" else "Pick photo from gallery",
-            filled = false,
-            onClick = onPickPhoto,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Spacer(Modifier.height(8.dp))
         Text(
-            text = "Your photo updates Luna's in-app logo and can be pinned as a Home screen shortcut. App drawer icons use built-in APK presets.",
+            text = "Tap Photo to pick or change your custom in-app logo and home-screen shortcut. App drawer icons use built-in APK presets.",
             style = LunaTypography.Meta.copy(fontSize = 12.sp),
             color = colors.muted,
         )
@@ -190,7 +184,7 @@ fun AccountsCard(
 ) {
     val colors = LunaTheme.colors
     LunaCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-        Text(text = "Accounts", style = LunaTypography.CardTitle, color = colors.accent)
+        Text(text = stringResource(R.string.section_accounts), style = LunaTypography.CardTitle, color = colors.accent)
         Spacer(Modifier.height(6.dp))
         for (platform in SocialPlatform.entries) {
             val isSignedIn = platform in signedIn

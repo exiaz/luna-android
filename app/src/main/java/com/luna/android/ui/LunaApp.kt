@@ -12,10 +12,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,7 +28,10 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.zIndex
@@ -106,6 +113,8 @@ fun LunaApp(
     stateHolder: LunaStateHolder = remember { LunaStateHolder() },
     initialGrabUrl: String? = null,
     onConsumeGrabUrl: () -> Unit = {},
+    initialOpenAddLink: Boolean = false,
+    onConsumeOpenAddLink: () -> Unit = {},
 ) {
     val colors = LunaTheme.colors
     val context = LocalContext.current
@@ -119,7 +128,12 @@ fun LunaApp(
     var clipboardPromptUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var lastPromptedClipboardUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
-    DisposableEffect(lifecycleOwner, context) {
+    val liveNotificationEnabled = if (appContainer == null) true else {
+        val enabled by appContainer.liveNotificationEnabled.collectAsStateWithLifecycle()
+        enabled
+    }
+
+    DisposableEffect(lifecycleOwner, context, appContainer, liveNotificationEnabled, hasNotificationPermission) {
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         fun checkClipboard(): Boolean {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
@@ -133,7 +147,12 @@ fun LunaApp(
             return true
         }
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
+            if (event == Lifecycle.Event.ON_START) {
+                hasNotificationPermission = checkNotificationPermission(context)
+                if (appContainer != null && liveNotificationEnabled && hasNotificationPermission) {
+                    DownloadForegroundService.syncLiveNotification(context)
+                }
+            } else if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = checkNotificationPermission(context)
                 if (FlavorCapabilities.supportsSocialCapture) {
                     handler.removeCallbacksAndMessages(null)
@@ -159,6 +178,12 @@ fun LunaApp(
         ) {
             askedNotificationOnce = true
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(appContainer, liveNotificationEnabled, hasNotificationPermission) {
+        if (appContainer != null && liveNotificationEnabled && hasNotificationPermission) {
+            DownloadForegroundService.syncLiveNotification(context)
         }
     }
 
@@ -267,7 +292,6 @@ fun LunaApp(
         val signedIn by appContainer.signedInPlatforms.collectAsStateWithLifecycle()
         signedIn
     }
-    var showSnifferDialog by rememberSaveable { mutableStateOf(false) }
     var pendingPickerMedia by remember { mutableStateOf<List<ExtractedMedia>>(emptyList()) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -402,7 +426,14 @@ fun LunaApp(
             }
         }
         items.forEach { removeDownloadItem(it.id) }
-        showInfo(if (deleteFromStorage) "Deleted ${items.size} file(s)" else "Removed ${items.size} item(s) from history")
+        val count = items.size
+        showInfo(
+            if (deleteFromStorage) {
+                if (count == 1) "Deleted 1 file" else "Deleted $count files"
+            } else {
+                if (count == 1) "Removed 1 item from history" else "Removed $count items from history"
+            },
+        )
     }
 
     fun clearLibraryHistory(deleteFromStorage: Boolean) {
@@ -487,6 +518,13 @@ fun LunaApp(
         val url = initialGrabUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         onConsumeGrabUrl()
         startUrlDownload(url)
+    }
+
+    LaunchedEffect(initialOpenAddLink) {
+        if (initialOpenAddLink) {
+            onConsumeOpenAddLink()
+            showAddUrlDialog = true
+        }
     }
 
     fun toggleItemPause(id: String) {
@@ -700,13 +738,36 @@ fun LunaApp(
                                             appContainer?.setDynamicIslandEnabled(!dynamicIslandEnabled)
                                             if (dynamicIslandEnabled) islandExpanded = false
                                         },
+                                        liveNotificationEnabled = liveNotificationEnabled,
+                                        onToggleLiveNotification = {
+                                            val next = !liveNotificationEnabled
+                                            appContainer?.setLiveNotificationEnabled(next)
+                                            if (appContainer != null) {
+                                                if (next) {
+                                                    if (hasNotificationPermission) {
+                                                        DownloadForegroundService.syncLiveNotification(context)
+                                                    } else {
+                                                        requestNotificationPermission()
+                                                    }
+                                                } else {
+                                                    DownloadForegroundService.stopIdle(context)
+                                                }
+                                            }
+                                        },
                                         onToggleWifiOnly = {
                                             if (appContainer == null) stateHolder.toggleWifiOnly()
                                             else appContainer.setWifiOnly(!appContainer.wifiOnly.value)
                                         },
                                         onToggleBackgroundClipboard = {
-                                            if (appContainer == null) stateHolder.toggleBackgroundClipboard()
-                                            else appContainer.setBackgroundClipboardMonitor(!appContainer.backgroundClipboardMonitor.value)
+                                            if (appContainer == null) {
+                                                stateHolder.toggleBackgroundClipboard()
+                                            } else {
+                                                val next = !appContainer.backgroundClipboardMonitor.value
+                                                appContainer.setBackgroundClipboardMonitor(next)
+                                                if (next && liveNotificationEnabled && hasNotificationPermission) {
+                                                    DownloadForegroundService.syncLiveNotification(context)
+                                                }
+                                            }
                                         },
                                         onToggleSpeedLimit = ::toggleSpeedLimit,
                                         onSelectSpeedLimitMbps = { mbps -> appContainer?.setSpeedLimit(uiState.speedLimitEnabled, mbps) },
@@ -763,18 +824,31 @@ fun LunaApp(
                                             startUrlDownload(clipUrl)
                                         },
                                         shape = com.luna.android.ui.theme.LunaShapes.Control,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                                             containerColor = colors.accent,
                                             contentColor = colors.onAccent,
                                         ),
                                     ) {
-                                        Text("Select media")
+                                        Text("Select media", maxLines = 1)
                                     }
-                                    TextButton(onClick = {
-                                        clipboardPromptUrl = null
-                                        lastPromptedClipboardUrl = null
-                                    }) {
-                                        Text("×", color = colors.muted)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.tile)
+                                            .clickable {
+                                                clipboardPromptUrl = null
+                                                lastPromptedClipboardUrl = null
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Close",
+                                            tint = colors.muted,
+                                            modifier = Modifier.size(16.dp),
+                                        )
                                     }
                                 }
                             }

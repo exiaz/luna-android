@@ -130,6 +130,7 @@ class AppContainer(context: Context) {
     val speedLimitMbps = MutableStateFlow(prefs.getInt("speed_limit_mbps", 5).coerceIn(1, 50))
     val wifiOnly = MutableStateFlow(prefs.getBoolean("wifi_only", true))
     val dynamicIslandEnabled = MutableStateFlow(prefs.getBoolean("dynamic_island_enabled", true))
+    val liveNotificationEnabled = MutableStateFlow(prefs.getBoolean("live_notification_enabled", true))
     val maxParallelDownloads = MutableStateFlow(prefs.getInt("max_parallel_downloads", 3).coerceIn(1, 5))
     val segmentsPerFile = MutableStateFlow(prefs.getInt("segments_per_file", 8).coerceIn(1, 16))
     val backgroundClipboardMonitor = MutableStateFlow(prefs.getBoolean("background_clipboard", false))
@@ -315,6 +316,11 @@ class AppContainer(context: Context) {
     fun setDynamicIslandEnabled(enabled: Boolean) {
         dynamicIslandEnabled.value = enabled
         prefs.edit().putBoolean("dynamic_island_enabled", enabled).apply()
+    }
+
+    fun setLiveNotificationEnabled(enabled: Boolean) {
+        liveNotificationEnabled.value = enabled
+        prefs.edit().putBoolean("live_notification_enabled", enabled).apply()
     }
 
     fun setMaxParallelDownloads(count: Int) {

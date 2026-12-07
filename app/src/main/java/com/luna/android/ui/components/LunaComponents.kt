@@ -1,6 +1,7 @@
 package com.luna.android.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Settings
 import com.luna.android.ui.theme.LunaIcons
 import androidx.compose.material3.Button
@@ -42,7 +44,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.contentDescription
@@ -75,7 +77,6 @@ import com.luna.android.R
 import com.luna.android.storage.PhotoDownloadFormat
 import com.luna.android.ui.model.DownloadStatus
 import com.luna.android.ui.model.LunaTab
-import com.luna.android.ui.model.formatSpeedMb
 import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
@@ -184,125 +185,165 @@ fun LunaStatusPill(
     }
 }
 
-/** Speed strip: a normal card above the list (never floating over rows). */
+/** Segmented Grid / List view toggle shared by Downloads and Library screens. */
 @Composable
-fun LiveControlBar(
-    totalSpeedBytesPerSec: Long,
-    activeCount: Int,
-    totalSegments: Int,
-    speedLimitEnabled: Boolean,
-    speedLimitLabel: String,
-    onToggleSpeedLimit: () -> Unit,
-    onTogglePauseAll: () -> Unit,
-    onAddUrl: () -> Unit,
+fun ViewModeToggle(
+    isGrid: Boolean,
+    onChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    pausedCount: Int = 1,
 ) {
     val colors = LunaTheme.colors
-    val hasActive = activeCount > 0
-
-    LunaCard(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(26.dp))
+            .background(Color(0x14FFFFFF))
+            .border(1.dp, colors.line, RoundedCornerShape(26.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(if (isGrid) colors.accent else Color.Transparent)
+                .clickable(role = Role.Tab) { onChange(true) }
+                .semantics { contentDescription = "Grid view" },
+            contentAlignment = Alignment.Center,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = buildAnnotatedString {
-                        append(formatSpeedMb(totalSpeedBytesPerSec))
-                        withStyle(
-                            SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.muted),
-                        ) { append(" MB/s") }
-                    },
-                    style = LunaTypography.CardTitle.copy(
-                        fontSize = 22.sp,
-                        lineHeight = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = colors.accent,
-                    maxLines = 1,
-                )
-                Text(
-                    text = "$activeCount active · $totalSegments ${if (totalSegments == 1) "segment" else "segments"}",
-                    style = LunaTypography.Meta,
-                    color = colors.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Canvas(modifier = Modifier.size(16.dp)) {
+                val c = if (isGrid) colors.onAccent else colors.text
+                val s = size.width * 0.4f
+                val gap = size.width * 0.2f
+                drawRoundRect(c, Offset(0f, 0f), Size(s, s), CornerRadius(3f, 3f))
+                drawRoundRect(c, Offset(s + gap, 0f), Size(s, s), CornerRadius(3f, 3f))
+                drawRoundRect(c, Offset(0f, s + gap), Size(s, s), CornerRadius(3f, 3f))
+                drawRoundRect(c, Offset(s + gap, s + gap), Size(s, s), CornerRadius(3f, 3f))
             }
-            ControlButton(
-                label = if (speedLimitEnabled) speedLimitLabel else "Limit",
-                description = if (speedLimitEnabled) "Speed limit on, $speedLimitLabel" else "Speed limit off",
-                highlighted = speedLimitEnabled,
-                onClick = onToggleSpeedLimit,
-            )
-            // Nothing to pause or resume: hide the button instead of offering a no-op.
-            if (hasActive || pausedCount > 0) {
-                val transferAction = stringResource(if (hasActive) R.string.action_pause_all else R.string.action_resume_all)
-                ControlButton(
-                    label = transferAction,
-                    description = transferAction,
-                    primary = true,
-                    onClick = onTogglePauseAll,
-                )
-            }
-            ControlButton(
-                icon = Icons.Rounded.Add,
-                description = stringResource(R.string.action_add_link),
-                onClick = onAddUrl,
+        }
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(CircleShape)
+                .background(if (!isGrid) colors.accent else Color.Transparent)
+                .clickable(role = Role.Tab) { onChange(false) }
+                .semantics { contentDescription = "List view" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Menu,
+                contentDescription = null,
+                tint = if (!isGrid) colors.onAccent else colors.text,
+                modifier = Modifier.size(18.dp),
             )
         }
     }
 }
 
-/** 40dp visual button inside a 48dp touch target. */
+/** Shared bottom multi-select bar for Downloads and Library screens. */
 @Composable
-private fun ControlButton(
-    description: String,
-    onClick: () -> Unit,
-    label: String? = null,
-    icon: ImageVector? = null,
-    primary: Boolean = false,
-    highlighted: Boolean = false,
+fun SelectionActionBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    onExit: () -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
-    val bg = when {
-        primary -> colors.accent
-        highlighted -> colors.accentSoft
-        else -> colors.tile
-    }
-    val fg = when {
-        primary -> colors.onAccent
-        highlighted -> colors.accent
-        else -> colors.text
-    }
-    Box(
-        modifier = Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = colors.island,
+        border = BorderStroke(1.dp, colors.accent),
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .height(40.dp)
-                .sizeIn(minWidth = 40.dp)
-                .clip(LunaShapes.Control)
-                .background(bg)
-                .then(if (primary) Modifier else Modifier.border(1.dp, colors.line, LunaShapes.Control))
-                .padding(horizontal = if (label != null) 12.dp else 0.dp),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (icon != null) {
-                Icon(imageVector = icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f, fill = false),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(colors.tile)
+                        .clickable(role = Role.Button, onClick = onExit),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = colors.text,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.selected_count, selectedCount),
+                    style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            if (label != null) {
-                Text(text = label, style = LunaTypography.Chip.copy(fontSize = 13.sp), color = fg, maxLines = 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = onToggleSelectAll,
+                    shape = LunaShapes.Control,
+                    border = BorderStroke(1.dp, colors.line),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
+                ) {
+                    Text(
+                        text = stringResource(if (allSelected) R.string.action_none else R.string.action_all),
+                        color = colors.text,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onShare,
+                    enabled = selectedCount > 0,
+                    shape = LunaShapes.Control,
+                    border = BorderStroke(1.dp, colors.line),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_share),
+                        color = colors.text,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Button(
+                    onClick = onDelete,
+                    enabled = selectedCount > 0,
+                    shape = LunaShapes.Control,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.errBg,
+                        contentColor = colors.err,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_delete),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
     }
@@ -522,7 +563,7 @@ fun AddUrlDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close",
+                            contentDescription = stringResource(R.string.action_close),
                             tint = colors.text,
                             modifier = Modifier.size(20.dp),
                         )
@@ -601,7 +642,7 @@ fun AddUrlDialog(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Paste", color = colors.text)
+                        Text(stringResource(R.string.action_paste), color = colors.text)
                     }
                     Button(
                         onClick = {
@@ -620,7 +661,7 @@ fun AddUrlDialog(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Add to queue", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.action_add_to_queue), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

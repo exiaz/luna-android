@@ -13,6 +13,7 @@ import com.luna.android.ui.theme.LunaTheme
 
 class MainActivity : ComponentActivity() {
     private val pendingGrabUrl = mutableStateOf<String?>(null)
+    private val pendingOpenAddLink = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,6 +23,7 @@ class MainActivity : ComponentActivity() {
         )
         if (savedInstanceState == null) {
             pendingGrabUrl.value = intent?.getStringExtra(EXTRA_GRAB_URL)?.takeIf { it.isNotBlank() }
+            pendingOpenAddLink.value = intent?.getBooleanExtra(EXTRA_OPEN_ADD_LINK, false) == true
         }
         val container = (application as LunaApplication).container
         setContent {
@@ -30,6 +32,8 @@ class MainActivity : ComponentActivity() {
                     appContainer = container,
                     initialGrabUrl = pendingGrabUrl.value,
                     onConsumeGrabUrl = { pendingGrabUrl.value = null },
+                    initialOpenAddLink = pendingOpenAddLink.value,
+                    onConsumeOpenAddLink = { pendingOpenAddLink.value = false },
                 )
             }
         }
@@ -42,9 +46,13 @@ class MainActivity : ComponentActivity() {
         if (url != null) {
             pendingGrabUrl.value = url
         }
+        if (intent.getBooleanExtra(EXTRA_OPEN_ADD_LINK, false)) {
+            pendingOpenAddLink.value = true
+        }
     }
 
     companion object {
         const val EXTRA_GRAB_URL = "com.luna.android.extra.GRAB_URL"
+        const val EXTRA_OPEN_ADD_LINK = "com.luna.android.extra.OPEN_ADD_LINK"
     }
 }

@@ -164,7 +164,7 @@ internal fun DetectedMediaCard(
                 if (item.width != null && item.height != null) {
                     append("${item.width} × ${item.height}")
                 } else {
-                    append(if (item.isVideo) "Video MP4" else "Photos")
+                    append(if (item.isVideo) "Video MP4" else "Photo")
                 }
                 if (item.sourceHost.isNotBlank()) {
                     append(" · ${item.sourceHost}")
@@ -200,7 +200,7 @@ internal fun DetectedMediaCard(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = if (isQueued) "Queue" else "Download",
+                    text = if (isQueued) "Queued" else "Download",
                     style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
                     color = if (isQueued) colors.ok else colors.onAccent,
                 )
