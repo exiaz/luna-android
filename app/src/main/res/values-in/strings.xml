@@ -96,4 +96,21 @@
     <string name="notif_action_pause_all">Jeda semua</string>
     <string name="notif_action_resume_all">Lanjutkan semua</string>
     <string name="notif_action_cancel_all">Batalkan semua</string>
+    <string name="notif_downloading">Sedang mengunduh</string>
+    <string name="notif_preparing">Menyiapkan unduhan</string>
+    <string name="notif_finishing">Menyelesaikan unduhan</string>
+    <string name="notif_extracting">Mengambil media publik</string>
+    <string name="notif_queued">Unduhan dalam antrean</string>
+    <string name="notif_queued_count">%1$d dalam antrean</string>
+    <string name="notif_progress_percent">%1$d%%</string>
+    <string name="notif_downloaded_of_total">%1$s / %2$s</string>
+    <string name="notif_speed">%1$s/dtk</string>
+    <string name="notif_eta">Sisa %1$s</string>
+    <string name="notif_unlock">Buka kunci untuk melihat detail</string>
+    <plurals name="notif_downloads_active">
+        <item quantity="other">%1$d unduhan aktif</item>
+    </plurals>
+    <plurals name="notif_downloads_paused">
+        <item quantity="other">%1$d unduhan dijeda</item>
+    </plurals>
 </resources>

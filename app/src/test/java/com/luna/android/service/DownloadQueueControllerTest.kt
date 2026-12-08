@@ -9,9 +9,11 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -71,10 +73,43 @@ class DownloadQueueControllerTest {
         restored.restoreFromStore()
         assertEquals(contentUri, restored.state.value.items.single().contentUri)
 
+        assertNull(restored.cancel(id, pendingOnly = true))
+        assertEquals(EngineStatus.COMPLETED, fixture.store.getDownload(id)?.status)
+
         restored.cancel(id)
         withTimeout(5_000L) { fixture.store.observeDownloads().first { it.isEmpty() } }
         assertNull(fixture.store.getDownload(id))
         assertTrue(restored.state.value.items.isEmpty())
+        assertTrue(File(fixture.dir, "media.bin").isFile)
+    }
+
+    @Test
+    fun pendingCancellationKeepsAnAlreadySavedDownloadDuringFinalization() = withController { fixture ->
+        val finalizing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val contentUri = "content://media/external/downloads/42"
+        val controller = fixture.newController { record ->
+            finalizing.complete(Unit)
+            release.await()
+            record.copy(contentUri = contentUri).also { fixture.store.complete(it) }
+        }
+        fixture.serve(mapOf("/media.bin" to byteArrayOf(1, 2, 3)))
+        val savedId = controller.enqueue(fixture.server.url("/media.bin").toString(), fixture.dir, "media.bin")
+        withTimeout(10_000L) { finalizing.await() }
+
+        controller.startExternal("https://test.example/another", "Another file")
+        controller.pauseAll()
+        controller.state.value.items.forEach { controller.cancel(it.id, pendingOnly = true) }
+        release.complete(Unit)
+
+        withTimeout(5_000L) {
+            controller.state.first { snapshot ->
+                snapshot.items.singleOrNull()?.let {
+                    it.id == savedId && it.status == EngineStatus.COMPLETED && it.contentUri == contentUri
+                } == true
+            }
+        }
+        assertEquals(contentUri, fixture.store.getDownload(savedId)?.contentUri)
         assertTrue(File(fixture.dir, "media.bin").isFile)
     }
 

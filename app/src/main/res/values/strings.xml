@@ -98,4 +98,23 @@
     <string name="notif_action_pause_all">Pause all</string>
     <string name="notif_action_resume_all">Resume all</string>
     <string name="notif_action_cancel_all">Cancel all</string>
+    <string name="notif_downloading">Downloading</string>
+    <string name="notif_preparing">Preparing download</string>
+    <string name="notif_finishing">Finishing download</string>
+    <string name="notif_extracting">Getting public media</string>
+    <string name="notif_queued">Downloads queued</string>
+    <string name="notif_queued_count">%1$d queued</string>
+    <string name="notif_progress_percent">%1$d%%</string>
+    <string name="notif_downloaded_of_total">%1$s / %2$s</string>
+    <string name="notif_speed">%1$s/s</string>
+    <string name="notif_eta">%1$s left</string>
+    <string name="notif_unlock">Unlock to view details</string>
+    <plurals name="notif_downloads_active">
+        <item quantity="one">%1$d download in progress</item>
+        <item quantity="other">%1$d downloads in progress</item>
+    </plurals>
+    <plurals name="notif_downloads_paused">
+        <item quantity="one">%1$d paused download</item>
+        <item quantity="other">%1$d paused downloads</item>
+    </plurals>
 </resources>

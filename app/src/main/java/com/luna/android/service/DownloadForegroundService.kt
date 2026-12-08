@@ -16,8 +16,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Process
-import android.view.View
-import android.widget.RemoteViews
+import android.text.format.DateUtils
+import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.app.ServiceCompat
@@ -33,7 +33,6 @@ import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
 import com.luna.android.flavor.FlavorCapabilities
-import com.luna.android.ui.model.formatSpeedMb
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
@@ -114,12 +113,7 @@ class DownloadForegroundService : Service() {
                 if (snapshot.isIdle) {
                     if (pendingExtractions.get() == 0) {
                         if (shouldKeepAliveIdle()) {
-                            sawActiveWork = false
-                            val savedCount = snapshot.items.count { it.status == EngineStatus.COMPLETED }
-                            val idleKey = "idle/$savedCount"
-                            if (throttler.shouldEmit(0, idleKey, false)) {
-                                safeNotify(NOTIFICATION_ID, buildNotification())
-                            }
+                            updateIdleNotification(snapshot)
                         } else if (sawActiveWork) {
                             stopWhenIdle()
                         }
@@ -127,9 +121,11 @@ class DownloadForegroundService : Service() {
                     return@collect
                 }
                 sawActiveWork = true
-                val statusKey = "${snapshot.activeCount}/${snapshot.queuedCount}/${snapshot.pausedCount}"
+                val transferring = snapshot.items.any { it.isTransferring() }
+                val downloadingCount = snapshot.items.count { it.status == EngineStatus.DOWNLOADING }
+                val statusKey = "${snapshot.activeCount}/$downloadingCount/${snapshot.queuedCount}/${snapshot.pausedCount}/$transferring"
                 if (throttler.shouldEmit(snapshot.activeCount, statusKey, false)) {
-                    safeNotify(NOTIFICATION_ID, buildNotification())
+                    safeNotify(NOTIFICATION_ID, buildNotification(snapshot))
                 }
             }
         }
@@ -233,10 +229,10 @@ class DownloadForegroundService : Service() {
                     }
                 }
             }
-            ACTION_CANCEL -> intent.getStringExtra(EXTRA_ID)?.let(::cancelDownload)
+            ACTION_CANCEL -> intent.getStringExtra(EXTRA_ID)?.let { cancelDownload(it) }
             ACTION_PAUSE_ALL -> controller.pauseAll()
             ACTION_RESUME_ALL -> controller.resumeAll(destination)
-            ACTION_CANCEL_ALL -> controller.state.value.items.forEach { cancelDownload(it.id) }
+            ACTION_CANCEL_ALL -> controller.state.value.items.forEach { cancelDownload(it.id, pendingOnly = true) }
             ACTION_RESUME_WIFI_PAUSED -> controller.resumeWifiPaused(destination)
         }
         checkStopIfIdle()
@@ -358,10 +354,12 @@ class DownloadForegroundService : Service() {
         }
     }
 
-    private fun cancelDownload(id: String) {
-        val external = controller.isExternal(id)
-        controller.cancel(id)
-        if (external) appContainer.advancedEngine.cancel(id)
+    private fun cancelDownload(id: String, pendingOnly: Boolean = false) {
+        val item = controller.cancel(id, pendingOnly) ?: return
+        if (item.externalProgress != null) {
+            if (item.url.startsWith("mornye://")) appContainer.cancelMornyeItem(id)
+            else appContainer.advancedEngine.cancel(id)
+        }
     }
 
     override fun onDestroy() {
@@ -394,8 +392,19 @@ class DownloadForegroundService : Service() {
         if (pendingExtractions.get() == 0 && snapshot.isIdle && snapshot.activeCount == 0 && snapshot.queuedCount == 0) {
             if (!shouldKeepAliveIdle()) {
                 stopWhenIdle()
+            } else if (sawActiveWork) {
+                updateIdleNotification(snapshot)
             }
         }
+    }
+
+    private fun updateIdleNotification(snapshot: QueueSnapshot) {
+        val savedCount = snapshot.items.count { it.status == EngineStatus.COMPLETED }
+        val idleKey = "idle/$savedCount/${snapshot.pausedCount}"
+        if (throttler.shouldEmit(0, idleKey, force = sawActiveWork)) {
+            safeNotify(NOTIFICATION_ID, buildNotification(snapshot))
+        }
+        sawActiveWork = false
     }
 
     private fun stopWhenIdle() {
@@ -440,278 +449,109 @@ class DownloadForegroundService : Service() {
         mode == AppOpsManager.MODE_ALLOWED
     }.getOrDefault(false)
 
-    private fun buildNotification(): Notification {
-        val snapshot = controller.state.value
+    private fun TrackedDownload.isTransferring(): Boolean =
+        status == EngineStatus.DOWNLOADING &&
+            (totalBytes <= 0L || downloadedBytes < totalBytes) &&
+            (externalProgress == null || externalProgress < 1f) &&
+            (downloadedBytes > 0L || speedBytesPerSec > 0L || (externalProgress ?: 0f) > 0f)
+
+    private fun buildNotification(snapshot: QueueSnapshot = controller.state.value): Notification {
         val extracting = pendingExtractions.get() > 0 && snapshot.activeCount == 0
-        val activeItems = snapshot.items.filter { it.status == EngineStatus.DOWNLOADING }
         val isPausedOnly = !extracting && snapshot.activeCount == 0 && snapshot.pausedCount > 0
-        val isIdle = !extracting && snapshot.isIdle
-        val singleActive = activeItems.singleOrNull()
+        val isIdle = !extracting && !isPausedOnly && snapshot.isIdle
+        val downloading = snapshot.items.filter { it.status == EngineStatus.DOWNLOADING }
+        val hasTransfer = downloading.any { it.isTransferring() }
+        val singleDownload = downloading.singleOrNull()
         val title = when {
-            extracting -> "Luna · Extracting public media..."
+            extracting -> getString(R.string.notif_extracting)
             isIdle -> getString(R.string.notif_ready_title)
-            isPausedOnly -> if (snapshot.pausedCount == 1) {
-                "Luna · 1 paused download"
-            } else {
-                "Luna · ${snapshot.pausedCount} paused downloads"
-            }
-            singleActive != null -> singleActive.fileName.ifBlank { "Downloading file" }
-            else -> "${snapshot.activeCount} downloading · ${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s"
+            isPausedOnly -> resources.getQuantityString(
+                R.plurals.notif_downloads_paused, snapshot.pausedCount, snapshot.pausedCount,
+            )
+            singleDownload != null -> singleDownload.fileName.ifBlank { getString(R.string.notif_downloading) }
+            downloading.isNotEmpty() -> resources.getQuantityString(
+                R.plurals.notif_downloads_active, downloading.size, downloading.size,
+            )
+            snapshot.activeCount > 0 -> getString(R.string.notif_preparing)
+            else -> getString(R.string.notif_queued)
         }
-        val sizedActive = activeItems.filter { it.totalBytes > 0L }
-        val total = sizedActive.sumOf { it.totalBytes }
-        val downloaded = sizedActive.sumOf { it.downloadedBytes }
-        val hasByteProgress = total > 0L && snapshot.activeCount > 0
-        val externalProgress = if (activeItems.isNotEmpty() && activeItems.size == snapshot.activeCount &&
-            activeItems.all { it.externalProgress != null }
-        ) activeItems.mapNotNull { it.externalProgress }.average() else null
-        val hasDeterminate = hasByteProgress || externalProgress != null
+
+        val progressItems = if (isPausedOnly) snapshot.items.filter { it.status == EngineStatus.PAUSED } else downloading
+        val hasByteProgress = progressItems.isNotEmpty() && progressItems.all { it.totalBytes > 0L }
+        val total = if (hasByteProgress) progressItems.sumOf { it.totalBytes } else 0L
+        val downloaded = progressItems.sumOf { it.downloadedBytes }
         val percent = when {
-            hasByteProgress -> ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-            externalProgress != null -> (externalProgress * 100).roundToInt()
-            else -> 0
-        }
-        val etaShort = when {
-            hasByteProgress && snapshot.totalSpeedBytesPerSec > 0L && total > downloaded -> {
-                val secs = (total - downloaded) / snapshot.totalSpeedBytesPerSec
-                when {
-                    secs < 60L -> "${secs}s"
-                    secs < 3600L -> "${secs / 60L}m"
-                    else -> "${secs / 3600L}h"
-                }
-            }
-            singleActive != null && singleActive.externalEtaSeconds > 0L -> {
-                val secs = singleActive.externalEtaSeconds
-                if (secs < 60L) "${secs}s" else "${secs / 60L}m"
-            }
+            total > 0L -> (100.0 * downloaded / total).roundToInt().coerceIn(0, 100)
+            progressItems.isNotEmpty() && progressItems.all { (it.externalProgress ?: 0f) > 0f } ->
+                (progressItems.mapNotNull { it.externalProgress }.average() * 100).roundToInt()
             else -> null
         }
+        val progressText = percent?.let { getString(R.string.notif_progress_percent, it) }
+        val progressMax = if (percent != null) 100 else 0
+        val indeterminate = percent == null && (extracting || snapshot.activeCount > 0)
+        val speed = snapshot.totalSpeedBytesPerSec
+        val speedText = if (hasTransfer && speed > 0L) {
+            getString(R.string.notif_speed, Formatter.formatShortFileSize(this, speed))
+        } else {
+            null
+        }
+        val etaSeconds = when {
+            !hasTransfer -> 0L
+            singleDownload != null && singleDownload.externalEtaSeconds > 0L -> singleDownload.externalEtaSeconds
+            speed > 0L && total > downloaded -> ((total - downloaded) / speed).coerceAtLeast(1L)
+            else -> 0L
+        }
+        val etaText = etaSeconds.takeIf { it > 0L }?.let {
+            getString(R.string.notif_eta, DateUtils.formatElapsedTime(it))
+        }
+        val amountText = when {
+            total > 0L -> getString(
+                R.string.notif_downloaded_of_total,
+                Formatter.formatShortFileSize(this, downloaded),
+                Formatter.formatShortFileSize(this, total),
+            )
+            downloaded > 0L -> Formatter.formatShortFileSize(this, downloaded)
+            else -> null
+        }
+        val queuedText = snapshot.queuedCount.takeIf { it > 0 }?.let {
+            getString(R.string.notif_queued_count, it)
+        }
         val text = when {
-            extracting -> "Getting media without signing in..."
             isIdle -> {
                 val savedCount = snapshot.items.count { it.status == EngineStatus.COMPLETED }
-                if (savedCount > 0) {
-                    getString(R.string.notif_ready_saved, savedCount)
-                } else {
-                    getString(R.string.notif_ready_idle)
-                }
+                if (savedCount > 0) getString(R.string.notif_ready_saved, savedCount)
+                else getString(R.string.notif_ready_idle)
             }
-            isPausedOnly -> "Tap Resume all"
-            hasByteProgress -> buildString {
-                append(
-                    String.format(
-                        java.util.Locale.US,
-                        "%s / %s · %s MB/s",
-                        com.luna.android.ui.model.formatBytes(downloaded),
-                        com.luna.android.ui.model.formatBytes(total),
-                        formatSpeedMb(snapshot.totalSpeedBytesPerSec),
-                    ),
-                )
-                if (etaShort != null) append(" · $etaShort left")
-                if (snapshot.queuedCount > 0) append(" · +${snapshot.queuedCount} queued")
-            }
-            else -> buildString {
-                if (hasDeterminate) append("$percent% · ")
-                append("${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s")
-                if (etaShort != null) append(" · $etaShort left")
-                if (snapshot.queuedCount > 0) append(" · +${snapshot.queuedCount} queued")
-            }
+            extracting -> null
+            isPausedOnly -> listOfNotNull(progressText, queuedText).joinToString(" · ").ifEmpty { null }
+            hasTransfer -> listOfNotNull(progressText, speedText, etaText, queuedText)
+                .joinToString(" · ").ifEmpty { getString(R.string.notif_downloading) }
+            downloading.isNotEmpty() -> listOfNotNull(
+                if (percent == 100) getString(R.string.notif_finishing) else getString(R.string.notif_preparing),
+                queuedText,
+            ).joinToString(" · ")
+            else -> queuedText
         }
 
-        val activeCountSafe = snapshot.activeCount.coerceAtLeast(1)
-        val publicFallbackTitle = when {
-            isIdle -> getString(R.string.notif_ready_title)
-            isPausedOnly -> "Luna · Paused"
-            activeCountSafe == 1 -> "Luna · Downloading 1 file"
-            else -> "Luna · Downloading $activeCountSafe files"
-        }
         val publicFallback = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_luna)
-            .setContentTitle(publicFallbackTitle)
-            .setContentText(
+            .setContentTitle(
                 when {
-                    isIdle -> "Unlock to paste or input a link"
-                    hasDeterminate -> "$percent% complete"
-                    else -> "Unlock to view transfer details"
+                    isIdle || isPausedOnly || extracting || downloading.isEmpty() -> title
+                    else -> getString(R.string.notif_downloading)
                 },
             )
-            .apply {
-                if (!isIdle) {
-                    setProgress(if (hasDeterminate) 100 else 0, percent, !hasDeterminate && (snapshot.activeCount > 0 || extracting))
-                }
-            }
+            .setContentText(progressText ?: getString(R.string.notif_unlock))
+            .setProgress(progressMax, percent ?: 0, indeterminate)
             .build()
-
-        val collapsedViews = RemoteViews(packageName, R.layout.notification_luna_collapsed)
-        val expandedViews = RemoteViews(packageName, R.layout.notification_luna_expanded)
-        val useCobalt = !isIdle && !isPausedOnly
-        val cardBgRes = if (useCobalt) R.drawable.bg_notif_luna_cobalt else R.drawable.bg_notif_luna_obsidian
-        collapsedViews.setInt(R.id.notif_collapsed_root, "setBackgroundResource", cardBgRes)
-        expandedViews.setInt(R.id.notif_expanded_root, "setBackgroundResource", cardBgRes)
-
-        val addLinkPending = openAddLinkIntent()
-        val pastePending = pasteClipboardPendingIntent()
-        val hidePending = notificationAction(ACTION_STOP_IDLE, 4)
-        val pauseAllPending = notificationAction(ACTION_PAUSE_ALL, 1)
-        val resumeAllPending = notificationAction(ACTION_RESUME_ALL, 3)
-        val cancelAllPending = notificationAction(ACTION_CANCEL_ALL, 2)
-
-        collapsedViews.setTextViewText(R.id.notif_collapsed_title, title)
-        collapsedViews.setTextViewText(R.id.notif_collapsed_subtitle, text)
-        val collapsedBadgeText = when {
-            isIdle -> "+ Link"
-            extracting -> "…"
-            isPausedOnly -> "II $percent%"
-            hasDeterminate -> "↓ $percent%"
-            else -> "${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s"
-        }
-        collapsedViews.setTextViewText(R.id.notif_collapsed_badge, collapsedBadgeText)
-        collapsedViews.setOnClickPendingIntent(
-            R.id.notif_collapsed_badge,
-            when {
-                isIdle -> addLinkPending
-                isPausedOnly -> resumeAllPending
-                else -> pauseAllPending
-            },
-        )
-
-        val expandedTitle = when {
-            isIdle || isPausedOnly -> "Luna"
-            else -> title
-        }
-        expandedViews.setTextViewText(R.id.notif_title, expandedTitle)
-        expandedViews.setTextViewText(R.id.notif_subtitle, text)
-
-        when {
-            isIdle -> {
-                expandedViews.setViewVisibility(R.id.notif_status_badge, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_status_badge, "Ready")
-                expandedViews.setInt(R.id.notif_status_badge, "setBackgroundResource", R.drawable.bg_notif_pill_lime_soft)
-                expandedViews.setTextColor(R.id.notif_status_badge, 0xFFD3F569.toInt())
-                expandedViews.setViewVisibility(R.id.notif_right_badge, View.GONE)
-
-                expandedViews.setViewVisibility(R.id.notif_input_bar, View.VISIBLE)
-                expandedViews.setOnClickPendingIntent(R.id.notif_input_bar, addLinkPending)
-                expandedViews.setViewVisibility(R.id.notif_progress_lime, View.GONE)
-                expandedViews.setViewVisibility(R.id.notif_progress_warn, View.GONE)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_primary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_primary, getString(R.string.notif_action_input_link))
-                expandedViews.setInt(R.id.notif_btn_primary, "setBackgroundResource", R.drawable.bg_notif_pill_lime)
-                expandedViews.setTextColor(R.id.notif_btn_primary, 0xFF141C0B.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_primary, addLinkPending)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_secondary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_secondary, getString(R.string.notif_action_paste))
-                expandedViews.setInt(R.id.notif_btn_secondary, "setBackgroundResource", R.drawable.bg_notif_pill_dark)
-                expandedViews.setTextColor(R.id.notif_btn_secondary, 0xFFFAF9F5.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_secondary, pastePending)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_tertiary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_tertiary, getString(R.string.notif_action_hide))
-                expandedViews.setInt(R.id.notif_btn_tertiary, "setBackgroundResource", R.drawable.bg_notif_pill_ghost)
-                expandedViews.setTextColor(R.id.notif_btn_tertiary, 0xFFD0D4D9.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_tertiary, hidePending)
-            }
-            isPausedOnly -> {
-                expandedViews.setViewVisibility(R.id.notif_status_badge, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_status_badge, "${snapshot.pausedCount} paused")
-                expandedViews.setInt(R.id.notif_status_badge, "setBackgroundResource", R.drawable.bg_notif_pill_warn)
-                expandedViews.setTextColor(R.id.notif_status_badge, 0xFFF0CE85.toInt())
-
-                expandedViews.setViewVisibility(R.id.notif_right_badge, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_right_badge, "II $percent%")
-                expandedViews.setInt(R.id.notif_right_badge, "setBackgroundResource", R.drawable.bg_notif_pill_dark)
-                expandedViews.setTextColor(R.id.notif_right_badge, 0xFFF0CE85.toInt())
-
-                expandedViews.setViewVisibility(R.id.notif_input_bar, View.GONE)
-                expandedViews.setViewVisibility(R.id.notif_progress_lime, View.GONE)
-                expandedViews.setViewVisibility(R.id.notif_progress_warn, View.VISIBLE)
-                expandedViews.setProgressBar(R.id.notif_progress_warn, 100, percent, false)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_primary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_primary, getString(R.string.notif_action_resume_all))
-                expandedViews.setInt(R.id.notif_btn_primary, "setBackgroundResource", R.drawable.bg_notif_pill_lime)
-                expandedViews.setTextColor(R.id.notif_btn_primary, 0xFF141C0B.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_primary, resumeAllPending)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_secondary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_secondary, "+ Link")
-                expandedViews.setInt(R.id.notif_btn_secondary, "setBackgroundResource", R.drawable.bg_notif_pill_dark)
-                expandedViews.setTextColor(R.id.notif_btn_secondary, 0xFFFAF9F5.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_secondary, addLinkPending)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_tertiary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_tertiary, getString(R.string.notif_action_cancel_all))
-                expandedViews.setInt(R.id.notif_btn_tertiary, "setBackgroundResource", R.drawable.bg_notif_pill_danger)
-                expandedViews.setTextColor(R.id.notif_btn_tertiary, 0xFFEF8197.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_tertiary, cancelAllPending)
-            }
-            extracting -> {
-                expandedViews.setViewVisibility(R.id.notif_status_badge, View.GONE)
-                expandedViews.setViewVisibility(R.id.notif_right_badge, View.GONE)
-
-                expandedViews.setViewVisibility(R.id.notif_input_bar, View.GONE)
-                expandedViews.setViewVisibility(R.id.notif_progress_warn, View.GONE)
-                expandedViews.setViewVisibility(R.id.notif_progress_lime, View.VISIBLE)
-                expandedViews.setProgressBar(R.id.notif_progress_lime, 100, 0, true)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_primary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_primary, getString(R.string.notif_action_input_link))
-                expandedViews.setInt(R.id.notif_btn_primary, "setBackgroundResource", R.drawable.bg_notif_pill_lime)
-                expandedViews.setTextColor(R.id.notif_btn_primary, 0xFF141C0B.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_primary, addLinkPending)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_secondary, View.GONE)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_tertiary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_tertiary, getString(R.string.notif_action_cancel_all))
-                expandedViews.setInt(R.id.notif_btn_tertiary, "setBackgroundResource", R.drawable.bg_notif_pill_danger)
-                expandedViews.setTextColor(R.id.notif_btn_tertiary, 0xFFEF8197.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_tertiary, cancelAllPending)
-            }
-            else -> {
-                expandedViews.setViewVisibility(R.id.notif_status_badge, View.GONE)
-                expandedViews.setViewVisibility(R.id.notif_right_badge, View.VISIBLE)
-                expandedViews.setTextViewText(
-                    R.id.notif_right_badge,
-                    if (hasDeterminate) "$percent%" else "${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s",
-                )
-                expandedViews.setInt(R.id.notif_right_badge, "setBackgroundResource", R.drawable.bg_notif_pill_lime)
-                expandedViews.setTextColor(R.id.notif_right_badge, 0xFF141C0B.toInt())
-
-                expandedViews.setViewVisibility(R.id.notif_input_bar, View.GONE)
-                expandedViews.setViewVisibility(R.id.notif_progress_warn, View.GONE)
-                expandedViews.setViewVisibility(R.id.notif_progress_lime, View.VISIBLE)
-                expandedViews.setProgressBar(R.id.notif_progress_lime, 100, percent, !hasDeterminate)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_primary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_primary, getString(R.string.notif_action_pause_all))
-                expandedViews.setInt(R.id.notif_btn_primary, "setBackgroundResource", R.drawable.bg_notif_pill_lime)
-                expandedViews.setTextColor(R.id.notif_btn_primary, 0xFF141C0B.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_primary, pauseAllPending)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_secondary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_secondary, "+ Link")
-                expandedViews.setInt(R.id.notif_btn_secondary, "setBackgroundResource", R.drawable.bg_notif_pill_dark)
-                expandedViews.setTextColor(R.id.notif_btn_secondary, 0xFFFAF9F5.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_secondary, addLinkPending)
-
-                expandedViews.setViewVisibility(R.id.notif_btn_tertiary, View.VISIBLE)
-                expandedViews.setTextViewText(R.id.notif_btn_tertiary, getString(R.string.notif_action_cancel_all))
-                expandedViews.setInt(R.id.notif_btn_tertiary, "setBackgroundResource", R.drawable.bg_notif_pill_danger)
-                expandedViews.setTextColor(R.id.notif_btn_tertiary, 0xFFEF8197.toInt())
-                expandedViews.setOnClickPendingIntent(R.id.notif_btn_tertiary, cancelAllPending)
-            }
-        }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_luna)
             .setContentTitle(title)
             .setContentText(text)
+            .setSubText(amountText)
             .setContentIntent(openAppIntent())
-            .setCustomContentView(collapsedViews)
-            .setCustomBigContentView(expandedViews)
+            .setProgress(progressMax, percent ?: 0, indeterminate)
             .setCategory(if (isIdle) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -720,22 +560,34 @@ class DownloadForegroundService : Service() {
             .setSilent(true)
             .setOngoing(true)
 
-        if (!isIdle) {
-            // Android 16 live-update chip; keys are set by string so compileSdk 35 works. Ignored on older versions.
-            val criticalText = when {
-                isPausedOnly -> "Paused"
-                hasDeterminate && etaShort != null -> "$percent% · $etaShort"
-                hasDeterminate -> "$percent%"
-                else -> "${formatSpeedMb(snapshot.totalSpeedBytesPerSec)} MB/s"
+        if (isIdle) {
+            builder.addAction(0, getString(R.string.notif_action_input_link), openAddLinkIntent())
+            builder.addAction(0, getString(R.string.notif_action_paste), pasteClipboardPendingIntent())
+            builder.addAction(0, getString(R.string.notif_action_hide), notificationAction(ACTION_STOP_IDLE, 4))
+        } else {
+            val canPause = snapshot.items.any {
+                it.externalProgress == null && (it.status == EngineStatus.DOWNLOADING ||
+                    it.status == EngineStatus.PROBING || it.status == EngineStatus.QUEUED)
             }
-            runCatching {
-                builder.addExtras(
-                    Bundle().apply {
-                        putBoolean("android.requestPromotedOngoing", true)
-                        putString("android.shortCriticalText", criticalText)
-                    },
-                )
+            if (canPause) {
+                builder.addAction(0, getString(R.string.notif_action_pause_all), notificationAction(ACTION_PAUSE_ALL, 1))
             }
+            if (snapshot.pausedCount > 0) {
+                builder.addAction(0, getString(R.string.notif_action_resume_all), notificationAction(ACTION_RESUME_ALL, 3))
+            }
+            if (snapshot.activeCount > 0 || snapshot.queuedCount > 0 || snapshot.pausedCount > 0) {
+                builder.addAction(0, getString(R.string.notif_action_cancel_all), notificationAction(ACTION_CANCEL_ALL, 2))
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= 36 && hasTransfer) {
+            // Android 16 promotion extras are available at runtime with compileSdk 35.
+            builder.addExtras(
+                Bundle().apply {
+                    putBoolean("android.requestPromotedOngoing", true)
+                    if (progressText != null) putString("android.shortCriticalText", progressText)
+                },
+            )
         }
         return builder.build()
     }
@@ -887,6 +739,7 @@ class DownloadForegroundService : Service() {
         private const val DONE_SUMMARY_ID = 1002
         private const val DONE_GROUP_KEY = "luna_downloads_done_group"
         private const val KEY_REMOTE_URL = "luna_remote_url"
+        private const val ACTION_OBSERVE_TRANSFERS = "com.luna.android.action.OBSERVE_TRANSFERS"
         const val ACTION_SYNC_LIVE = "com.luna.android.action.SYNC_LIVE"
         const val ACTION_STOP_IDLE = "com.luna.android.action.STOP_IDLE"
         const val ACTION_REMOTE_INPUT_URL = "com.luna.android.action.REMOTE_INPUT_URL"
@@ -927,6 +780,10 @@ class DownloadForegroundService : Service() {
         fun pauseAll(context: Context) = start(context, ACTION_PAUSE_ALL)
         fun resumeAll(context: Context) = start(context, ACTION_RESUME_ALL)
         fun resumeWifiPaused(context: Context) = start(context, ACTION_RESUME_WIFI_PAUSED)
+
+        fun observeTransfers(context: Context) {
+            runCatching { start(context, ACTION_OBSERVE_TRANSFERS) }
+        }
 
         fun syncLiveNotification(context: Context) {
             runCatching {

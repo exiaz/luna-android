@@ -17,6 +17,7 @@ import com.luna.android.mornye.MornyeEngine
 import com.luna.android.mornye.MornyeEngineProvider
 import com.luna.android.mornye.MornyePreferences
 import com.luna.android.mornye.MornyeTrack
+import com.luna.android.service.DownloadForegroundService
 import com.luna.android.service.DownloadQueueController
 import com.luna.android.service.NetworkMonitor
 import com.luna.android.storage.FolderSettings
@@ -34,6 +35,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,7 +63,7 @@ internal val instagramRedirectGuard = Interceptor { chain ->
 
 data class FinalizedFile(val file: File, val folder: String, val contentUri: String?)
 
-class AppContainer(context: Context) {
+class AppContainer(private val context: Context) {
     private val prefs = context.getSharedPreferences("luna_prefs", Context.MODE_PRIVATE)
     val sessionVault: SessionVault = SessionVault(
         context.getSharedPreferences("luna_vault", Context.MODE_PRIVATE),
@@ -371,7 +373,7 @@ class AppContainer(context: Context) {
             val url = "mornye://track/${track.id.ifBlank { java.util.UUID.randomUUID().toString() }}"
             val label = track.displayLabel.ifBlank { "Track" }
             val itemId = controller.startExternal(url, label)
-            val job = appScope.launch {
+            val job = appScope.launch(start = CoroutineStart.LAZY) {
                 val trackStage = File(stagingRoot, itemId).apply { mkdirs() }
                 try {
                     val outcome = mornyeEngine.downloadTrack(
@@ -448,11 +450,14 @@ class AppContainer(context: Context) {
                 }
             }
             mornyeJobs[itemId] = job
+            job.start()
         }
+        DownloadForegroundService.observeTransfers(context)
     }
 
     fun cancelMornyeItem(itemId: String) {
-        mornyeJobs.remove(itemId)?.cancel()
+        val job = mornyeJobs.remove(itemId) ?: return
+        job.cancel()
         appScope.launch { mornyeEngine.cancelDownload(itemId) }
     }
 

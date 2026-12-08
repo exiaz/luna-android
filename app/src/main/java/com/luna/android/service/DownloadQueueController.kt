@@ -239,12 +239,17 @@ class DownloadQueueController(
     fun resume(id: String, destinationDir: File) =
         resumeMatching(destinationDir, includeTerminal = true) { it.id == id }
 
-    fun cancel(id: String) {
+    fun cancel(id: String, pendingOnly: Boolean = false): TrackedDownload? {
         synchronized(lock) {
-            val entry = entries.remove(id) ?: return
-            if (entry.item.externalProgress != null && entry.externalCompletion == null) {
+            val entry = entries[id] ?: return null
+            val item = entry.item
+            if (pendingOnly && !item.status.isActive() &&
+                item.status != EngineStatus.QUEUED && item.status != EngineStatus.PAUSED
+            ) return null
+            entries.remove(id)
+            if (item.externalProgress != null && entry.externalCompletion == null) {
                 publish()
-                return
+                return item
             }
             cancelling.add(id)
             val job = jobs[id]
@@ -253,11 +258,22 @@ class DownloadQueueController(
             scope.launch(Dispatchers.IO) {
                 try {
                     // The engine checkpoints after cancellation. Delete only after it stops writing.
-                    if (entry.item.externalProgress != null) {
+                    if (item.externalProgress != null) {
                         entry.externalCompletion?.join()
                     } else {
                         job?.join()
-                        val path = store.getDownload(id)?.partFilePath ?: entry.item.partFilePath
+                    }
+                    val record = store.getDownload(id)
+                    if (pendingOnly && record?.status == EngineStatus.COMPLETED) {
+                        synchronized(lock) {
+                            entry.item = record.toTracked()
+                            entries[id] = entry
+                            publish()
+                        }
+                        return@launch
+                    }
+                    if (item.externalProgress == null) {
+                        val path = record?.partFilePath ?: item.partFilePath
                         if (path.isNotEmpty()) Files.deleteIfExists(File(path).toPath())
                     }
                     // A completed file belongs to the user even after its queue entry is removed.
@@ -277,6 +293,7 @@ class DownloadQueueController(
                     }
                 }
             }
+            return item
         }
     }
 
@@ -431,7 +448,8 @@ class DownloadQueueController(
             val completionHook = onDownloadCompleted
             val finalized = if (result.status == EngineStatus.COMPLETED && completionHook != null) {
                 try {
-                    completionHook.invoke(result)
+                    // The file is complete. A late pause or cancel must not interrupt its publication.
+                    withContext(NonCancellable) { completionHook.invoke(result) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
