@@ -69,9 +69,6 @@ import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
 
-private const val FALLBACK_CHROME_UA =
-    "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-
 /**
  * Centered floating WebView pop-up that lets the user complete source verification
  * (such as Cloudflare Turnstile challenges) and intercepts the `mornye://session-grant` callback.
@@ -267,12 +264,7 @@ fun MornyeVerificationDialog(
                                 setBackgroundColor(AndroidColor.parseColor("#16171A"))
                                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
 
-                                val cleanUa = runCatching { WebSettings.getDefaultUserAgent(ctx) }
-                                    .getOrNull()
-                                    ?.replace("; wv", "")
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?: FALLBACK_CHROME_UA
-                                settings.userAgentString = cleanUa
+                                // Keep the WebView's own User-Agent: Turnstile fails when it disagrees with Sec-CH-UA.
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.databaseEnabled = true

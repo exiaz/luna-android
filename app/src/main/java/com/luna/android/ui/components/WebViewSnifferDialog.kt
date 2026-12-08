@@ -183,12 +183,6 @@ fun InAppBrowserScreen(
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
     var desktopMode by rememberSaveable { mutableStateOf(false) }
-    val mobileUserAgent = remember(context) {
-        runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
-            ?.replace("; wv", "")
-            ?.takeIf { it.isNotBlank() }
-            ?: CHROME_MOBILE_UA
-    }
     val browserPrefs = remember(context) {
         context.getSharedPreferences("luna_browser_prefs", Context.MODE_PRIVATE)
     }
@@ -543,7 +537,7 @@ fun InAppBrowserScreen(
                     SnifferIconButton(
                         onClick = {
                             desktopMode = !desktopMode
-                            webViewRef?.applyBrowserMode(desktopMode, mobileUserAgent)
+                            webViewRef?.applyBrowserMode(desktopMode)
                             webViewRef?.reload()
                         },
                     ) {
@@ -721,7 +715,7 @@ fun InAppBrowserScreen(
                             modifier = Modifier.fillMaxSize(),
                             update = { wv ->
                                 webViewRef = wv
-                                wv.applyBrowserMode(desktopMode, mobileUserAgent)
+                                wv.applyBrowserMode(desktopMode)
                                 pendingLoadUrl?.let { url ->
                                     pendingLoadUrl = null
                                     wv.loadUrl(url)
@@ -759,7 +753,7 @@ fun InAppBrowserScreen(
                                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                                         settings.safeBrowsingEnabled = true
                                     }
-                                    applyBrowserMode(desktopMode, mobileUserAgent)
+                                    applyBrowserMode(desktopMode)
 
                                     val bridge = LunaSnifferBridge(
                                         onMediaBatch = { batch -> post { mergeDetectedItems(batch) } },
@@ -1308,13 +1302,17 @@ fun InAppBrowserScreen(
             }
 }
 
-private fun WebView.applyBrowserMode(desktopMode: Boolean, mobileUserAgent: String) {
-    val userAgent = if (desktopMode) {
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    } else {
-        mobileUserAgent
+private const val DESKTOP_UA =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+private fun WebView.applyBrowserMode(desktopMode: Boolean) {
+    // Cloudflare rejects a User-Agent that disagrees with the WebView's Sec-CH-UA client hints,
+    // so mobile mode keeps the WebView's own UA (null restores it) and only desktop mode overrides it.
+    if (desktopMode) {
+        if (settings.userAgentString != DESKTOP_UA) settings.userAgentString = DESKTOP_UA
+    } else if (settings.userAgentString == DESKTOP_UA) {
+        settings.userAgentString = null
     }
-    if (settings.userAgentString != userAgent) settings.userAgentString = userAgent
     settings.useWideViewPort = desktopMode
     settings.loadWithOverviewMode = desktopMode
 }
