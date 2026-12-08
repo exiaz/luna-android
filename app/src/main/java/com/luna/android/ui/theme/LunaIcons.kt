@@ -428,6 +428,22 @@ object LunaIcons {
         }
     }
 
+    val MusicNote: ImageVector by lazy {
+        icon("MusicNote") {
+            moveTo(12.0f, 3.0f)
+            verticalLineTo(13.55f)
+            curveTo(11.41f, 13.21f, 10.73f, 13.0f, 10.0f, 13.0f)
+            curveTo(7.79f, 13.0f, 6.0f, 14.79f, 6.0f, 17.0f)
+            reflectiveCurveTo(7.79f, 21.0f, 10.0f, 21.0f)
+            reflectiveCurveTo(14.0f, 19.21f, 14.0f, 17.0f)
+            verticalLineTo(7.0f)
+            horizontalLineTo(18.0f)
+            verticalLineTo(3.0f)
+            horizontalLineTo(12.0f)
+            close()
+        }
+    }
+
     private fun icon(name: String, block: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

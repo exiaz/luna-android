@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="nav_downloads">Downloads</string>
+    <string name="nav_music">Music</string>
     <string name="nav_browser">Browser</string>
     <string name="nav_library">Library</string>
     <string name="nav_settings">Settings</string>
@@ -11,6 +12,7 @@
     <string name="status_failed">Failed</string>
     <string name="filter_all">All</string>
     <string name="filter_active">Active</string>
+    <string name="filter_music">Music</string>
     <string name="filter_done">Done</string>
     <string name="downloads_subtitle">Download manager</string>
     <string name="downloads_title">Today\'s\ndownloads</string>

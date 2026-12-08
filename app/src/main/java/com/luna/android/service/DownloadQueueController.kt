@@ -135,19 +135,35 @@ class DownloadQueueController(
         id
     }
 
-    fun updateExternal(id: String, percent: Float, etaSeconds: Long) {
+    fun updateExternal(
+        id: String,
+        percent: Float,
+        etaSeconds: Long,
+        downloadedBytes: Long = -1L,
+        totalBytes: Long = -1L,
+        speedBytesPerSec: Long = -1L,
+    ) {
         synchronized(lock) {
             val entry = entries[id] ?: return
             if (entry.item.externalProgress == null || entry.item.status != EngineStatus.DOWNLOADING) return
             entry.item = entry.item.copy(
                 externalProgress = if (percent.isNaN()) 0f else (percent / 100f).coerceIn(0f, 1f),
                 externalEtaSeconds = etaSeconds.coerceAtLeast(0L),
+                downloadedBytes = if (downloadedBytes >= 0L) downloadedBytes else entry.item.downloadedBytes,
+                totalBytes = if (totalBytes > 0L) totalBytes else entry.item.totalBytes,
+                speedBytesPerSec = if (speedBytesPerSec >= 0L) speedBytesPerSec else entry.item.speedBytesPerSec,
             )
             publish()
         }
     }
 
-    fun completeExternal(id: String, file: File, publishedFolder: String?, contentUri: String? = null) {
+    fun completeExternal(
+        id: String,
+        file: File,
+        publishedFolder: String?,
+        contentUri: String? = null,
+        fileSizeBytes: Long = -1L,
+    ) {
         synchronized(lock) {
             val entry = entries[id] ?: return
             val item = entry.item
@@ -156,7 +172,9 @@ class DownloadQueueController(
             ) return
             entry.externalCompletion = scope.launch(Dispatchers.IO) {
                 try {
-                    val bytes = file.length()
+                    val stillActive = synchronized(lock) { entries[id] === entry && id !in cancelling }
+                    if (!stillActive) return@launch
+                    val bytes = if (fileSizeBytes >= 0L) fileSizeBytes else file.length()
                     val now = System.currentTimeMillis()
                     val record = DownloadRecord(
                         id, item.url, file.name, "", file.absolutePath, bytes, bytes, false, 0,
@@ -165,14 +183,25 @@ class DownloadQueueController(
                     )
                     store.savePlan(record.copy(contentUri = null), emptyList())
                     store.complete(record)
+                    val removedConcurrently = synchronized(lock) { entries[id] !== entry || id in cancelling }
+                    if (removedConcurrently) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                            runCatching { store.deleteDownload(id) }
+                        }
+                        return@launch
+                    }
                     if (record.contentUri != null) runCatching { file.delete() }
                     synchronized(lock) {
-                        if (entries[id] === entry) {
+                        if (entries[id] === entry && id !in cancelling) {
                             entry.item = record.toTracked().copy(externalProgress = 1f)
                             publish()
                         }
                     }
                 } catch (cancelled: CancellationException) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        val wasRemoved = synchronized(lock) { id in cancelling }
+                        if (wasRemoved) runCatching { store.deleteDownload(id) }
+                    }
                     throw cancelled
                 } catch (failure: Exception) {
                     failExternal(id, failure.message ?: "Couldn't save download")
@@ -192,7 +221,10 @@ class DownloadQueueController(
 
     fun removeExternal(id: String) {
         synchronized(lock) {
-            if (entries[id]?.item?.externalProgress == null) return
+            val entry = entries[id] ?: return
+            if (entry.item.externalProgress == null) return
+            cancelling.add(id)
+            entry.externalCompletion?.cancel()
             entries.remove(id)
             publish()
         }

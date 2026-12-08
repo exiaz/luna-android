@@ -262,6 +262,9 @@ fun FilesScreen(
                 CategoryFilterChip(stringResource(R.string.cat_video), selectedCategory == MediaCategory.VIDEO) {
                     selectedCategory = MediaCategory.VIDEO
                 }
+                CategoryFilterChip(stringResource(R.string.filter_music), selectedCategory == MediaCategory.AUDIO) {
+                    selectedCategory = MediaCategory.AUDIO
+                }
                 CategoryFilterChip(stringResource(R.string.cat_files), selectedCategory == MediaCategory.FILE) {
                     selectedCategory = MediaCategory.FILE
                 }
@@ -728,6 +731,7 @@ private fun LibraryThumbnail(item: DownloadItem, modifier: Modifier) {
     val fallbackIcon = when (item.category) {
         MediaCategory.VIDEO -> LunaIcons.Movie
         MediaCategory.PHOTO -> LunaIcons.Image
+        MediaCategory.AUDIO -> LunaIcons.MusicNote
         else -> LunaIcons.InsertDriveFile
     }
     LocalMediaThumbnail(

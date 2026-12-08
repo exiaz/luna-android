@@ -24,6 +24,9 @@ google-services.json
 # Built APKs copied by app/build.gradle.kts (copy*ApkToDist)
 dist/
 
+# Rust sidecar build artifacts
+engine/target/
+
 # Local agent & tooling files
 .agents/
 .codex/

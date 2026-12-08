@@ -57,6 +57,10 @@ import com.luna.android.R
 import com.luna.android.advanced.AdvancedQuality
 import com.luna.android.appearance.AppIcon
 import com.luna.android.flavor.FlavorCapabilities
+import com.luna.android.mornye.MornyeEngineState
+import com.luna.android.mornye.MornyeLinkDevice
+import com.luna.android.mornye.MornyeLinkStatus
+import com.luna.android.mornye.MornyePairingInfo
 import com.luna.android.storage.FolderSettings
 import com.luna.android.storage.MediaKind
 import com.luna.android.storage.SocialPlatform
@@ -92,6 +96,15 @@ fun SettingsScreen(
     engineUpdating: Boolean = false,
     onToggleEngine: () -> Unit = {},
     onUpdateEngine: () -> Unit = {},
+    mornyeSupported: Boolean = false,
+    mornyeState: MornyeEngineState = MornyeEngineState.UNAVAILABLE,
+    mornyeLinkStatus: MornyeLinkStatus = MornyeLinkStatus(),
+    mornyePairingInfo: MornyePairingInfo? = null,
+    mornyeLinkDevices: List<MornyeLinkDevice> = emptyList(),
+    onOpenMornyeExtensions: () -> Unit = {},
+    onToggleMornyeLink: () -> Unit = {},
+    onBeginMornyePairing: () -> Unit = {},
+    onRevokeMornyeDevice: (String) -> Unit = {},
     dynamicIslandEnabled: Boolean = true,
     onToggleDynamicIsland: () -> Unit = {},
     liveNotificationEnabled: Boolean = true,
@@ -190,6 +203,90 @@ fun SettingsScreen(
             onSelectQuality = onSelectQuality,
             onToggleAllowPlaylist = onToggleAllowPlaylist,
         )
+
+        if (mornyeSupported) {
+            LunaCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Mornye Engine", style = LunaTypography.CardTitle, color = colors.accent)
+                        Text(
+                            text = when (mornyeState) {
+                                MornyeEngineState.ACTIVE -> "Sidecar active · libluna_mornye.so"
+                                MornyeEngineState.IDLE -> "Idle · 0 MB · LGPL-3.0"
+                                MornyeEngineState.UNAVAILABLE -> "Unavailable"
+                            },
+                            style = LunaTypography.Meta,
+                            color = colors.muted,
+                        )
+                    }
+                    TextButton(onClick = onOpenMornyeExtensions) {
+                        Text("Extensions", color = colors.accent)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                SettingSwitchRow(
+                    title = "Mornye Link",
+                    subtitle = if (mornyeLinkStatus.running) "Listening on port ${mornyeLinkStatus.port}" else "Pair with Luna Desktop",
+                    checked = mornyeLinkStatus.running,
+                    onCheckedChange = { onToggleMornyeLink() },
+                )
+                if (mornyeLinkStatus.running) {
+                    Spacer(Modifier.height(6.dp))
+                    if (mornyePairingInfo != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(LunaShapes.Tile)
+                                .background(colors.panel)
+                                .border(1.dp, colors.accent, LunaShapes.Tile)
+                                .padding(10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Pairing PIN", style = LunaTypography.Meta, color = colors.muted)
+                                Text(
+                                    text = mornyePairingInfo.pin,
+                                    style = LunaTypography.PageTitle.copy(fontSize = 22.sp, letterSpacing = 4.sp),
+                                    color = colors.accent,
+                                )
+                            }
+                        }
+                    } else {
+                        TextButton(onClick = onBeginMornyePairing) {
+                            Text("Generate Pairing PIN", color = colors.accent)
+                        }
+                    }
+                    mornyeLinkDevices.forEach { dev ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(dev.name, style = LunaTypography.CardTitle.copy(fontSize = 13.sp), color = colors.text)
+                                Text(
+                                    if (dev.connected) "Connected" else "Paired",
+                                    style = LunaTypography.Meta,
+                                    color = if (dev.connected) colors.ok else colors.muted,
+                                )
+                            }
+                            TextButton(onClick = { onRevokeMornyeDevice(dev.deviceId) }) {
+                                Text("Revoke", color = colors.err)
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // Engine & Storage Card
         LunaCard(

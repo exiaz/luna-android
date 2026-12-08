@@ -12,6 +12,11 @@ import com.luna.android.engine.RoomDownloadStore
 import com.luna.android.engine.SegDownloadEngine
 import com.luna.android.engine.TokenBucketRateLimiter
 import com.luna.android.extractor.Tier1SocialExtractor
+import com.luna.android.mornye.MornyeDownloadOptions
+import com.luna.android.mornye.MornyeEngine
+import com.luna.android.mornye.MornyeEngineProvider
+import com.luna.android.mornye.MornyePreferences
+import com.luna.android.mornye.MornyeTrack
 import com.luna.android.service.DownloadQueueController
 import com.luna.android.service.NetworkMonitor
 import com.luna.android.storage.FolderSettings
@@ -112,6 +117,12 @@ class AppContainer(context: Context) {
     val advancedQuality = MutableStateFlow(AdvancedQuality.fromName(prefs.getString("advanced_quality", null)))
     val advancedAllowPlaylist = MutableStateFlow(prefs.getBoolean("advanced_allow_playlist", false))
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val mornyePreferences: MornyePreferences = MornyePreferences(prefs)
+    private val mornyeJobs = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+    private val mornyeSaveLock = Any()
+    val mornyeEngine: MornyeEngine = MornyeEngineProvider.create(context) { op, method, argsJson ->
+        handleMornyeLinkRequest(op, method, argsJson)
+    }
     val networkMonitor: NetworkMonitor = NetworkMonitor(context)
     val extractorClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
@@ -148,6 +159,7 @@ class AppContainer(context: Context) {
         FolderSettings.decode(prefs.getString("folder_settings", null)),
     )
     val downloadDir: File = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+    private val mornyeStagingRoot: File = File(context.cacheDir, "mornye-staging")
 
     val controller: DownloadQueueController = DownloadQueueController(
         engine = engine,
@@ -350,6 +362,134 @@ class AppContainer(context: Context) {
     fun setPhotoFormat(format: PhotoDownloadFormat) {
         photoFormat.value = format
         prefs.edit().putString("photo_format", format.name).apply()
+    }
+
+    fun enqueueMornyeTracks(tracks: List<MornyeTrack>, options: MornyeDownloadOptions) {
+        if (!mornyeEngine.isSupported || tracks.isEmpty()) return
+        val stagingRoot = mornyeStagingRoot.apply { mkdirs() }
+        for (track in tracks) {
+            val url = "mornye://track/${track.id.ifBlank { java.util.UUID.randomUUID().toString() }}"
+            val label = track.displayLabel.ifBlank { "Track" }
+            val itemId = controller.startExternal(url, label)
+            val job = appScope.launch {
+                val trackStage = File(stagingRoot, itemId).apply { mkdirs() }
+                try {
+                    val outcome = mornyeEngine.downloadTrack(
+                        track = track,
+                        options = options,
+                        itemId = itemId,
+                        stagingDir = trackStage,
+                        priorityOrder = mornyePreferences.providerOrder.value,
+                        fallbackDisabled = mornyePreferences.fallbackDisabled.value,
+                        onProgress = { u ->
+                            val etaSec = if (u.speedBytesPerSec > 0L && u.bytesTotal > u.bytesReceived) {
+                                (u.bytesTotal - u.bytesReceived) / u.speedBytesPerSec
+                            } else {
+                                0L
+                            }
+                            controller.updateExternal(
+                                id = itemId,
+                                percent = u.percent,
+                                etaSeconds = etaSec,
+                                downloadedBytes = u.bytesReceived,
+                                totalBytes = u.bytesTotal,
+                                speedBytesPerSec = u.speedBytesPerSec,
+                            )
+                        },
+                    ).getOrThrow()
+                    val fileBytes = outcome.file.length()
+                    val published = runCatching {
+                        mediaPublisher.publish(outcome.file, folderSettings.value, url)
+                    }.getOrNull()
+                    val uri = sharedContentUriOrNull(published?.uri?.toString())
+                    if (uri != null) {
+                        val folder = published?.relativeFolder ?: "Music/Luna"
+                        controller.completeExternal(itemId, outcome.file, folder, uri, fileBytes)
+                    } else {
+                        val savedDir = File(downloadDir, "mornye-saved").apply { mkdirs() }
+                        val target = synchronized(mornyeSaveLock) {
+                            val primary = File(savedDir, outcome.file.name)
+                            val fallback = File(savedDir, "${itemId.take(8)}_${outcome.file.name}")
+                            when {
+                                primary.createNewFile() -> primary
+                                fallback.createNewFile() -> fallback
+                                else -> {
+                                    var unique: File? = null
+                                    for (attempt in 0 until 8) {
+                                        val candidate = File(savedDir, "${java.util.UUID.randomUUID().toString().take(8)}_${outcome.file.name}")
+                                        if (candidate.createNewFile()) {
+                                            unique = candidate
+                                            break
+                                        }
+                                    }
+                                    checkNotNull(unique) { "Could not reserve unique save file." }
+                                }
+                            }
+                        }
+                        val moved = runCatching {
+                            outcome.file.copyTo(target, overwrite = true)
+                            outcome.file.delete()
+                            true
+                        }.getOrDefault(false)
+                        if (moved && target.isFile) {
+                            controller.completeExternal(itemId, target, "App storage", null, target.length())
+                        } else {
+                            runCatching { target.delete() }
+                            controller.failExternal(itemId, "Failed to save audio file")
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    controller.failExternal(itemId, "Cancelled")
+                } catch (error: Exception) {
+                    controller.failExternal(itemId, error.message ?: "Music download failed")
+                } finally {
+                    mornyeJobs.remove(itemId)
+                    runCatching { trackStage.deleteRecursively() }
+                }
+            }
+            mornyeJobs[itemId] = job
+        }
+    }
+
+    fun cancelMornyeItem(itemId: String) {
+        mornyeJobs.remove(itemId)?.cancel()
+        appScope.launch { mornyeEngine.cancelDownload(itemId) }
+    }
+
+    private fun handleMornyeLinkRequest(op: String, method: String, argsJson: String): Pair<Int, String> {
+        return when (op) {
+            "downloads" -> {
+                if (method.equals("POST", ignoreCase = true)) {
+                    val body = runCatching { org.json.JSONObject(argsJson) }.getOrNull()
+                    val url = body?.optString("url", "").orEmpty()
+                    if (url.isNotBlank()) {
+                        appScope.launch {
+                            val res = mornyeEngine.find(url)
+                            if (res.tracks.isNotEmpty()) {
+                                enqueueMornyeTracks(res.tracks, mornyePreferences.currentOptions())
+                            }
+                        }
+                        200 to """{"queued":true}"""
+                    } else {
+                        400 to """{"error":"missing_url"}"""
+                    }
+                } else {
+                    val items = org.json.JSONArray()
+                    controller.state.value.items.take(200).forEach { item ->
+                        items.put(org.json.JSONObject().apply {
+                            put("id", item.id)
+                            put("title", item.fileName)
+                            put("artist", "")
+                            put("status", item.status.name.lowercase())
+                            put("progress", item.externalProgress ?: 0f)
+                        })
+                    }
+                    200 to org.json.JSONObject().put("items", items).toString()
+                }
+            }
+            "state" -> 200 to """{"playing":false,"queue":[]}"""
+            else -> 404 to """{"error":"not_found"}"""
+        }
     }
 }
 

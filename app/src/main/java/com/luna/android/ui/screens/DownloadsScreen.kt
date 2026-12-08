@@ -139,12 +139,13 @@ fun DownloadsScreen(
         selectMode = false
         selectedMap.clear()
     }
-    val displayFilters = remember { listOf(QueueFilter.ALL, QueueFilter.ACTIVE, QueueFilter.DONE) }
+    val displayFilters = remember { listOf(QueueFilter.ALL, QueueFilter.ACTIVE, QueueFilter.MUSIC, QueueFilter.DONE) }
     val activeFilter = if (uiState.selectedFilter in displayFilters) uiState.selectedFilter else QueueFilter.ALL
     val activeFilterIndex = displayFilters.indexOf(activeFilter)
     val filterLabels = listOf(
         stringResource(R.string.filter_all),
         stringResource(R.string.filter_active),
+        stringResource(R.string.filter_music),
         stringResource(R.string.filter_done),
     )
     val filteredItems = remember(uiState.items, activeFilter) {

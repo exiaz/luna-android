@@ -99,8 +99,16 @@ import com.luna.android.ui.model.LunaStateHolder
 import com.luna.android.ui.model.LunaTab
 import com.luna.android.ui.model.MediaCategory
 import com.luna.android.ui.model.QueueFilter
+import com.luna.android.mornye.MornyeEngineState
+import com.luna.android.mornye.MornyeLinkDevice
+import com.luna.android.mornye.MornyeLinkStatus
+import com.luna.android.mornye.MornyePairingInfo
+import com.luna.android.mornye.MornyeVerificationChallenge
+import com.luna.android.storage.MediaKind
+import com.luna.android.ui.components.MornyeVerificationDialog
 import com.luna.android.ui.screens.DownloadsScreen
 import com.luna.android.ui.screens.FilesScreen
+import com.luna.android.ui.screens.MusicScreen
 import com.luna.android.ui.screens.SettingsScreen
 import com.luna.android.ui.theme.LunaTheme
 import java.net.URI
@@ -140,7 +148,11 @@ fun LunaApp(
             val clip = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
             if (clip.isNullOrBlank()) return false
             val candidate = UrlExtractor.extractFirstHttpUrl(clip)
-            if (candidate != null && UrlExtractor.isGrabbableSocialUrl(candidate) && candidate != lastPromptedClipboardUrl) {
+            val isSupported = candidate != null && (
+                UrlExtractor.isGrabbableSocialUrl(candidate) ||
+                    (appContainer?.mornyeEngine?.isSupported == true && UrlExtractor.isSupportedMusicUrl(candidate))
+                )
+            if (isSupported && candidate != lastPromptedClipboardUrl) {
                 lastPromptedClipboardUrl = candidate
                 clipboardPromptUrl = candidate
             }
@@ -293,8 +305,45 @@ fun LunaApp(
         signedIn
     }
     var pendingPickerMedia by remember { mutableStateOf<List<ExtractedMedia>>(emptyList()) }
+    var openMornyeExtensions by rememberSaveable { mutableStateOf(false) }
+    var pendingMusicQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var extensionsRefreshKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var queuedMusicKeys by remember { mutableStateOf(emptySet<String>()) }
+    var mornyeLinkStatus by remember { mutableStateOf(MornyeLinkStatus()) }
+    var mornyePairingInfo by remember { mutableStateOf<MornyePairingInfo?>(null) }
+    var mornyeLinkDevices by remember { mutableStateOf<List<MornyeLinkDevice>>(emptyList()) }
+    val mornyeState by (appContainer?.mornyeEngine?.engineState
+        ?: remember { kotlinx.coroutines.flow.MutableStateFlow(MornyeEngineState.UNAVAILABLE) })
+        .collectAsStateWithLifecycle()
+    val pendingMornyeVerification by (appContainer?.mornyeEngine?.pendingVerification
+        ?: remember { kotlinx.coroutines.flow.MutableStateFlow<MornyeVerificationChallenge?>(null) })
+        .collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val extensionPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null || appContainer == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val tempFile = File(context.cacheDir, "ext-${System.currentTimeMillis()}.mornye-ext")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        tempFile.outputStream().use { out -> input.copyTo(out) }
+                    } ?: error("Cannot read selected file.")
+                    try {
+                        appContainer.mornyeEngine.installExtensionFromFile(tempFile).getOrThrow()
+                    } finally {
+                        runCatching { tempFile.delete() }
+                    }
+                }
+            }
+            result.onSuccess { ext ->
+                extensionsRefreshKey++
+                snackbarHostState.showSnackbar("Installed ${ext.label}. Turn it on to use.")
+            }.onFailure { err ->
+                snackbarHostState.showSnackbar(err.message ?: "Failed to install extension")
+            }
+        }
+    }
 
     fun showInfo(message: String) {
         scope.launch {
@@ -335,6 +384,7 @@ fun LunaApp(
                 ?: when (item.category) {
                     MediaCategory.VIDEO -> "video/*"
                     MediaCategory.PHOTO -> "image/*"
+                    MediaCategory.AUDIO -> "audio/*"
                     else -> "*/*"
                 }
             val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -382,6 +432,7 @@ fun LunaApp(
         if (appContainer == null) {
             stateHolder.removeItem(id)
         } else {
+            appContainer.cancelMornyeItem(id)
             DownloadForegroundService.cancel(context, id)
         }
         if (selectedDetailId == id) selectedDetailId = null
@@ -655,6 +706,32 @@ fun LunaApp(
                                         onOpenCompletedItem = ::openDownloadedItem,
                                     )
 
+                                    LunaTab.MUSIC -> if (appContainer != null) {
+                                        MusicScreen(
+                                            engine = appContainer.mornyeEngine,
+                                            engineState = mornyeState,
+                                            preferences = appContainer.mornyePreferences,
+                                            musicFolderLabel = folderSettings.pathFor(MediaKind.AUDIO),
+                                            queuedTrackKeys = queuedMusicKeys,
+                                            onQueueTracks = { tracks, opts ->
+                                                queuedMusicKeys = queuedMusicKeys + tracks.map { "${it.id}:${it.name}" }
+                                                appContainer.enqueueMornyeTracks(tracks, opts)
+                                                showInfo(
+                                                    if (tracks.size == 1) "Queued ${tracks.first().name}"
+                                                    else "Queued ${tracks.size} tracks",
+                                                )
+                                            },
+                                            onPickExtensionFile = {
+                                                extensionPicker.launch(arrayOf("*/*"))
+                                            },
+                                            openExtensionsInitially = openMornyeExtensions,
+                                            onConsumeOpenExtensions = { openMornyeExtensions = false },
+                                            initialMusicQuery = pendingMusicQuery,
+                                            onConsumeInitialMusicQuery = { pendingMusicQuery = null },
+                                            extensionsRefreshKey = extensionsRefreshKey,
+                                        )
+                                    }
+
                                     LunaTab.LIBRARY -> FilesScreen(
                                         uiState = uiState,
                                         onOpenItem = ::openDownloadedItem,
@@ -733,6 +810,50 @@ fun LunaApp(
                                                 }
                                             }
                                         },
+                                        mornyeSupported = appContainer?.mornyeEngine?.isSupported == true,
+                                        mornyeState = mornyeState,
+                                        mornyeLinkStatus = mornyeLinkStatus,
+                                        mornyePairingInfo = mornyePairingInfo,
+                                        mornyeLinkDevices = mornyeLinkDevices,
+                                        onOpenMornyeExtensions = {
+                                            openMornyeExtensions = true
+                                            selectedTab = LunaTab.MUSIC
+                                        },
+                                        onToggleMornyeLink = {
+                                            val engine = appContainer?.mornyeEngine ?: return@SettingsScreen
+                                            scope.launch {
+                                                if (mornyeLinkStatus.running) {
+                                                    engine.stopLink()
+                                                        .onSuccess {
+                                                            mornyeLinkStatus = MornyeLinkStatus(running = false)
+                                                            mornyePairingInfo = null
+                                                        }
+                                                        .onFailure { showInfo(it.message ?: "Failed to stop Mornye Link") }
+                                                } else {
+                                                    engine.startLink(Build.MODEL ?: "Luna Android")
+                                                        .onSuccess { status ->
+                                                            mornyeLinkStatus = status
+                                                            mornyeLinkDevices = engine.getLinkDevices().getOrDefault(emptyList())
+                                                        }
+                                                        .onFailure { showInfo(it.message ?: "Failed to start Mornye Link") }
+                                                }
+                                            }
+                                        },
+                                        onBeginMornyePairing = {
+                                            val engine = appContainer?.mornyeEngine ?: return@SettingsScreen
+                                            scope.launch {
+                                                engine.beginPairing()
+                                                    .onSuccess { mornyePairingInfo = it }
+                                                    .onFailure { showInfo(it.message ?: "Failed to start pairing") }
+                                            }
+                                        },
+                                        onRevokeMornyeDevice = { deviceId ->
+                                            val engine = appContainer?.mornyeEngine ?: return@SettingsScreen
+                                            scope.launch {
+                                                engine.revokeLinkDevice(deviceId)
+                                                mornyeLinkDevices = engine.getLinkDevices().getOrDefault(emptyList())
+                                            }
+                                        },
                                         dynamicIslandEnabled = dynamicIslandEnabled,
                                         onToggleDynamicIsland = {
                                             appContainer?.setDynamicIslandEnabled(!dynamicIslandEnabled)
@@ -786,6 +907,8 @@ fun LunaApp(
                         )
 
                         clipboardPromptUrl?.let { clipUrl ->
+                            val isMusicLink = appContainer?.mornyeEngine?.isSupported == true &&
+                                UrlExtractor.isSupportedMusicUrl(clipUrl)
                             androidx.compose.material3.Surface(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -805,7 +928,7 @@ fun LunaApp(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Post link copied",
+                                            text = if (isMusicLink) "Music link copied" else "Supported link copied",
                                             style = com.luna.android.ui.theme.LunaTypography.CardTitle,
                                             color = colors.text,
                                         )
@@ -821,7 +944,12 @@ fun LunaApp(
                                         onClick = {
                                             clipboardPromptUrl = null
                                             lastPromptedClipboardUrl = null
-                                            startUrlDownload(clipUrl)
+                                            if (isMusicLink) {
+                                                pendingMusicQuery = clipUrl
+                                                selectedTab = LunaTab.MUSIC
+                                            } else {
+                                                startUrlDownload(clipUrl)
+                                            }
                                         },
                                         shape = com.luna.android.ui.theme.LunaShapes.Control,
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
@@ -830,7 +958,7 @@ fun LunaApp(
                                             contentColor = colors.onAccent,
                                         ),
                                     ) {
-                                        Text("Select media", maxLines = 1)
+                                        Text(if (isMusicLink) "Open in Music" else "Select media", maxLines = 1)
                                     }
                                     Box(
                                         modifier = Modifier
@@ -859,6 +987,7 @@ fun LunaApp(
                     selectedTab = selectedTab,
                     activeCount = uiState.activeCount,
                     onSelectTab = { selectedTab = it },
+                    showMusicTab = appContainer?.mornyeEngine?.isSupported == true,
                 )
             }
         }
@@ -938,6 +1067,14 @@ fun LunaApp(
         )
     }
 
+    pendingMornyeVerification?.let { challenge ->
+        MornyeVerificationDialog(
+            challenge = challenge,
+            onVerified = { grant -> appContainer?.mornyeEngine?.submitVerificationGrant(challenge.expectedState, grant) },
+            onDismiss = { appContainer?.mornyeEngine?.submitVerificationGrant(challenge.expectedState, null) },
+        )
+    }
+
     photoUri?.let { uri ->
         PhotoIconDialog(
             uri = uri,
@@ -1003,11 +1140,15 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
     }
     val lower = name.lowercase(Locale.ROOT)
     val category = when {
+        url.startsWith("mornye://") -> MediaCategory.AUDIO
         externalProgress != null -> MediaCategory.VIDEO
         lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".mov") ->
             MediaCategory.VIDEO
         lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") ->
             MediaCategory.PHOTO
+        lower.endsWith(".flac") || lower.endsWith(".mp3") || lower.endsWith(".m4a") ||
+            lower.endsWith(".wav") || lower.endsWith(".opus") || lower.endsWith(".ogg") ->
+            MediaCategory.AUDIO
         lower.endsWith(".zip") || lower.endsWith(".7z") || lower.endsWith(".rar") || lower.endsWith(".tar.gz") ->
             MediaCategory.ARCHIVE
         else -> MediaCategory.FILE
@@ -1039,19 +1180,19 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
         else -> "--:--"
     }
     val folder = if (status == EngineStatus.COMPLETED) {
-        publishedFolder ?: folders.resolve(name, url)
+        publishedFolder ?: if (category == MediaCategory.AUDIO) folders.pathFor(MediaKind.AUDIO) else folders.resolve(name, url)
     } else {
-        folders.resolve(name, url)
+        if (category == MediaCategory.AUDIO) folders.pathFor(MediaKind.AUDIO) else folders.resolve(name, url)
     }
     return DownloadItem(
         id = id,
         name = name,
-        sourceLabel = runCatching { URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault("Direct"),
+        sourceLabel = if (url.startsWith("mornye://")) "Mornye" else runCatching { URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault("Direct"),
         category = category,
         status = uiStatus,
         downloadedBytes = downloadedBytes,
         totalBytes = if (isExternal) totalBytes else totalBytes.coerceAtLeast(0L),
-        speedBytesPerSec = if (isExternal) 0L else speedBytesPerSec,
+        speedBytesPerSec = speedBytesPerSec,
         etaLabel = eta,
         segments = segmentCount.coerceAtLeast(1),
         progress = progress,

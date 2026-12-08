@@ -23,13 +23,24 @@ class MediaStoragePublisher(private val context: Context) {
 
     fun mimeTypeFor(fileName: String): String {
         val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-            ?: when (ext) {
-                in VIDEO_EXTS -> "video/mp4"
-                in PHOTO_EXTS -> "image/jpeg"
-                in AUDIO_EXTS -> "audio/mp4"
-                else -> "application/octet-stream"
-            }
+        return when (ext) {
+            "flac" -> "audio/flac"
+            "wav" -> "audio/wav"
+            "mp3" -> "audio/mpeg"
+            "opus" -> "audio/opus"
+            "ogg" -> "audio/ogg"
+            "alac", "m4a" -> "audio/mp4"
+            "aiff" -> "audio/aiff"
+            "dsf" -> "audio/dsf"
+            "wv" -> "audio/x-wavpack"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                ?: when (ext) {
+                    in VIDEO_EXTS -> "video/mp4"
+                    in PHOTO_EXTS -> "image/jpeg"
+                    in AUDIO_EXTS -> "audio/mp4"
+                    else -> "application/octet-stream"
+                }
+        }
     }
 
     fun publish(
@@ -108,6 +119,6 @@ class MediaStoragePublisher(private val context: Context) {
     private companion object {
         val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp")
         val PHOTO_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "avif")
-        val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav")
+        val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "alac", "aiff", "dsf", "wv")
     }
 }

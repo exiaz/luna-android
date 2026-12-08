@@ -393,6 +393,7 @@ fun LunaBottomNav(
     selectedTab: LunaTab,
     activeCount: Int,
     onSelectTab: (LunaTab) -> Unit,
+    showMusicTab: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
@@ -420,6 +421,15 @@ fun LunaBottomNav(
                 badgeCount = activeCount,
                 onClick = { onSelectTab(LunaTab.DOWNLOADS) },
             )
+            if (showMusicTab) {
+                NavTabItem(
+                    label = stringResource(R.string.nav_music),
+                    icon = LunaIcons.MusicNote,
+                    selected = selectedTab == LunaTab.MUSIC,
+                    badgeCount = 0,
+                    onClick = { onSelectTab(LunaTab.MUSIC) },
+                )
+            }
             NavTabItem(
                 label = stringResource(R.string.nav_browser),
                 icon = LunaIcons.Language,

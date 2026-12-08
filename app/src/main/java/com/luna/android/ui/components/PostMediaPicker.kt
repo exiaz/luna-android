@@ -92,20 +92,19 @@ fun PostMediaPickerDialog(
                 .fillMaxSize()
                 .background(Color(0xA607090C))
                 .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 20.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onDismiss,
                 ),
-            contentAlignment = Alignment.BottomCenter,
+            contentAlignment = Alignment.Center,
         ) {
             AnimatedVisibility(
                 visible = visible,
-                enter = fadeIn() + slideInVertically(
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                    initialOffsetY = { it / 2 },
-                ),
-                exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+                enter = fadeIn(),
+                exit = fadeOut(),
             ) {
                 Box(
                     modifier = Modifier.clickable(
@@ -153,30 +152,21 @@ internal fun PostMediaPickerSheet(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 640.dp),
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            .heightIn(max = 620.dp),
+        shape = RoundedCornerShape(26.dp),
         color = colors.panel,
         border = BorderStroke(1.dp, colors.line),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 10.dp, bottom = 6.dp)
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x44FFFFFF))
-                    .align(Alignment.CenterHorizontally),
-            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Select media ($selectedCount/${items.size})",
+                    text = "Select Media ($selectedCount/${items.size})",
                     style = LunaTypography.PageTitle.copy(fontSize = 18.sp),
                     color = colors.text,
                 )
@@ -186,19 +176,19 @@ internal fun PostMediaPickerSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 40.dp)
                             .clip(LunaShapes.Control)
                             .background(colors.tile)
                             .clickable(role = Role.Button) {
                                 visibleIndices.forEach { selection[keys[it]] = !allVisibleSelected }
                             }
-                            .padding(horizontal = 14.dp),
+                            .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = when (activeFilter) {
-                                SnifferMediaFilter.ALL -> if (allVisibleSelected) "Deselect all" else "Select all"
-                                else -> if (allVisibleSelected) "Deselect visible" else "Select visible"
+                                SnifferMediaFilter.ALL -> if (allVisibleSelected) "Deselect All" else "Select All"
+                                else -> if (allVisibleSelected) "Deselect Visible" else "Select Visible"
                             },
                             style = LunaTypography.Chip.copy(fontSize = 12.sp),
                             color = colors.accent,
@@ -206,7 +196,7 @@ internal fun PostMediaPickerSheet(
                     }
                     Box(
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(colors.tile)
                             .clickable(role = Role.Button, onClick = onDismiss),
@@ -216,7 +206,7 @@ internal fun PostMediaPickerSheet(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close media picker",
                             tint = colors.text,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
@@ -367,7 +357,6 @@ internal fun PostMediaPickerSheet(
                     .fillMaxWidth()
                     .background(colors.panel)
                     .border(1.dp, colors.rule)
-                    .navigationBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -377,7 +366,7 @@ internal fun PostMediaPickerSheet(
                     border = BorderStroke(1.dp, colors.line),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text("Cancel", color = colors.text)
+                    Text("Cancel", color = colors.text, maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = {
@@ -392,12 +381,13 @@ internal fun PostMediaPickerSheet(
                         containerColor = colors.accent,
                         contentColor = colors.onAccent,
                     ),
-                    modifier = Modifier.weight(1.4f).heightIn(min = 48.dp),
+                    modifier = Modifier.weight(1.3f).heightIn(min = 48.dp),
                 ) {
                     Text(
-                        text = "Download selected ($selectedCount)",
+                        text = "Download ($selectedCount)",
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }

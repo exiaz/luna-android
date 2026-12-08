@@ -12,6 +12,7 @@ import kotlin.math.roundToInt
 enum class MediaCategory {
     VIDEO,
     PHOTO,
+    AUDIO,
     FILE,
     ARCHIVE,
 }
@@ -27,6 +28,7 @@ enum class DownloadStatus {
 enum class QueueFilter(val label: String) {
     ALL("All"),
     ACTIVE("Active"),
+    MUSIC("Music"),
     QUEUED("Queued"),
     DOWNLOADING("Downloading"),
     PAUSED("Paused"),
@@ -35,6 +37,7 @@ enum class QueueFilter(val label: String) {
 
 enum class LunaTab(val label: String) {
     DOWNLOADS("Downloads"),
+    MUSIC("Music"),
     BROWSER("Browser"),
     LIBRARY("Library"),
     SETTINGS("Settings"),
@@ -63,6 +66,8 @@ data class DownloadItem(
 
 internal fun DownloadItem.externalProgressLabel(): String = buildString {
     append("${(progress * 100f).roundToInt()}%")
+    if (speedBytesPerSec > 0L) append(" · ${formatSpeedMb(speedBytesPerSec)} MB/s")
+    if (totalBytes > 0L) append(" · ${formatBytes(downloadedBytes)} / ${formatBytes(totalBytes)}")
     if (etaLabel != "--:--") append(" · $etaLabel left")
 }
 
@@ -115,6 +120,7 @@ data class LunaUiState(
                     it.status == DownloadStatus.QUEUED ||
                     it.status == DownloadStatus.PAUSED
             }
+            QueueFilter.MUSIC -> items.filter { it.category == MediaCategory.AUDIO }
             QueueFilter.QUEUED -> items.filter { it.status == DownloadStatus.QUEUED }
             QueueFilter.DOWNLOADING -> items.filter { it.status == DownloadStatus.DOWNLOADING }
             QueueFilter.PAUSED -> items.filter { it.status == DownloadStatus.PAUSED }
@@ -255,6 +261,7 @@ class LunaStateHolder(initialState: LunaUiState = LunaUiState()) {
     private fun restoredSpeed(category: MediaCategory): Long = when (category) {
         MediaCategory.VIDEO -> 18_400_000L
         MediaCategory.PHOTO -> 6_200_000L
+        MediaCategory.AUDIO -> 4_800_000L
         MediaCategory.FILE -> 11_800_000L
         MediaCategory.ARCHIVE -> 9_400_000L
     }

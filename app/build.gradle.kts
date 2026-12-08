@@ -27,8 +27,8 @@ android {
         applicationId = "com.luna.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.3.3"
+        versionCode = 25
+        versionName = "1.4.4"
 
         resourceConfigurations += listOf("en", "in", "id")
 

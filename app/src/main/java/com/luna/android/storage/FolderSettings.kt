@@ -12,7 +12,7 @@ enum class MediaKind(val label: String, val defaultPath: String, val allowedRoot
     companion object {
         private val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "mov", "avi", "m4v", "3gp")
         private val PHOTO_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "avif")
-        private val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav")
+        private val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "alac", "aiff", "dsf", "wv")
 
         fun of(fileName: String): MediaKind = when (fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
             in VIDEO_EXTS -> VIDEO
