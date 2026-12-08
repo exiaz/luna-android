@@ -92,6 +92,8 @@
     <string name="notif_ready_idle">No active downloads · Use Input link or Paste to start</string>
     <string name="notif_ready_saved">%1$d saved · Use Input link or Paste to start</string>
     <string name="notif_action_input_link">Input link</string>
+    <string name="notif_action_add_link_short">+ Link</string>
+    <string name="notif_ready_badge">Ready</string>
     <string name="notif_input_hint">Paste or type URL…</string>
     <string name="notif_action_paste">Paste</string>
     <string name="notif_action_hide">Hide</string>

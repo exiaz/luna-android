@@ -90,6 +90,8 @@
     <string name="notif_ready_idle">Tidak ada unduhan aktif · Gunakan Input tautan atau Tempel</string>
     <string name="notif_ready_saved">%1$d tersimpan · Gunakan Input tautan atau Tempel</string>
     <string name="notif_action_input_link">Input tautan</string>
+    <string name="notif_action_add_link_short">+ Tautan</string>
+    <string name="notif_ready_badge">Siap</string>
     <string name="notif_input_hint">Tempel atau ketik URL…</string>
     <string name="notif_action_paste">Tempel</string>
     <string name="notif_action_hide">Sembunyikan</string>

@@ -18,6 +18,8 @@ import android.os.IBinder
 import android.os.Process
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.app.ServiceCompat
@@ -560,11 +562,7 @@ class DownloadForegroundService : Service() {
             .setSilent(true)
             .setOngoing(true)
 
-        if (isIdle) {
-            builder.addAction(0, getString(R.string.notif_action_input_link), openAddLinkIntent())
-            builder.addAction(0, getString(R.string.notif_action_paste), pasteClipboardPendingIntent())
-            builder.addAction(0, getString(R.string.notif_action_hide), notificationAction(ACTION_STOP_IDLE, 4))
-        } else {
+        if (hasTransfer && canPromote()) {
             val canPause = snapshot.items.any {
                 it.externalProgress == null && (it.status == EngineStatus.DOWNLOADING ||
                     it.status == EngineStatus.PROBING || it.status == EngineStatus.QUEUED)
@@ -578,9 +576,6 @@ class DownloadForegroundService : Service() {
             if (snapshot.activeCount > 0 || snapshot.queuedCount > 0 || snapshot.pausedCount > 0) {
                 builder.addAction(0, getString(R.string.notif_action_cancel_all), notificationAction(ACTION_CANCEL_ALL, 2))
             }
-        }
-
-        if (Build.VERSION.SDK_INT >= 36 && hasTransfer) {
             // Android 16 promotion extras are available at runtime with compileSdk 35.
             builder.addExtras(
                 Bundle().apply {
@@ -588,8 +583,124 @@ class DownloadForegroundService : Service() {
                     if (progressText != null) putString("android.shortCriticalText", progressText)
                 },
             )
+        } else {
+            // Live Updates reject custom views, so the branded card is used only when no status-bar chip is possible.
+            val subtitle = when {
+                isIdle || extracting -> text
+                else -> listOfNotNull(amountText, speedText, etaText).joinToString(" · ").ifEmpty { text }
+            }
+            val (collapsed, expanded) = buildLunaCard(title, subtitle, percent, isIdle, isPausedOnly, extracting, snapshot)
+            builder.setCustomContentView(collapsed).setCustomBigContentView(expanded)
         }
         return builder.build()
+    }
+
+    private fun canPromote(): Boolean = Build.VERSION.SDK_INT >= 36 && runCatching {
+        // NotificationManager.canPostPromotedNotifications() is API 36; compileSdk is 35.
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.javaClass.getMethod("canPostPromotedNotifications").invoke(nm) as Boolean
+    }.getOrDefault(true)
+
+    private fun buildLunaCard(
+        title: String,
+        subtitle: String?,
+        percent: Int?,
+        isIdle: Boolean,
+        isPausedOnly: Boolean,
+        extracting: Boolean,
+        snapshot: QueueSnapshot,
+    ): Pair<RemoteViews, RemoteViews> {
+        val collapsed = RemoteViews(packageName, R.layout.notification_luna_collapsed)
+        val expanded = RemoteViews(packageName, R.layout.notification_luna_expanded)
+        val bg = if (isIdle || isPausedOnly) R.drawable.bg_notif_luna_obsidian else R.drawable.bg_notif_luna_cobalt
+        collapsed.setInt(R.id.notif_collapsed_root, "setBackgroundResource", bg)
+        expanded.setInt(R.id.notif_expanded_root, "setBackgroundResource", bg)
+
+        val addLink = openAddLinkIntent()
+        val pauseAll = notificationAction(ACTION_PAUSE_ALL, 1)
+        val resumeAll = notificationAction(ACTION_RESUME_ALL, 3)
+        val cancelAll = notificationAction(ACTION_CANCEL_ALL, 2)
+        val percentLabel = percent?.let { "$it%" }
+
+        fun badge(id: Int, label: String?, bgRes: Int, color: Long) {
+            expanded.setViewVisibility(id, if (label == null) View.GONE else View.VISIBLE)
+            if (label == null) return
+            expanded.setTextViewText(id, label)
+            expanded.setInt(id, "setBackgroundResource", bgRes)
+            expanded.setTextColor(id, color.toInt())
+        }
+        fun button(id: Int, label: String?, bgRes: Int, color: Long, intent: PendingIntent?) {
+            badge(id, label, bgRes, color)
+            if (label != null) expanded.setOnClickPendingIntent(id, intent)
+        }
+
+        collapsed.setTextViewText(R.id.notif_collapsed_title, title)
+        collapsed.setTextViewText(R.id.notif_collapsed_subtitle, subtitle)
+        collapsed.setTextViewText(
+            R.id.notif_collapsed_badge,
+            when {
+                isIdle -> getString(R.string.notif_action_add_link_short)
+                extracting -> "…"
+                isPausedOnly -> "II ${percentLabel.orEmpty()}".trim()
+                else -> percentLabel ?: "↓"
+            },
+        )
+        collapsed.setOnClickPendingIntent(
+            R.id.notif_collapsed_badge,
+            when {
+                isIdle -> addLink
+                isPausedOnly -> resumeAll
+                else -> pauseAll
+            },
+        )
+
+        expanded.setTextViewText(R.id.notif_title, if (isIdle || isPausedOnly) "Luna" else title)
+        expanded.setTextViewText(R.id.notif_subtitle, if (isIdle || isPausedOnly) title else subtitle)
+        expanded.setViewVisibility(R.id.notif_input_bar, if (isIdle) View.VISIBLE else View.GONE)
+        if (isIdle) expanded.setOnClickPendingIntent(R.id.notif_input_bar, addLink)
+        expanded.setViewVisibility(R.id.notif_progress_lime, if (!isIdle && !isPausedOnly) View.VISIBLE else View.GONE)
+        expanded.setViewVisibility(R.id.notif_progress_warn, if (isPausedOnly) View.VISIBLE else View.GONE)
+        expanded.setProgressBar(
+            if (isPausedOnly) R.id.notif_progress_warn else R.id.notif_progress_lime,
+            100, percent ?: 0, percent == null && !isPausedOnly,
+        )
+
+        val addLinkLabel = getString(R.string.notif_action_add_link_short)
+        val cancelLabel = getString(R.string.notif_action_cancel_all).takeIf {
+            snapshot.activeCount > 0 || snapshot.queuedCount > 0 || snapshot.pausedCount > 0
+        }
+        when {
+            isIdle -> {
+                badge(R.id.notif_status_badge, getString(R.string.notif_ready_badge), R.drawable.bg_notif_pill_lime_soft, 0xFFD3F569)
+                badge(R.id.notif_right_badge, null, 0, 0)
+                button(R.id.notif_btn_primary, getString(R.string.notif_action_input_link), R.drawable.bg_notif_pill_lime, 0xFF141C0B, addLink)
+                button(R.id.notif_btn_secondary, getString(R.string.notif_action_paste), R.drawable.bg_notif_pill_dark, 0xFFFAF9F5, pasteClipboardPendingIntent())
+                button(R.id.notif_btn_tertiary, getString(R.string.notif_action_hide), R.drawable.bg_notif_pill_ghost, 0xFFD0D4D9, notificationAction(ACTION_STOP_IDLE, 4))
+            }
+            isPausedOnly -> {
+                badge(R.id.notif_status_badge, null, 0, 0)
+                badge(R.id.notif_right_badge, percentLabel?.let { "II $it" }, R.drawable.bg_notif_pill_dark, 0xFFF0CE85)
+                button(R.id.notif_btn_primary, getString(R.string.notif_action_resume_all), R.drawable.bg_notif_pill_lime, 0xFF141C0B, resumeAll)
+                button(R.id.notif_btn_secondary, addLinkLabel, R.drawable.bg_notif_pill_dark, 0xFFFAF9F5, addLink)
+                button(R.id.notif_btn_tertiary, cancelLabel, R.drawable.bg_notif_pill_danger, 0xFFEF8197, cancelAll)
+            }
+            else -> {
+                val canPause = snapshot.items.any {
+                    it.externalProgress == null && (it.status == EngineStatus.DOWNLOADING ||
+                        it.status == EngineStatus.PROBING || it.status == EngineStatus.QUEUED)
+                }
+                badge(R.id.notif_status_badge, null, 0, 0)
+                badge(R.id.notif_right_badge, percentLabel, R.drawable.bg_notif_pill_lime, 0xFF141C0B)
+                button(
+                    R.id.notif_btn_primary,
+                    getString(R.string.notif_action_pause_all).takeIf { canPause },
+                    R.drawable.bg_notif_pill_lime, 0xFF141C0B, pauseAll,
+                )
+                button(R.id.notif_btn_secondary, addLinkLabel, R.drawable.bg_notif_pill_dark, 0xFFFAF9F5, addLink)
+                button(R.id.notif_btn_tertiary, cancelLabel, R.drawable.bg_notif_pill_danger, 0xFFEF8197, cancelAll)
+            }
+        }
+        return collapsed to expanded
     }
 
     private fun postTerminalNotification(item: TrackedDownload) {
