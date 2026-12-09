@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +98,7 @@ fun MusicScreen(
     val colors = LunaTheme.colors
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
 
     var showExtensions by rememberSaveable { mutableStateOf(openExtensionsInitially) }
     LaunchedEffect(openExtensionsInitially) {
@@ -120,6 +122,12 @@ fun MusicScreen(
 
     var pendingDownloadTracks by remember { mutableStateOf<List<MornyeTrack>>(emptyList()) }
     var pendingDownloadTitle by remember { mutableStateOf("") }
+
+    fun showDownloadOptions(title: String, selection: List<MornyeTrack>) {
+        focusManager.clearFocus()
+        pendingDownloadTitle = title
+        pendingDownloadTracks = selection
+    }
 
     fun refreshExtensions() {
         if (!engine.isSupported || extensionsBusy) return
@@ -392,8 +400,7 @@ fun MusicScreen(
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = {
-                                    pendingDownloadTitle = resultTitle.ifBlank { "${tracks.size} tracks" }
-                                    pendingDownloadTracks = tracks
+                                    showDownloadOptions(resultTitle.ifBlank { "${tracks.size} tracks" }, tracks)
                                 },
                                 shape = LunaShapes.Chip,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -422,10 +429,7 @@ fun MusicScreen(
                     TrackResultCard(
                         track = track,
                         isQueued = isQueued,
-                        onDownload = {
-                            pendingDownloadTitle = track.name
-                            pendingDownloadTracks = listOf(track)
-                        },
+                        onDownload = { showDownloadOptions(track.name, listOf(track)) },
                     )
                 }
             }

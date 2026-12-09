@@ -621,6 +621,10 @@ class DownloadForegroundService : Service() {
         val resumeAll = notificationAction(ACTION_RESUME_ALL, 3)
         val cancelAll = notificationAction(ACTION_CANCEL_ALL, 2)
         val percentLabel = percent?.let { "$it%" }
+        val canPause = snapshot.items.any {
+            it.externalProgress == null && (it.status == EngineStatus.DOWNLOADING ||
+                it.status == EngineStatus.PROBING || it.status == EngineStatus.QUEUED)
+        }
 
         fun badge(id: Int, label: String?, bgRes: Int, color: Long) {
             expanded.setViewVisibility(id, if (label == null) View.GONE else View.VISIBLE)
@@ -650,7 +654,8 @@ class DownloadForegroundService : Service() {
             when {
                 isIdle -> addLink
                 isPausedOnly -> resumeAll
-                else -> pauseAll
+                canPause -> pauseAll
+                else -> null
             },
         )
 
@@ -685,16 +690,13 @@ class DownloadForegroundService : Service() {
                 button(R.id.notif_btn_tertiary, cancelLabel, R.drawable.bg_notif_pill_danger, 0xFFEF8197, cancelAll)
             }
             else -> {
-                val canPause = snapshot.items.any {
-                    it.externalProgress == null && (it.status == EngineStatus.DOWNLOADING ||
-                        it.status == EngineStatus.PROBING || it.status == EngineStatus.QUEUED)
-                }
+                val primaryAction = if (canPause) R.string.notif_action_pause_all else R.string.notif_action_resume_all
                 badge(R.id.notif_status_badge, null, 0, 0)
                 badge(R.id.notif_right_badge, percentLabel, R.drawable.bg_notif_pill_lime, 0xFF141C0B)
                 button(
                     R.id.notif_btn_primary,
-                    getString(R.string.notif_action_pause_all).takeIf { canPause },
-                    R.drawable.bg_notif_pill_lime, 0xFF141C0B, pauseAll,
+                    getString(primaryAction).takeIf { canPause || snapshot.pausedCount > 0 },
+                    R.drawable.bg_notif_pill_lime, 0xFF141C0B, if (canPause) pauseAll else resumeAll,
                 )
                 button(R.id.notif_btn_secondary, addLinkLabel, R.drawable.bg_notif_pill_dark, 0xFFFAF9F5, addLink)
                 button(R.id.notif_btn_tertiary, cancelLabel, R.drawable.bg_notif_pill_danger, 0xFFEF8197, cancelAll)
