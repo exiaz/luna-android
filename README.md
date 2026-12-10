@@ -29,6 +29,16 @@ Pre-built signed APKs are published on [GitHub Releases](https://github.com/exia
 - **`luna-sideloadRelease-<version>.apk`** — Full build with `yt-dlp` and FFmpeg (`arm64-v8a`). The Sideload debug build also supports `x86_64` emulators.
 - **`luna-playRelease-<version>.apk`** — Lightweight build without `yt-dlp`.
 
+### Mornye Engine updates
+
+In Luna Sideload, open **Settings → Mornye Engine → Check for updates**. Luna shows the bundled engine version and checks the latest stable Luna release. If a newer Sideload APK is available, **Download APK** opens the official asset in the browser. Open the downloaded APK and confirm the update in Android. When Mornye publishes a newer engine and Luna has no newer Sideload APK, Settings reports the upstream version.
+
+To ship a newer engine from the main checkout:
+
+1. Select a stable [Mornye release](https://github.com/mornyeapp/Mornye/releases/latest). Use its Git revision in the sibling `../Luna-deps/Mornye` checkout and update the sidecar's `MORNYE_REV` and `engine/mornye-version.txt` to match.
+2. Run `pwsh -File engine/build-android.ps1` from Luna's root. Check that the rebuilt sidecar responds to the RPC bootstrap, loads an extension, and produces a playable lossless download.
+3. Bump Luna's `versionName` and `versionCode`. Build and verify a signed Sideload APK. The updater recognizes the stable GitHub release asset named `luna-sideloadRelease-<version>.apk`. Install over the previous release to check that Library and extensions remain accessible.
+
 ## Build & Test
 
 Requirements: JDK 17, Android SDK (compileSdk 35, minSdk 26).

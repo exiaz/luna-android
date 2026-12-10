@@ -2,6 +2,7 @@ package com.luna.android.mornye
 
 import android.content.Context
 import android.util.Base64
+import com.luna.android.BuildConfig
 import com.luna.android.storage.KeystoreSecretBox
 import com.luna.android.storage.SessionVault
 import java.io.BufferedReader
@@ -221,7 +222,6 @@ internal class MornyeSidecarSession private constructor(
     }
 
     companion object {
-        private const val MORNYE_RUNTIME_VERSION = "5.5.1"
 
         fun binaryFile(context: Context): File =
             File(context.applicationInfo.nativeLibraryDir, "libluna_mornye.so")
@@ -317,7 +317,7 @@ internal class MornyeSidecarSession private constructor(
                     put("temp_dir", tmpDir.absolutePath)
                     put("ffmpeg_path", ffmpegPath)
                     put("ffprobe_path", ffprobePath)
-                    put("app_version", MORNYE_RUNTIME_VERSION)
+                    put("app_version", BuildConfig.MORNYE_VERSION)
                 }
                 val initSent = session.sendJson(JSONObject().apply {
                     put("op", "init")

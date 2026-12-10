@@ -62,6 +62,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.luna.android.AppContainer
+import com.luna.android.BuildConfig
+import com.luna.android.R
 import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.ExtractedMedia
 import com.luna.android.engine.DownloadSource
@@ -104,6 +106,10 @@ import com.luna.android.mornye.MornyeLinkDevice
 import com.luna.android.mornye.MornyeLinkStatus
 import com.luna.android.mornye.MornyePairingInfo
 import com.luna.android.mornye.MornyeVerificationChallenge
+import com.luna.android.mornye.LunaSideloadUpdate
+import com.luna.android.mornye.isNewerStableVersion
+import com.luna.android.mornye.latestStableRelease
+import com.luna.android.mornye.parseLunaSideloadUpdate
 import com.luna.android.storage.MediaKind
 import com.luna.android.ui.components.MornyeVerificationDialog
 import com.luna.android.ui.screens.DownloadsScreen
@@ -114,6 +120,7 @@ import com.luna.android.ui.theme.LunaTheme
 import java.net.URI
 import java.util.Locale
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun LunaApp(
@@ -312,6 +319,9 @@ fun LunaApp(
     var extensionsRefreshKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var queuedMusicKeys by remember { mutableStateOf(emptySet<String>()) }
     var mornyeLinkStatus by remember { mutableStateOf(MornyeLinkStatus()) }
+    var mornyeUpdate by remember { mutableStateOf<LunaSideloadUpdate?>(null) }
+    var mornyeUpdateStatus by remember { mutableStateOf<String?>(null) }
+    var mornyeCheckingUpdate by remember { mutableStateOf(false) }
     var mornyePairingInfo by remember { mutableStateOf<MornyePairingInfo?>(null) }
     var mornyeLinkDevices by remember { mutableStateOf<List<MornyeLinkDevice>>(emptyList()) }
     val mornyeState by (appContainer?.mornyeEngine?.engineState
@@ -821,6 +831,49 @@ fun LunaApp(
                                         },
                                         mornyeSupported = appContainer?.mornyeEngine?.isSupported == true,
                                         mornyeState = mornyeState,
+                                        mornyeVersion = BuildConfig.MORNYE_VERSION,
+                                        mornyeUpdateStatus = mornyeUpdateStatus,
+                                        mornyeCheckingUpdate = mornyeCheckingUpdate,
+                                        hasMornyeUpdate = mornyeUpdate != null,
+                                        onCheckMornyeUpdate = {
+                                            val client = appContainer?.okHttpClient ?: return@SettingsScreen
+                                            if (mornyeCheckingUpdate) return@SettingsScreen
+                                            mornyeUpdate = null
+                                            mornyeUpdateStatus = null
+                                            mornyeCheckingUpdate = true
+                                            scope.launch {
+                                                try {
+                                                    val release = latestStableRelease(client, "exiaz/luna-android")
+                                                    val update = parseLunaSideloadUpdate(release, BuildConfig.VERSION_NAME)
+                                                    mornyeUpdate = update
+                                                    mornyeUpdateStatus = if (update != null) {
+                                                        context.getString(R.string.mornye_update_available, update.version)
+                                                    } else {
+                                                        val upstream = latestStableRelease(client, "mornyeapp/Mornye")
+                                                            .optString("tag_name").removePrefix("v")
+                                                        if (isNewerStableVersion(upstream, BuildConfig.MORNYE_VERSION)) {
+                                                            context.getString(R.string.mornye_update_upstream_only, upstream)
+                                                        } else {
+                                                            context.getString(R.string.mornye_update_no_luna_release)
+                                                        }
+                                                    }
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (_: Exception) {
+                                                    mornyeUpdateStatus = context.getString(R.string.mornye_update_check_failed)
+                                                } finally {
+                                                    mornyeCheckingUpdate = false
+                                                }
+                                            }
+                                        },
+                                        onDownloadMornyeUpdate = {
+                                            val update = mornyeUpdate ?: return@SettingsScreen
+                                            try {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.apkUrl)))
+                                            } catch (_: android.content.ActivityNotFoundException) {
+                                                mornyeUpdateStatus = context.getString(R.string.mornye_update_browser_unavailable)
+                                            }
+                                        },
                                         mornyeLinkStatus = mornyeLinkStatus,
                                         mornyePairingInfo = mornyePairingInfo,
                                         mornyeLinkDevices = mornyeLinkDevices,

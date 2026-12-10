@@ -128,4 +128,13 @@
         <item quantity="one">%1$d paused download</item>
         <item quantity="other">%1$d paused downloads</item>
     </plurals>
+    <string name="mornye_engine_version">Engine %1$s</string>
+    <string name="mornye_update_check">Check for updates</string>
+    <string name="mornye_update_checking">Checking…</string>
+    <string name="mornye_update_download">Download APK</string>
+    <string name="mornye_update_available">Luna Sideload %1$s is available. Download it and open the APK to install.</string>
+    <string name="mornye_update_upstream_only">Mornye %1$s is available upstream. No newer Luna Sideload APK is published yet.</string>
+    <string name="mornye_update_no_luna_release">No newer Luna Sideload APK is available.</string>
+    <string name="mornye_update_check_failed">Couldn’t check for updates. Try again later.</string>
+    <string name="mornye_update_browser_unavailable">No browser is available to open the download.</string>
 </resources>

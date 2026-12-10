@@ -98,6 +98,12 @@ fun SettingsScreen(
     onUpdateEngine: () -> Unit = {},
     mornyeSupported: Boolean = false,
     mornyeState: MornyeEngineState = MornyeEngineState.UNAVAILABLE,
+    mornyeVersion: String = "",
+    mornyeUpdateStatus: String? = null,
+    mornyeCheckingUpdate: Boolean = false,
+    hasMornyeUpdate: Boolean = false,
+    onCheckMornyeUpdate: () -> Unit = {},
+    onDownloadMornyeUpdate: () -> Unit = {},
     mornyeLinkStatus: MornyeLinkStatus = MornyeLinkStatus(),
     mornyePairingInfo: MornyePairingInfo? = null,
     mornyeLinkDevices: List<MornyeLinkDevice> = emptyList(),
@@ -216,6 +222,13 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Mornye Engine", style = LunaTypography.CardTitle, color = colors.accent)
+                        if (mornyeVersion.isNotBlank()) {
+                            Text(
+                                stringResource(R.string.mornye_engine_version, mornyeVersion),
+                                style = LunaTypography.Meta,
+                                color = colors.muted,
+                            )
+                        }
                         Text(
                             text = when (mornyeState) {
                                 MornyeEngineState.ACTIVE -> "Sidecar active · libluna_mornye.so"
@@ -228,6 +241,21 @@ fun SettingsScreen(
                     }
                     TextButton(onClick = onOpenMornyeExtensions) {
                         Text("Extensions", color = colors.accent)
+                    }
+                }
+                mornyeUpdateStatus?.let {
+                    Text(it, style = LunaTypography.Meta, color = colors.muted)
+                }
+                Row {
+                    TextButton(onClick = onCheckMornyeUpdate, enabled = !mornyeCheckingUpdate) {
+                        Text(stringResource(
+                            if (mornyeCheckingUpdate) R.string.mornye_update_checking else R.string.mornye_update_check,
+                        ))
+                    }
+                    if (hasMornyeUpdate) {
+                        TextButton(onClick = onDownloadMornyeUpdate) {
+                            Text(stringResource(R.string.mornye_update_download))
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))

@@ -124,4 +124,13 @@
     <string name="error_advanced_media_unavailable">Media tidak dapat diambil. Periksa tautan atau coba tab Browser.</string>
     <string name="error_advanced_sign_in">Penyedia meminta Anda masuk. Buka tautan di tab Browser untuk masuk.</string>
     <string name="error_advanced_access_denied">Penyedia menolak akses ke media ini. Periksa tautan di tab Browser.</string>
+    <string name="mornye_engine_version">Engine %1$s</string>
+    <string name="mornye_update_check">Cek pembaruan</string>
+    <string name="mornye_update_checking">Memeriksa…</string>
+    <string name="mornye_update_download">Unduh APK</string>
+    <string name="mornye_update_available">Luna Sideload %1$s tersedia. Unduh dan buka APK untuk memasangnya.</string>
+    <string name="mornye_update_upstream_only">Mornye %1$s sudah dirilis. APK Luna Sideload yang lebih baru belum tersedia.</string>
+    <string name="mornye_update_no_luna_release">Belum ada APK Luna Sideload yang lebih baru.</string>
+    <string name="mornye_update_check_failed">Pembaruan tidak dapat diperiksa. Coba lagi nanti.</string>
+    <string name="mornye_update_browser_unavailable">Tidak ada browser untuk membuka tautan unduhan.</string>
 </resources>

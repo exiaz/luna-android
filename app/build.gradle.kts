@@ -18,6 +18,9 @@ fun signingProperty(name: String): String? =
         ?: System.getenv(name)?.takeIf { it.isNotBlank() }
 
 val keystoreFile = signingProperty("LUNA_KEYSTORE_PATH")?.let { rootProject.file(it) }
+val mornyeVersion = providers.fileContents(rootProject.layout.projectDirectory.file("engine/mornye-version.txt"))
+    .asText.get().trim()
+require(Regex("""\d+\.\d+\.\d+""").matches(mornyeVersion)) { "Invalid bundled Mornye version" }
 
 android {
     namespace = "com.luna.android"
@@ -27,8 +30,9 @@ android {
         applicationId = "com.luna.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.4.7"
+        versionCode = 29
+        versionName = "1.4.8"
+        buildConfigField("String", "MORNYE_VERSION", "\"\"")
 
         resourceConfigurations += listOf("en", "in", "id")
 
@@ -41,6 +45,7 @@ android {
             dimension = "distribution"
             applicationIdSuffix = ".sideload"
             buildConfigField("Boolean", "IS_SIDELOAD", "true")
+            buildConfigField("String", "MORNYE_VERSION", "\"$mornyeVersion\"")
             resValue("string", "app_name", "Luna")
             // yt-dlp ships Python + ffmpeg per ABI; keep real phones (arm64) and the x86_64 emulator only.
             ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
