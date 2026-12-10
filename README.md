@@ -5,18 +5,28 @@ Fast, modern Android download manager built with Kotlin, Jetpack Compose, and Ro
 ## Features
 
 - **Segmented Download Engine**: Multi-connection HTTP range transfers (`4–16` adaptive segments per file), `1–5` configurable parallel downloads, Wi-Fi-only auto-pause/resume via WorkManager, and a token-bucket speed limiter (`2–20 MB/s`).
-- **Two Distribution Flavors**:
-  - **`sideload`**: Includes the on-demand **Advanced Engine (`yt-dlp` + FFmpeg)** with quality presets (`Best`, `1080p`, `720p`), audio-only extraction (`M4A`, `MP3`), optional playlist support, and HTTPS cookie forwarding from `SessionVault`.
-  - **`play`**: Standard segmented & social media extractor build without `yt-dlp`.
 - **In-App Browser & Media Sniffer**: Chromium-style browser with Quick Dial, custom bookmarks, Forward/Back navigation, Desktop Mode toggle, and top-frame/scheme-hardened media detection.
-- **Library Management**: Grid & List views, sorting (`Newest`, `Largest`, `A–Z`), category filters, batch share/delete, and missing-file detection with one-tap re-download.
-- **System Integration**: In-app Dynamic Island capsule, live foreground progress notifications, Share-to-Luna & Quick Settings tile capture, customizable launcher icons, and English + Indonesian (`en` / `in`) localization.
+- **Library Management**: Grid and list views, sorting (`Newest`, `Largest`, `A–Z`), category filters, batch share/delete, and missing-file detection with one-tap re-download. Library shows the saved file type and size, plus image or video resolution, audio sample rate, or bit depth when available.
+- **System Integration**: In-app Dynamic Island, foreground download notifications, customizable launcher icons, and English and Indonesian localization. Share receives the URL from the sharing app. The Quick Settings tile and notification Paste action read the clipboard on demand.
+
+| Feature | Play | Sideload |
+| --- | --- | --- |
+| Segmented downloads, Browser, media picker, and Library | Yes | Yes |
+| Share, Quick Settings tile, Dynamic Island, and download notifications | Yes | Yes |
+| Promoted Live Updates | On supported Android devices when enabled | On supported Android devices when enabled |
+| Social post extraction from shared links | No | Yes |
+| Mornye music downloads with compatible extensions | No | Yes |
+| Advanced Engine with `yt-dlp` and FFmpeg | No | Yes |
+
+The Advanced Engine supports `Best`, `1080p`, and `720p` presets, audio-only extraction (`M4A`, `MP3`), optional playlists, and HTTPS cookie forwarding from `SessionVault`.
+
+Sideload bundles the [yt-dlp 2026.12.06 zipapp](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06). Its SHA-256 is `72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d`. The APK includes the upstream license notices. Use **Settings → Download engine → Update** for later upstream fixes.
 
 ## Download
 
 Pre-built signed APKs are published on [GitHub Releases](https://github.com/exiaz/luna-android/releases):
 
-- **`luna-sideloadRelease-<version>.apk`** — Full build with `yt-dlp` + FFmpeg (`arm64-v8a`).
+- **`luna-sideloadRelease-<version>.apk`** — Full build with `yt-dlp` and FFmpeg (`arm64-v8a`). The Sideload debug build also supports `x86_64` emulators.
 - **`luna-playRelease-<version>.apk`** — Lightweight build without `yt-dlp`.
 
 ## Build & Test

@@ -127,7 +127,7 @@ fun PostMediaPickerDialog(
 @Composable
 internal fun PostMediaPickerSheet(
     items: List<ExtractedMedia>,
-    selectedIndices: Map<Int, Boolean> = emptyMap(),
+    pendingDownloadUrls: Set<String> = emptySet(),
     onDismiss: () -> Unit,
     onConfirm: (List<ExtractedMedia>) -> Unit,
 ) {
@@ -145,9 +145,18 @@ internal fun PostMediaPickerSheet(
             SnifferMediaFilter.VIDEO -> items.indices.filter { items[it].isVideo }
         }
     }
-    fun isSelected(index: Int) = selection[keys[index]] ?: selectedIndices[index] ?: true
-    val selectedCount = items.indices.count(::isSelected)
-    val allVisibleSelected = visibleIndices.isNotEmpty() && visibleIndices.all(::isSelected)
+    fun selectedMedia(index: Int) = items[index].withSelectedVideo(selectedVideoUrls[keys[index]])
+    fun isSelected(index: Int) = selection[keys[index]] ?: true
+
+    val pendingMediaKeys = remember(pendingDownloadUrls) {
+        pendingDownloadUrls.mapTo(mutableSetOf(), ::postMediaQueueKey)
+    }
+    fun isAlreadyQueued(media: ExtractedMedia) = postMediaQueueKey(media.url) in pendingMediaKeys
+
+    val chosen = items.indices.filter(::isSelected).map(::selectedMedia).queueablePostMedia(pendingMediaKeys)
+    val selectableVisibleIndices = visibleIndices.filterNot { isAlreadyQueued(selectedMedia(it)) }
+    val selectedCount = chosen.size
+    val allVisibleSelected = selectableVisibleIndices.isNotEmpty() && selectableVisibleIndices.all(::isSelected)
 
     Surface(
         modifier = Modifier
@@ -179,8 +188,8 @@ internal fun PostMediaPickerSheet(
                             .heightIn(min = 40.dp)
                             .clip(LunaShapes.Control)
                             .background(colors.tile)
-                            .clickable(role = Role.Button) {
-                                visibleIndices.forEach { selection[keys[it]] = !allVisibleSelected }
+                            .clickable(enabled = selectableVisibleIndices.isNotEmpty(), role = Role.Button) {
+                                selectableVisibleIndices.forEach { selection[keys[it]] = !allVisibleSelected }
                             }
                             .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center,
@@ -242,8 +251,9 @@ internal fun PostMediaPickerSheet(
                 items(visibleIndices.size, key = { keys[visibleIndices[it]] }) { visibleIndex ->
                     val index = visibleIndices[visibleIndex]
                     val item = items[index]
-                    val selectedMedia = item.withSelectedVideo(selectedVideoUrls[keys[index]])
-                    val isSelected = isSelected(index)
+                    val selectedMedia = selectedMedia(index)
+                    val alreadyQueued = isAlreadyQueued(selectedMedia)
+                    val isSelected = !alreadyQueued && isSelected(index)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -254,7 +264,9 @@ internal fun PostMediaPickerSheet(
                                 if (isSelected) colors.accent else colors.line,
                                 RoundedCornerShape(18.dp),
                             )
-                            .toggleable(value = isSelected, role = Role.Checkbox) { selection[keys[index]] = it }
+                            .toggleable(value = isSelected, enabled = !alreadyQueued, role = Role.Checkbox) {
+                                selection[keys[index]] = it
+                            }
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -328,7 +340,7 @@ internal fun PostMediaPickerSheet(
                             }
                         }
                         Text(
-                            text = meta,
+                            text = if (alreadyQueued) "Already in queue" else meta,
                             style = LunaTypography.Meta.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
                             color = colors.muted,
                             maxLines = 1,
@@ -343,7 +355,7 @@ internal fun PostMediaPickerSheet(
                 }
             }
 
-            if (selectedCount == 0) {
+            if (selectedCount == 0 && selectableVisibleIndices.isNotEmpty()) {
                 Text(
                     text = "Select at least 1 media item to queue.",
                     style = LunaTypography.Meta.copy(fontSize = 12.sp),
@@ -369,12 +381,7 @@ internal fun PostMediaPickerSheet(
                     Text("Cancel", color = colors.text, maxLines = 1, softWrap = false)
                 }
                 Button(
-                    onClick = {
-                        val chosen = items.mapIndexedNotNull { index, item ->
-                            item.takeIf { isSelected(index) }?.withSelectedVideo(selectedVideoUrls[keys[index]])
-                        }
-                        onConfirm(chosen)
-                    },
+                    onClick = { onConfirm(chosen) },
                     enabled = selectedCount > 0,
                     shape = LunaShapes.Control,
                     colors = ButtonDefaults.buttonColors(
@@ -443,6 +450,11 @@ internal fun ExtractedMedia.withSelectedVideo(selectedUrl: String?): ExtractedMe
         height = variant.height,
         source = source?.copy(videoWidth = variant.width, videoHeight = variant.height),
     )
+}
+
+internal fun List<ExtractedMedia>.queueablePostMedia(pendingMediaKeys: Set<String>): List<ExtractedMedia> {
+    val seen = pendingMediaKeys.toMutableSet()
+    return filter { seen.add(postMediaQueueKey(it.url)) }
 }
 
 internal fun postMediaKeys(items: List<ExtractedMedia>): List<String> {

@@ -27,9 +27,10 @@ import androidx.core.content.ContextCompat
 import com.luna.android.LunaApplication
 import com.luna.android.MainActivity
 import com.luna.android.R
+import com.luna.android.advanced.AdvancedAccessException
 import com.luna.android.advanced.AdvancedOptions
 import com.luna.android.advanced.shouldUseAdvanced
-import com.luna.android.capture.SilentCaptureActivity
+import com.luna.android.capture.ClipboardCaptureActivity
 import com.luna.android.engine.DownloadSource
 import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.SocialPlatform
@@ -270,7 +271,7 @@ class DownloadForegroundService : Service() {
         scope.launch(Dispatchers.IO) {
             try {
                 if (!controller.isExternal(id)) return@launch
-                val result = try {
+                val extraction = try {
                     val options = AdvancedOptions(
                         appContainer.advancedQuality.value,
                         appContainer.advancedAllowPlaylist.value,
@@ -278,11 +279,14 @@ class DownloadForegroundService : Service() {
                     )
                     appContainer.advancedEngine.download(rawUrl, id, destination, options) { percent, eta ->
                         controller.updateExternal(id, percent, eta)
-                    }.getOrThrow()
-                } catch (_: Exception) {
-                    currentCoroutineContext().ensureActive()
-                    null
+                    }
+                } catch (error: Exception) {
+                    Result.failure(error)
                 }
+                val failure = extraction.exceptionOrNull()
+                if (failure is CancellationException) throw failure
+                currentCoroutineContext().ensureActive()
+                val result = extraction.getOrNull()
                 if (result != null && result.file.isFile) {
                     if (!controller.isExternal(id)) return@launch
                     val finalized = appContainer.finalizeAndPublish(result.file, rawUrl)
@@ -296,7 +300,17 @@ class DownloadForegroundService : Service() {
                     withContext(Dispatchers.Main.immediate) {
                         if (!controller.isExternal(id)) return@withContext
                         controller.removeExternal(id)
-                        enqueueStandard(rawUrl, explicitFileName, destination)
+                        val accessError = (failure as? AdvancedAccessException)?.messageResId
+                        // Without a social extractor, the standard path would save the provider's page.
+                        if (accessError != null || UrlExtractor.classifyPlatform(rawUrl) == SocialPlatform.DIRECT) {
+                            postAlertNotification(
+                                id = rawUrl.hashCode(),
+                                title = getString(R.string.error_advanced_media_title),
+                                message = getString(accessError ?: R.string.error_advanced_media_unavailable),
+                            )
+                        } else {
+                            enqueueStandard(rawUrl, explicitFileName, destination)
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -837,9 +851,8 @@ class DownloadForegroundService : Service() {
     private fun pasteClipboardPendingIntent(): PendingIntent = PendingIntent.getActivity(
         this,
         6,
-        Intent(this, SilentCaptureActivity::class.java).apply {
+        Intent(this, ClipboardCaptureActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(SilentCaptureActivity.EXTRA_READ_CLIPBOARD, true)
         },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )

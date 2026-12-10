@@ -114,6 +114,24 @@ internal fun canonicalMediaKey(url: String): String {
     return url.substringBefore('#')
 }
 
+private val instagramMediaCdnDomains = listOf("cdninstagram.com", "fbcdn.net")
+
+internal fun postMediaQueueKey(url: String): String {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return url
+    if (uri.scheme != "https" || uri.port != -1 || uri.rawUserInfo != null) return url
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return url
+    val cdnDomain = instagramMediaCdnDomains.firstOrNull { host == it || host.endsWith(".$it") } ?: return url
+    val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: return url
+    val params = uri.rawQuery?.split('&') ?: return url
+    // Keep the full path and rendition parameters when the CDN rotates a signature.
+    val renditionParams = params.filterNot { it.startsWith("oh=") || it.startsWith("oe=") || it.startsWith("_nc_gid=") }
+    if (params.size == renditionParams.size) return url
+    return buildString {
+        append("https://").append(cdnDomain).append(path)
+        if (renditionParams.isNotEmpty()) append('?').append(renditionParams.joinToString("&"))
+    }
+}
+
 internal fun mediaQualityScore(item: DetectedMediaItem): Long {
     val size = SNIFF_SIZE_TOKEN_REGEX.find(item.url)?.groupValues
     val w = item.width?.takeIf { it > 0 }

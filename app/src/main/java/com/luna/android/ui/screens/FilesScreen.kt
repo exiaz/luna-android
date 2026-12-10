@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -67,6 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.luna.android.R
+import com.luna.android.storage.MediaFileDetails
+import com.luna.android.storage.readMediaFileDetails
 import com.luna.android.ui.components.LocalMediaThumbnail
 import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaEmptyState
@@ -504,6 +508,12 @@ fun FilesScreen(
         }
 
         actionItem?.let { item ->
+            val details by produceState<MediaFileDetails?>(null, item.contentUri, item.localFilePath) {
+                value = null
+                value = withContext(Dispatchers.IO) {
+                    readMediaFileDetails(context, item.contentUri, item.localFilePath)
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -530,6 +540,7 @@ fun FilesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
+                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = 18.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -567,6 +578,26 @@ fun FilesScreen(
                                     contentDescription = "Close",
                                     tint = colors.text,
                                     modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        details?.let { info ->
+                            val resolution = if (info.width != null && info.height != null) {
+                                "${info.width} × ${info.height}"
+                            } else null
+                            val metadata = listOfNotNull(
+                                info.format,
+                                info.codec?.takeUnless { it == info.format },
+                                info.sizeBytes?.let(::formatBytes),
+                                resolution,
+                                info.sampleRate?.let { "$it Hz" },
+                                info.bitsPerSample?.let { "$it-bit" },
+                            )
+                            if (metadata.isNotEmpty()) {
+                                Text(
+                                    text = metadata.joinToString(" · "),
+                                    style = LunaTypography.Meta,
+                                    color = colors.muted,
                                 )
                             }
                         }

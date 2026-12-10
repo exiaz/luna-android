@@ -10,18 +10,15 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,12 +33,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.luna.android.R
 import com.luna.android.ui.model.DownloadItem
 import com.luna.android.ui.model.DownloadStatus
 import com.luna.android.ui.model.formatSpeedMb
@@ -73,18 +71,15 @@ fun DynamicIslandBar(
     ) {
         if (item == null) return@AnimatedVisibility
         val isPaused = item.status == DownloadStatus.PAUSED
-        val isQueued = item.status == DownloadStatus.QUEUED
-        val statusLabel = when {
-            isPaused -> "Paused"
-            isQueued -> "Queued"
-            else -> "Downloading"
+        val isDownloading = item.status == DownloadStatus.DOWNLOADING
+        val statusLabel = when (item.status) {
+            DownloadStatus.PAUSED -> stringResource(R.string.status_paused)
+            DownloadStatus.QUEUED -> stringResource(R.string.status_queued)
+            else -> stringResource(R.string.status_downloading)
         }
-        val pct = (item.progress * 100f).roundToInt().coerceIn(0, 100)
-        val badgeText = when {
-            isPaused -> "II $pct%"
-            isQueued -> "$pct%"
-            else -> "↓ $pct%"
-        }
+        val percent = item.progress.takeIf {
+            item.totalBytes > 0 || (item.isExternal && it > 0f)
+        }?.let { "${(it * 100f).roundToInt().coerceIn(0, 100)}%" }
 
         Surface(
             modifier = Modifier
@@ -103,7 +98,11 @@ fun DynamicIslandBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .clickable(role = Role.Button, onClick = onToggleExpand)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = stringResource(R.string.island_expand),
+                            onClick = onToggleExpand,
+                        )
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -116,14 +115,12 @@ fun DynamicIslandBar(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.accent)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
+                    if (percent != null) {
                         Text(
-                            text = badgeText,
+                            text = percent,
+                            modifier = Modifier.clip(LunaShapes.Chip)
+                                .background(colors.accent)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
                             style = LunaTypography.Chip.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
                             color = colors.onAccent,
                             maxLines = 1,
@@ -143,18 +140,14 @@ fun DynamicIslandBar(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(LunaShapes.Chip)
-                                .border(1.dp, colors.line, LunaShapes.Chip)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = statusLabel,
-                                style = LunaTypography.Chip.copy(fontSize = 12.sp),
-                                color = colors.text,
-                            )
-                        }
+                        Text(
+                            text = item.name,
+                            style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
+                            color = colors.text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
@@ -165,59 +158,42 @@ fun DynamicIslandBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Collapse Dynamic Island",
+                                contentDescription = stringResource(R.string.island_collapse),
                                 tint = colors.text,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
                     }
 
+                    val speed = item.speedBytesPerSec.takeIf { isDownloading && it > 0L }
+                    val eta = item.etaLabel.takeIf { isDownloading && it != "--:--" }
                     Text(
-                        text = item.name,
-                        style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
-                        color = colors.text,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        text = listOfNotNull(statusLabel, percent, speed?.let { "${formatSpeedMb(it)} MB/s" }, eta)
+                            .joinToString(" · "),
+                        style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                        color = colors.muted,
                     )
-
-                    LunaProgressBar(progress = item.progress, height = 5.dp)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        val progressLabel = if (isPaused || isQueued) "$pct%" else {
-                            "$pct% · ${formatSpeedMb(item.speedBytesPerSec)} MB/s"
-                        }
-                        Text(
-                            text = progressLabel,
-                            style = LunaTypography.Meta.copy(fontSize = 12.sp),
-                            color = colors.muted,
-                        )
-                        Text(
-                            text = item.etaLabel,
-                            style = LunaTypography.Meta.copy(fontSize = 12.sp),
-                            color = colors.muted,
-                        )
-                    }
+                    if (percent != null) LunaProgressBar(progress = item.progress, height = 5.dp)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Button(
-                            onClick = { onTogglePause(item.id) },
-                            shape = LunaShapes.Control,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accent,
-                                contentColor = colors.onAccent,
-                            ),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        ) {
-                            Text(
-                                text = if (isPaused) "Resume" else "Pause",
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                        if (!item.isExternal) {
+                            Button(
+                                onClick = { onTogglePause(item.id) },
+                                shape = LunaShapes.Control,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.accent,
+                                    contentColor = colors.onAccent,
+                                ),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(if (isPaused) R.string.island_resume else R.string.island_pause),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                         OutlinedButton(
                             onClick = { onOpenDetail(item.id) },
@@ -225,7 +201,7 @@ fun DynamicIslandBar(
                             border = BorderStroke(1.dp, colors.line),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         ) {
-                            Text("Open details", color = colors.text)
+                            Text(stringResource(R.string.island_open_details), color = colors.text)
                         }
                     }
                 }

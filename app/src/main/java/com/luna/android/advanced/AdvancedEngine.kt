@@ -1,6 +1,8 @@
 package com.luna.android.advanced
 
+import com.luna.android.R
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
@@ -24,6 +26,18 @@ data class AdvancedOptions(
 )
 
 data class AdvancedResult(val file: File, val title: String, val extraFiles: List<File> = emptyList())
+
+internal class AdvancedAccessException(val messageResId: Int) : IOException()
+
+internal fun advancedAccessErrorMessage(stderr: String?): Int? {
+    val errors = stderr.orEmpty().lineSequence().map(String::trimStart).filter { it.startsWith("ERROR:") }.toList()
+    return when {
+        errors.any { it.contains("only works when logged-in", ignoreCase = true) || it.contains("HTTP Error 401:") } ->
+            R.string.error_advanced_sign_in
+        errors.any { it.contains("HTTP Error 403:") } -> R.string.error_advanced_access_denied
+        else -> null
+    }
+}
 
 interface AdvancedEngine {
     val isSupported: Boolean

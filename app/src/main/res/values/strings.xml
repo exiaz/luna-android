@@ -72,6 +72,11 @@
     <string name="label_segments_per_file">Segments per file</string>
     <string name="label_speed_limit">Speed limit</string>
     <string name="label_wifi_only">Wi-Fi only</string>
+    <string name="island_expand">Expand Dynamic Island</string>
+    <string name="island_collapse">Collapse Dynamic Island</string>
+    <string name="island_pause">Pause</string>
+    <string name="island_resume">Resume</string>
+    <string name="island_open_details">Open details</string>
     <string name="label_dynamic_island">In-app Dynamic Island</string>
     <string name="label_live_notification">Live notification permission</string>
     <string name="label_live_notification_toggle">Persistent live notification</string>
@@ -85,6 +90,10 @@
     <string name="label_bg_clipboard">Auto-detect clipboard in background</string>
     <string name="subtitle_bg_clipboard_no_adb">Background downloads, Share, Quick Settings tile, and Live Notification work without ADB. Only silent background clipboard reading on Android 10+ requires ADB or Shizuku.</string>
     <string name="label_ytdlp_engine">yt-dlp engine</string>
+    <string name="error_advanced_media_title">Download failed</string>
+    <string name="error_advanced_media_unavailable">Couldn’t extract media. Check the link or try the Browser tab.</string>
+    <string name="error_advanced_sign_in">The provider requires sign-in. Open the link in Browser to sign in.</string>
+    <string name="error_advanced_access_denied">The provider denied access to this media. Check the link in Browser.</string>
     <string name="label_allow_playlists">Allow playlists</string>
     <string name="action_update">Update</string>
     <string name="action_updating">Updating…</string>

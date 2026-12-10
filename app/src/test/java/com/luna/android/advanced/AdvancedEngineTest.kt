@@ -1,5 +1,6 @@
 package com.luna.android.advanced
 
+import com.luna.android.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,6 +8,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AdvancedEngineTest {
+    @Test
+    fun distinguishesProviderSignInFromDeniedAccess() {
+        assertEquals(
+            R.string.error_advanced_sign_in,
+            advancedAccessErrorMessage("ERROR: [vimeo] The web client only works when logged-in."),
+        )
+        assertEquals(
+            R.string.error_advanced_access_denied,
+            advancedAccessErrorMessage("ERROR: unable to download video data: HTTP Error 403: Forbidden"),
+        )
+        assertNull(advancedAccessErrorMessage("WARNING: retrying after HTTP Error 403: Forbidden"))
+        assertNull(advancedAccessErrorMessage("ERROR: FFmpeg could not open the input file"))
+    }
+
     @Test
     fun supportedPageUrlsUseAdvanced() {
         listOf(

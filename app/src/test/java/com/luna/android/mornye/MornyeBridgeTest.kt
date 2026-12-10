@@ -1,6 +1,9 @@
 package com.luna.android.mornye
 
+import com.luna.android.storage.FlacStreamInfo
+import com.luna.android.storage.readFlacStreamInfo
 import java.io.File
+import java.nio.ByteBuffer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -152,9 +155,11 @@ class MornyeBridgeTest {
         streamInfo[7] = 34
         file.writeBytes(streamInfo)
         assertFalse(isNativeMornyeFlac(file))
-        streamInfo[25] = 1
+        ByteBuffer.wrap(streamInfo, 18, 8).putLong((48_000L shl 44) or (23L shl 36) or 144_000L)
         file.writeBytes(streamInfo)
         assertTrue(isNativeMornyeFlac(file))
+        assertEquals(FlacStreamInfo(48_000, 24, 144_000), file.inputStream().use(::readFlacStreamInfo))
+        assertEquals(null, readFlacStreamInfo(streamInfo.copyOf(26).inputStream()))
     }
 
     @Test

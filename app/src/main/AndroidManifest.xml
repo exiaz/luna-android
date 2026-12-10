@@ -100,6 +100,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".capture.ClipboardCaptureActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Luna.Transparent" />
+
         <service
             android:name=".capture.LunaGrabTileService"
             android:exported="true"

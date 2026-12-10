@@ -1,7 +1,7 @@
 package com.luna.android.mornye
 
 import androidx.compose.runtime.Immutable
-import java.io.DataInputStream
+import com.luna.android.storage.readFlacStreamInfo
 import java.io.File
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -353,14 +353,7 @@ internal fun buildDownloadRequestJson(
 }
 
 internal fun isNativeMornyeFlac(file: File): Boolean = runCatching {
-    file.length() > 42 && DataInputStream(file.inputStream()).use { input ->
-        val signature = input.readInt()
-        val metadataHeader = input.readInt() and Int.MAX_VALUE
-        input.skipBytes(10)
-        // FLAC STREAMINFO stores the total sample count in the low 36 bits.
-        val totalSamples = input.readLong() and 0xF_FFFF_FFFFL
-        signature == 0x664C6143 && metadataHeader == 34 && totalSamples > 0
-    }
+    file.length() > 42 && file.inputStream().use { (readFlacStreamInfo(it)?.totalSamples ?: 0) > 0 }
 }.getOrDefault(false)
 
 internal fun parseExtensionList(jsonArray: JSONArray?): List<MornyeExtension> {

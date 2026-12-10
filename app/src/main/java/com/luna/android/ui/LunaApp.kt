@@ -220,10 +220,10 @@ fun LunaApp(
         }
     }
 
+    val queueSnapshot = appContainer?.controller?.state?.collectAsStateWithLifecycle()?.value
     val uiState = if (appContainer == null) {
         stateHolder.uiState
     } else {
-        val snapshot by appContainer.controller.state.collectAsStateWithLifecycle()
         val speedLimitEnabled by appContainer.speedLimitEnabled.collectAsStateWithLifecycle()
         val speedLimitMbps by appContainer.speedLimitMbps.collectAsStateWithLifecycle()
         val maxParallelDownloads by appContainer.maxParallelDownloads.collectAsStateWithLifecycle()
@@ -233,7 +233,9 @@ fun LunaApp(
         val photoFormat by appContainer.photoFormat.collectAsStateWithLifecycle()
         val folders by appContainer.folderSettings.collectAsStateWithLifecycle()
         stateHolder.uiState.copy(
-            items = remember(snapshot.items, folders) { snapshot.items.map { it.toUiItem(folders) } },
+            items = remember(queueSnapshot?.items, folders) {
+                queueSnapshot?.items.orEmpty().map { it.toUiItem(folders) }
+            },
             selectedFilter = liveFilter,
             speedLimitEnabled = speedLimitEnabled,
             speedLimitMbps = speedLimitMbps,
@@ -257,10 +259,10 @@ fun LunaApp(
         val enabled by appContainer.dynamicIslandEnabled.collectAsStateWithLifecycle()
         enabled
     }
-    var islandExpanded by rememberSaveable { mutableStateOf(false) }
+    val islandItem = uiState.primaryActiveItem
+    var islandExpanded by remember(islandItem?.id, selectedTab) { mutableStateOf(false) }
     LaunchedEffect(selectedTab) {
         if (selectedTab == LunaTab.BROWSER) browserMounted = true
-        if (selectedTab == LunaTab.DOWNLOADS) islandExpanded = false
     }
     BackHandler(enabled = selectedTab != LunaTab.DOWNLOADS) { selectedTab = LunaTab.DOWNLOADS }
     var showAddUrlDialog by rememberSaveable { mutableStateOf(false) }
@@ -625,7 +627,7 @@ fun LunaApp(
                         .statusBarsPadding(),
                 ) {
                     DynamicIslandBar(
-                        item = uiState.primaryActiveItem,
+                        item = islandItem,
                         visible = dynamicIslandEnabled && selectedTab != LunaTab.DOWNLOADS,
                         expanded = islandExpanded,
                         onToggleExpand = { islandExpanded = !islandExpanded },
@@ -642,6 +644,12 @@ fun LunaApp(
                             .fillMaxWidth(),
                     ) {
                         if (browserMounted || selectedTab == LunaTab.BROWSER) {
+                            val pendingDownloadUrls = remember(queueSnapshot?.items) {
+                                queueSnapshot?.items.orEmpty().asSequence()
+                                    .filter { it.status in browserPendingStatuses }
+                                    .map { it.url }
+                                    .toSet()
+                            }
                             InAppBrowserScreen(
                                 initialUrl = "",
                                 photoFormat = uiState.photoFormat,
@@ -657,6 +665,7 @@ fun LunaApp(
                                 },
                                 onBackOrClose = { selectedTab = LunaTab.DOWNLOADS },
                                 onDownloadDetected = ::enqueueFromSniffer,
+                                pendingDownloadUrls = pendingDownloadUrls,
                                 onOpenQueue = { selectedTab = LunaTab.DOWNLOADS },
                                 isActiveTab = selectedTab == LunaTab.BROWSER,
                                 modifier = Modifier
@@ -1203,6 +1212,10 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
         sourceUrl = source?.postUrl ?: url,
     )
 }
+
+private val browserPendingStatuses = setOf(
+    EngineStatus.QUEUED, EngineStatus.PROBING, EngineStatus.DOWNLOADING, EngineStatus.PAUSED,
+)
 
 internal fun shouldTrySocialPickerFirst(url: String, supportsSocialCapture: Boolean): Boolean {
     if (!supportsSocialCapture) return false

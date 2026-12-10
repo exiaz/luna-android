@@ -70,6 +70,11 @@
     <string name="label_segments_per_file">Segmen per file</string>
     <string name="label_speed_limit">Batas kecepatan</string>
     <string name="label_wifi_only">Hanya lewat Wi-Fi</string>
+    <string name="island_expand">Buka Dynamic Island</string>
+    <string name="island_collapse">Ciutkan Dynamic Island</string>
+    <string name="island_pause">Jeda</string>
+    <string name="island_resume">Lanjutkan</string>
+    <string name="island_open_details">Buka detail</string>
     <string name="label_dynamic_island">Dynamic Island dalam aplikasi</string>
     <string name="label_live_notification">Izin notifikasi langsung</string>
     <string name="label_live_notification_toggle">Notifikasi langsung persisten</string>
@@ -115,4 +120,8 @@
     <plurals name="notif_downloads_paused">
         <item quantity="other">%1$d unduhan dijeda</item>
     </plurals>
+    <string name="error_advanced_media_title">Unduhan gagal</string>
+    <string name="error_advanced_media_unavailable">Media tidak dapat diambil. Periksa tautan atau coba tab Browser.</string>
+    <string name="error_advanced_sign_in">Penyedia meminta Anda masuk. Buka tautan di tab Browser untuk masuk.</string>
+    <string name="error_advanced_access_denied">Penyedia menolak akses ke media ini. Periksa tautan di tab Browser.</string>
 </resources>

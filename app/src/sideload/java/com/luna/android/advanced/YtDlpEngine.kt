@@ -1,8 +1,11 @@
 package com.luna.android.advanced
 
 import android.content.Context
+import android.util.AtomicFile
+import com.luna.android.R
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLException
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 import java.io.IOException
@@ -19,8 +22,12 @@ internal class YtDlpEngine(private val appContext: Context) : AdvancedEngine {
         initializationMutex.withLock {
             runCatching {
                 if (!initialized) {
+                    val cachedEngine = appContext.noBackupFilesDir
+                        .resolve(YoutubeDL.baseName).resolve(YoutubeDL.ytdlpDirName).resolve(YoutubeDL.ytdlpBin)
+                    val hasCachedEngine = cachedEngine.isFile
                     YoutubeDL.getInstance().init(appContext)
                     FFmpeg.getInstance().init(appContext)
+                    if (hasCachedEngine) refreshBundledEngine(cachedEngine)
                     initialized = true
                 }
             }.onFailure { if (it is CancellationException) throw it }
@@ -75,6 +82,9 @@ internal class YtDlpEngine(private val appContext: Context) : AdvancedEngine {
                 throw error
             } catch (_: YoutubeDL.CanceledException) {
                 Result.failure(CancellationException("Cancelled"))
+            } catch (error: YoutubeDLException) {
+                val messageResId = advancedAccessErrorMessage(error.message)
+                Result.failure(messageResId?.let(::AdvancedAccessException) ?: error)
             } catch (error: Exception) {
                 Result.failure(error)
             } finally {
@@ -98,21 +108,33 @@ internal class YtDlpEngine(private val appContext: Context) : AdvancedEngine {
     }
 
     override suspend fun versionLabel(): String? = withContext(Dispatchers.IO) {
-        if (initialized) {
-            val ytDlp = YoutubeDL.getInstance()
-            runCatching { ytDlp.versionName(appContext)?.takeIf { it.isNotBlank() } ?: ytDlp.version(appContext)?.takeIf { it.isNotBlank() } }
-                .getOrNull()
-                // Neither value is filled until the first update, so ask the binary itself.
-                ?: runCatching {
-                    ytDlp.execute(YoutubeDLRequest(emptyList<String>()).addOption("--version"))
-                        .out.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
-                }.getOrNull()
-        } else {
-            null
+        if (initialized) readEngineVersion() else null
+    }
+
+    private fun readEngineVersion(): String? = runCatching {
+        YoutubeDL.getInstance().execute(YoutubeDLRequest(emptyList<String>()).addOption("--version"))
+            .out.lineSequence().map(String::trim).firstOrNull { engineVersionPattern.matches(it) }
+    }.getOrNull()
+
+    private fun refreshBundledEngine(cachedEngine: File) {
+        // Keep a manually updated engine when it is at least as recent as the Sideload resource.
+        val cachedVersion = readEngineVersion() ?: return
+        if (cachedVersion >= bundledEngineVersion) return
+
+        val target = AtomicFile(cachedEngine)
+        val output = target.startWrite()
+        try {
+            appContext.resources.openRawResource(R.raw.ytdlp).use { it.copyTo(output) }
+            target.finishWrite(output)
+        } catch (error: Exception) {
+            target.failWrite(output)
+            throw error
         }
     }
 
     private companion object {
+        const val bundledEngineVersion = "2026.12.06"
+        val engineVersionPattern = Regex("""\d{4}\.\d{2}\.\d{2}(?:\.\d+)?""")
         val initializationMutex = Mutex()
 
         @Volatile
