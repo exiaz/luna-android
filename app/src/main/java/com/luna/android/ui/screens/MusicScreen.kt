@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,6 +113,7 @@ fun MusicScreen(
     var resultTitle by rememberSaveable { mutableStateOf("") }
     var tracks by remember { mutableStateOf<List<MornyeTrack>>(emptyList()) }
     var searchError by rememberSaveable { mutableStateOf<String?>(null) }
+    val focusManager = LocalFocusManager.current
 
     var installedExtensions by remember { mutableStateOf<List<MornyeExtension>>(emptyList()) }
     var extensionsLoaded by remember { mutableStateOf(false) }
@@ -144,13 +146,20 @@ fun MusicScreen(
     fun runFind(raw: String) {
         val q = raw.trim()
         if (q.isEmpty() || searching) return
+        focusManager.clearFocus()
         searching = true
         searchError = null
         scope.launch {
             val res = engine.find(q)
             tracks = res.tracks
             resultTitle = res.title
-            searchError = res.error
+            searchError = res.error?.let { err ->
+                if (err.startsWith("no extension found", ignoreCase = true)) {
+                    "No installed extension supports this link. Install one from Extensions."
+                } else {
+                    err
+                }
+            }
             searching = false
         }
     }
@@ -211,7 +220,7 @@ fun MusicScreen(
                     LunaCard(modifier = Modifier.fillMaxWidth()) {
                         Text("Mornye Engine Unavailable", style = LunaTypography.CardTitle, color = colors.text)
                         Text(
-                            "Install the sideload build to use the built-in Mornye sidecar.",
+                            "The Mornye engine does not support this device (arm64 or x86_64 is required).",
                             style = LunaTypography.Meta,
                             color = colors.muted,
                         )

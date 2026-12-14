@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color as AndroidColor
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -716,6 +717,8 @@ fun InAppBrowserScreen(
                             modifier = Modifier.fillMaxSize(),
                             update = { wv ->
                                 webViewRef = wv
+                                // An idle, empty WebView could paint black over the toolbar on first open.
+                                wv.visibility = if (showHomePage) View.INVISIBLE else View.VISIBLE
                                 wv.applyBrowserMode(desktopMode, pendingLoadUrl ?: currentUrl)
                                 pendingLoadUrl?.let { url ->
                                     pendingLoadUrl = null

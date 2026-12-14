@@ -109,7 +109,8 @@ data class LunaUiState(
 
     val primaryActiveItem: DownloadItem?
         get() = activeItems.firstOrNull()
-            ?: items.firstOrNull { it.status == DownloadStatus.QUEUED }
+            // Items are newest first, so the oldest queued item (next to run) is the last one.
+            ?: items.lastOrNull { it.status == DownloadStatus.QUEUED }
             ?: items.firstOrNull { it.status == DownloadStatus.PAUSED }
 
     val filteredItems: List<DownloadItem>

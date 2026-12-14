@@ -228,10 +228,11 @@ fun StickerMakerDialog(item: DownloadItem, onDismiss: () -> Unit) {
                         onClick = ::launchWhatsApp,
                         enabled = !busy && pack.stickers.size >= StickerPackStore.MIN_STICKERS,
                     ) { Text(stringResource(R.string.sticker_add_to_whatsapp)) }
+                    val canClear = !busy && pack.stickers.isNotEmpty()
                     TextButton(
                         onClick = { pack = store.clear(); status = null },
-                        enabled = !busy && pack.stickers.isNotEmpty(),
-                    ) { Text(stringResource(R.string.sticker_clear_pack), color = colors.err) }
+                        enabled = canClear,
+                    ) { Text(stringResource(R.string.sticker_clear_pack), color = if (canClear) colors.err else colors.faint) }
                 }
                 if (pack.stickers.size < StickerPackStore.MIN_STICKERS) {
                     Text(stringResource(R.string.sticker_need_three), style = LunaTypography.Body.copy(fontSize = 12.sp), color = colors.muted)

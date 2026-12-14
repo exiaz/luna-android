@@ -38,6 +38,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -81,7 +82,6 @@ import com.luna.android.appearance.CustomLogo
 import com.luna.android.storage.SocialPlatform as SocialLogin
 import com.luna.android.ui.components.SocialLoginDialog
 import com.luna.android.ui.components.PhotoIconDialog
-import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.service.DownloadForegroundService
 import com.luna.android.service.TrackedDownload
 import com.luna.android.ui.components.AddUrlDialog
@@ -113,6 +113,7 @@ import com.luna.android.ui.screens.SettingsScreen
 import com.luna.android.ui.theme.LunaTheme
 import java.net.URI
 import java.util.Locale
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
@@ -166,14 +167,12 @@ fun LunaApp(
                 }
             } else if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = checkNotificationPermission(context)
-                if (FlavorCapabilities.supportsSocialCapture) {
-                    handler.removeCallbacksAndMessages(null)
-                    handler.postDelayed({
-                        if (!checkClipboard()) {
-                            handler.postDelayed({ checkClipboard() }, 400L)
-                        }
-                    }, 250L)
-                }
+                handler.removeCallbacksAndMessages(null)
+                handler.postDelayed({
+                    if (!checkClipboard()) {
+                        handler.postDelayed({ checkClipboard() }, 400L)
+                    }
+                }, 250L)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -233,7 +232,7 @@ fun LunaApp(
         val photoFormat by appContainer.photoFormat.collectAsStateWithLifecycle()
         val folders by appContainer.folderSettings.collectAsStateWithLifecycle()
         stateHolder.uiState.copy(
-            items = remember(snapshot.items, folders) { snapshot.items.map { it.toUiItem(folders) } },
+            items = remember(snapshot.items, folders) { snapshot.items.asReversed().map { it.toUiItem(folders) } },
             selectedFilter = liveFilter,
             speedLimitEnabled = speedLimitEnabled,
             speedLimitMbps = speedLimitMbps,
@@ -342,6 +341,17 @@ fun LunaApp(
             }.onFailure { err ->
                 snackbarHostState.showSnackbar(err.message ?: "Failed to install extension")
             }
+        }
+    }
+
+    // Stays visible for the whole extraction, which can take 20 s; a short snackbar looked like a hang.
+    suspend fun <T> withFetchingNote(block: suspend () -> T): T = coroutineScope {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val note = launch { snackbarHostState.showSnackbar("Fetching HD media...", duration = SnackbarDuration.Indefinite) }
+        try {
+            block()
+        } finally {
+            note.cancel()
         }
     }
 
@@ -506,11 +516,11 @@ fun LunaApp(
             val useAdvanced = appContainer.advancedEngineEnabled.value &&
                 appContainer.advancedEngine.isSupported &&
                 shouldUseAdvanced(url)
-            if (shouldTrySocialPickerFirst(url, FlavorCapabilities.supportsSocialCapture)) {
-                showInfo("Fetching HD media...")
+            if (shouldTrySocialPickerFirst(url)) {
                 scope.launch {
-                    val extracted = runCatching { appContainer.socialExtractor.extract(url) }
-                        .getOrDefault(emptyList())
+                    val extracted = withFetchingNote {
+                        runCatching { appContainer.socialExtractor.extract(url) }.getOrDefault(emptyList())
+                    }
                     when {
                         extracted.isNotEmpty() -> {
                             pendingPickerMedia = extracted
@@ -528,13 +538,12 @@ fun LunaApp(
             } else if (useAdvanced) {
                 DownloadForegroundService.enqueue(context, url)
                 selectedTab = LunaTab.DOWNLOADS
-            } else if (FlavorCapabilities.supportsSocialCapture &&
-                UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT
+            } else if (UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT
             ) {
-                showInfo("Fetching HD media...")
                 scope.launch {
-                    val extracted = runCatching { appContainer.socialExtractor.extract(url) }
-                        .getOrDefault(emptyList())
+                    val extracted = withFetchingNote {
+                        runCatching { appContainer.socialExtractor.extract(url) }.getOrDefault(emptyList())
+                    }
                     if (extracted.isEmpty()) {
                         showInfo("Couldn't fetch public media. Try the Browser tab.")
                     } else {
@@ -1204,8 +1213,7 @@ private fun TrackedDownload.toUiItem(folders: FolderSettings): DownloadItem {
     )
 }
 
-internal fun shouldTrySocialPickerFirst(url: String, supportsSocialCapture: Boolean): Boolean {
-    if (!supportsSocialCapture) return false
+internal fun shouldTrySocialPickerFirst(url: String): Boolean {
     val platform = UrlExtractor.classifyPlatform(url)
     return platform != SocialPlatform.DIRECT && platform != SocialPlatform.YOUTUBE
 }

@@ -18,6 +18,7 @@ import android.os.IBinder
 import android.os.Process
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -34,7 +35,6 @@ import com.luna.android.engine.DownloadSource
 import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
-import com.luna.android.flavor.FlavorCapabilities
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
@@ -270,6 +270,7 @@ class DownloadForegroundService : Service() {
         scope.launch(Dispatchers.IO) {
             try {
                 if (!controller.isExternal(id)) return@launch
+                var advancedError: String? = null
                 val result = try {
                     val options = AdvancedOptions(
                         appContainer.advancedQuality.value,
@@ -279,8 +280,10 @@ class DownloadForegroundService : Service() {
                     appContainer.advancedEngine.download(rawUrl, id, destination, options) { percent, eta ->
                         controller.updateExternal(id, percent, eta)
                     }.getOrThrow()
-                } catch (_: Exception) {
+                } catch (error: Exception) {
                     currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "yt-dlp failed for $rawUrl", error)
+                    advancedError = error.message?.lineSequence()?.lastOrNull { it.isNotBlank() }?.trim()?.take(160)
                     null
                 }
                 if (result != null && result.file.isFile) {
@@ -296,7 +299,7 @@ class DownloadForegroundService : Service() {
                     withContext(Dispatchers.Main.immediate) {
                         if (!controller.isExternal(id)) return@withContext
                         controller.removeExternal(id)
-                        enqueueStandard(rawUrl, explicitFileName, destination)
+                        enqueueStandard(rawUrl, explicitFileName, destination, advancedError)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -309,9 +312,13 @@ class DownloadForegroundService : Service() {
         }
     }
 
-    private fun enqueueStandard(rawUrl: String, explicitFileName: String?, destination: File) {
-        if (FlavorCapabilities.supportsSocialCapture &&
-            UrlExtractor.classifyPlatform(rawUrl) != SocialPlatform.DIRECT
+    private fun enqueueStandard(
+        rawUrl: String,
+        explicitFileName: String?,
+        destination: File,
+        advancedError: String? = null,
+    ) {
+        if (UrlExtractor.classifyPlatform(rawUrl) != SocialPlatform.DIRECT
         ) {
             sawActiveWork = true
             pendingExtractions.incrementAndGet()
@@ -329,8 +336,14 @@ class DownloadForegroundService : Service() {
                         val isGrabbable = UrlExtractor.isGrabbableSocialUrl(rawUrl)
                         postAlertNotification(
                             id = rawUrl.hashCode(),
-                            title = if (isGrabbable) "Couldn't get public media" else "Open the post first",
-                            message = if (isGrabbable) {
+                            title = when {
+                                advancedError != null -> "Download failed"
+                                isGrabbable -> "Couldn't get public media"
+                                else -> "Open the post first"
+                            },
+                            message = if (advancedError != null) {
+                                "yt-dlp: $advancedError"
+                            } else if (isGrabbable) {
                                 "Make sure the link or account is public, or use the media detector in WebView."
                             } else {
                                 "Home page links have no media. Open a post, Reel, or profile and try again."
@@ -417,7 +430,7 @@ class DownloadForegroundService : Service() {
     }
 
     private fun updateBackgroundClipboardListener(enabled: Boolean) {
-        if (!FlavorCapabilities.supportsBackgroundClipboard || !enabled || !hasBgClipboardOp()) {
+        if (!enabled || !hasBgClipboardOp()) {
             clipboardListener?.let { listener ->
                 runCatching { clipboardManager?.removePrimaryClipChangedListener(listener) }
             }
@@ -847,6 +860,7 @@ class DownloadForegroundService : Service() {
         private const val CHANNEL_ID = "luna_downloads_live"
         private const val DONE_CHANNEL_ID = "luna_downloads_done"
         private const val NOTIFICATION_ID = 1001
+        private const val TAG = "LunaDownload"
         private const val DONE_SUMMARY_ID = 1002
         private const val DONE_GROUP_KEY = "luna_downloads_done_group"
         private const val KEY_REMOTE_URL = "luna_remote_url"

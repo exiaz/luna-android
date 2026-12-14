@@ -34,7 +34,7 @@
 # Keep Room database classes and their reflectively called constructors.
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 
-# Preserve the sideload yt-dlp integration and Jackson JSON bindings.
+# Preserve the yt-dlp integration and Jackson JSON bindings.
 -keep class com.yausername.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
 -keepclassmembers class * { @com.fasterxml.jackson.annotation.* *; }

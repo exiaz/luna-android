@@ -76,6 +76,11 @@ data class FolderSettings(
                 host.contains("instagram") -> "Instagram"
                 host.contains("tiktok") -> "TikTok"
                 host.contains("twimg") || host == "x.com" || host.endsWith(".x.com") || host.contains("twitter") -> "X"
+                // Exact domains only: fbcdn.net also serves Instagram media.
+                listOf("youtube.com", "youtu.be").any { host == it || host.endsWith(".$it") } -> "YouTube"
+                listOf("facebook.com", "fb.watch").any { host == it || host.endsWith(".$it") } -> "Facebook"
+                listOf("threads.net", "threads.com").any { host == it || host.endsWith(".$it") } -> "Threads"
+                host == "pin.it" || host.contains("pinterest.") || host == "i.pinimg.com" -> "Pinterest"
                 else -> null
             }
         }

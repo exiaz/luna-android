@@ -57,6 +57,12 @@ class FolderSettingsTest {
         assertNull(FolderSettings.platformOf("https://www.netflix.com/a"))
         assertNull(FolderSettings.platformOf("https://scontent.xx.fbcdn.net/a.jpg"))
         assertEquals("X", FolderSettings.platformOf("https://x.com/a"))
+        assertEquals("YouTube", FolderSettings.platformOf("https://youtu.be/abc"))
+        assertEquals("YouTube", FolderSettings.platformOf("https://m.youtube.com/watch?v=abc"))
+        assertEquals("Facebook", FolderSettings.platformOf("https://www.facebook.com/reel/1"))
+        assertEquals("Threads", FolderSettings.platformOf("https://www.threads.com/@a/post/1"))
+        assertEquals("Pinterest", FolderSettings.platformOf("https://id.pinterest.com/pin/1/"))
+        assertNull(FolderSettings.platformOf("https://notyoutube.com/a"))
         assertEquals("X", FolderSettings.platformOf("https://video.twimg.com/a.mp4"))
     }
 

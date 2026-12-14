@@ -16,8 +16,7 @@ class PickerRoutingTest {
             "https://www.pinterest.com/pin/123456/",
             "https://www.facebook.com/watch/?v=123456",
         ).forEach { url ->
-            assertTrue(url, shouldTrySocialPickerFirst(url, supportsSocialCapture = true))
-            assertFalse(url, shouldTrySocialPickerFirst(url, supportsSocialCapture = false))
+            assertTrue(url, shouldTrySocialPickerFirst(url))
         }
     }
 
@@ -29,7 +28,7 @@ class PickerRoutingTest {
             "https://example.com/video.mp4",
             "https://cdn.example.com/photo.jpg",
         ).forEach { url ->
-            assertFalse(url, shouldTrySocialPickerFirst(url, supportsSocialCapture = true))
+            assertFalse(url, shouldTrySocialPickerFirst(url))
         }
     }
 }

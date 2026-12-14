@@ -11,7 +11,7 @@ enum class AppIcon(val aliasName: String, val label: String) {
 }
 
 object AppIconSwitcher {
-    // Alias classes live in the namespace, not in the applicationId (the sideload flavor adds a suffix).
+    // Alias classes live in the namespace, not in the applicationId (the applicationId is com.luna.android.sideload).
     private const val NAMESPACE = "com.luna.android"
 
     fun aliasClassName(icon: AppIcon): String = "$NAMESPACE.${icon.aliasName}"

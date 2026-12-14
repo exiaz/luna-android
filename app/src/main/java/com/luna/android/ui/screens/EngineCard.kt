@@ -35,8 +35,8 @@ import com.luna.android.ui.theme.LunaTypography
 import java.util.Locale
 
 /**
- * Advanced engine (yt-dlp) settings. Shown only on builds that ship the engine;
- * the Play build shows a short "not in this build" note instead.
+ * Advanced engine (yt-dlp) settings. When the device cannot run the engine,
+ * the card shows a short "not available" note instead.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

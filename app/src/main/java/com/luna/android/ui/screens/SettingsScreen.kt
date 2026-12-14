@@ -56,7 +56,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import com.luna.android.R
 import com.luna.android.advanced.AdvancedQuality
 import com.luna.android.appearance.AppIcon
-import com.luna.android.flavor.FlavorCapabilities
 import com.luna.android.mornye.MornyeEngineState
 import com.luna.android.mornye.MornyeLinkDevice
 import com.luna.android.mornye.MornyeLinkStatus
@@ -506,87 +505,85 @@ fun SettingsScreen(
         }
 
         // Quick Grab Clipboard Monitor
-        if (FlavorCapabilities.supportsBackgroundClipboard) {
-            val context = LocalContext.current
-            val clipboard = LocalClipboardManager.current
-            val appOp = "android:read_clipboard_in_background"
-            val permissionGranted = runCatching {
-                val appOps = context.getSystemService(AppOpsManager::class.java)
-                val uid = Process.myUid()
-                @Suppress("DEPRECATION")
-                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    appOps?.unsafeCheckOpNoThrow(appOp, uid, context.packageName)
-                } else {
-                    appOps?.checkOpNoThrow(appOp, uid, context.packageName)
-                }
-                mode == AppOpsManager.MODE_ALLOWED
-            }.getOrDefault(false)
-            val adbCmd = "adb shell appops set ${context.packageName} READ_CLIPBOARD_IN_BACKGROUND allow"
-            var copiedAdb by remember { mutableStateOf(false) }
-            LunaCard(
+        val context = LocalContext.current
+        val clipboard = LocalClipboardManager.current
+        val appOp = "android:read_clipboard_in_background"
+        val permissionGranted = runCatching {
+            val appOps = context.getSystemService(AppOpsManager::class.java)
+            val uid = Process.myUid()
+            @Suppress("DEPRECATION")
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps?.unsafeCheckOpNoThrow(appOp, uid, context.packageName)
+            } else {
+                appOps?.checkOpNoThrow(appOp, uid, context.packageName)
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        }.getOrDefault(false)
+        val adbCmd = "adb shell appops set ${context.packageName} READ_CLIPBOARD_IN_BACKGROUND allow"
+        var copiedAdb by remember { mutableStateOf(false) }
+        LunaCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.section_quick_grab),
+                style = LunaTypography.CardTitle,
+                color = colors.accent,
+            )
+            Spacer(Modifier.height(8.dp))
+            SettingSwitchRow(
+                title = stringResource(R.string.label_bg_clipboard),
+                subtitle = stringResource(R.string.subtitle_bg_clipboard_no_adb),
+                checked = uiState.backgroundClipboardMonitor,
+                onCheckedChange = onToggleBackgroundClipboard,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.section_quick_grab),
-                    style = LunaTypography.CardTitle,
-                    color = colors.accent,
-                )
-                Spacer(Modifier.height(8.dp))
-                SettingSwitchRow(
-                    title = stringResource(R.string.label_bg_clipboard),
-                    subtitle = stringResource(R.string.subtitle_bg_clipboard_no_adb),
-                    checked = uiState.backgroundClipboardMonitor,
-                    onCheckedChange = onToggleBackgroundClipboard,
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
+                    modifier = Modifier
+                        .clip(LunaShapes.Chip)
+                        .background(if (permissionGranted) colors.okBg else colors.warnBg)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(LunaShapes.Chip)
-                            .background(if (permissionGranted) colors.okBg else colors.warnBg)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = if (permissionGranted) "Permission granted" else "Needs ADB / Shizuku",
-                            style = LunaTypography.Chip,
-                            color = if (permissionGranted) colors.ok else colors.warn,
-                        )
-                    }
-                    if (!permissionGranted) {
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 36.dp)
-                                .clip(LunaShapes.Chip)
-                                .background(colors.tile)
-                                .border(1.dp, colors.line, LunaShapes.Chip)
-                                .clickable {
-                                    clipboard.setText(AnnotatedString(adbCmd))
-                                    copiedAdb = true
-                                }
-                                .padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = if (copiedAdb) "Copied" else stringResource(R.string.action_copy),
-                                style = LunaTypography.Chip,
-                                color = colors.accent,
-                            )
-                        }
-                    }
-                }
-                if (!permissionGranted) {
-                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = adbCmd,
-                        style = LunaTypography.Meta,
-                        color = colors.muted,
+                        text = if (permissionGranted) "Permission granted" else "Needs ADB / Shizuku",
+                        style = LunaTypography.Chip,
+                        color = if (permissionGranted) colors.ok else colors.warn,
                     )
                 }
+                if (!permissionGranted) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(LunaShapes.Chip)
+                            .background(colors.tile)
+                            .border(1.dp, colors.line, LunaShapes.Chip)
+                            .clickable {
+                                clipboard.setText(AnnotatedString(adbCmd))
+                                copiedAdb = true
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (copiedAdb) "Copied" else stringResource(R.string.action_copy),
+                            style = LunaTypography.Chip,
+                            color = colors.accent,
+                        )
+                    }
+                }
+            }
+            if (!permissionGranted) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = adbCmd,
+                    style = LunaTypography.Meta,
+                    color = colors.muted,
+                )
             }
         }
         Spacer(Modifier.height(LocalOverlayInsets.current.calculateBottomPadding() + 12.dp))

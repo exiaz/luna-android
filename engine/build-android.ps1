@@ -1,4 +1,4 @@
-# Builds luna-mornye for Android arm64-v8a and x86_64 and stages libluna_mornye.so into app/src/sideload/jniLibs.
+# Builds luna-mornye for Android arm64-v8a and x86_64 and stages libluna_mornye.so into app/src/main/jniLibs.
 param(
     [string]$NdkPath = "",
     [string]$LibClangPath = ""
@@ -52,7 +52,7 @@ try {
         cargo build --release --target $pair.Target
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $($pair.Target)" }
         $src = Join-Path $here "target\$($pair.Target)\release\luna-mornye"
-        $dstDir = Join-Path $root "app\src\sideload\jniLibs\$($pair.Abi)"
+        $dstDir = Join-Path $root "app\src\main\jniLibs\$($pair.Abi)"
         New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
         $dst = Join-Path $dstDir "libluna_mornye.so"
         Copy-Item $src $dst -Force

@@ -24,32 +24,19 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.luna.android"
+        // Single full-feature build. Keeps the former sideload id so existing installs update in place.
+        applicationId = "com.luna.android.sideload"
         minSdk = 26
         targetSdk = 35
         versionCode = 28
         versionName = "1.4.7"
 
         resourceConfigurations += listOf("en", "in", "id")
+        resValue("string", "app_name", "Luna")
+        // yt-dlp ships Python + ffmpeg per ABI; keep real phones (arm64) and the x86_64 emulator only.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    flavorDimensions += "distribution"
-    productFlavors {
-        create("sideload") {
-            dimension = "distribution"
-            applicationIdSuffix = ".sideload"
-            buildConfigField("Boolean", "IS_SIDELOAD", "true")
-            resValue("string", "app_name", "Luna")
-            // yt-dlp ships Python + ffmpeg per ABI; keep real phones (arm64) and the x86_64 emulator only.
-            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
-        }
-        create("play") {
-            dimension = "distribution"
-            buildConfigField("Boolean", "IS_SIDELOAD", "false")
-            resValue("string", "app_name", "Luna")
-        }
     }
 
     if (keystoreFile?.isFile == true) {
@@ -128,9 +115,8 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.work.runtime.ktx)
     ksp(libs.androidx.room.compiler)
-    // Advanced engine: sideload flavor only (the play build stays free of yt-dlp).
-    "sideloadImplementation"(libs.youtubedl.library)
-    "sideloadImplementation"(libs.youtubedl.ffmpeg)
+    implementation(libs.youtubedl.library)
+    implementation(libs.youtubedl.ffmpeg)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
@@ -139,11 +125,8 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
 }
 
-// The sideload release targets modern phones only: drop the x86_64 emulator libraries (about half of the
-// yt-dlp payload). The Play build keeps every ABI so it still runs on 32-bit and x86 devices.
-androidComponents.onVariants(
-    androidComponents.selector().withBuildType("release").withFlavor("distribution" to "sideload"),
-) { variant ->
+// The release targets modern phones only: drop the x86_64 emulator libraries (about half of the yt-dlp payload).
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
     variant.packaging.jniLibs.excludes.addAll("**/x86_64/**", "**/x86/**", "**/armeabi-v7a/**")
 }
 

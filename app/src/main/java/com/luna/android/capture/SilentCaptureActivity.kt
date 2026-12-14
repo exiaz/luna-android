@@ -5,10 +5,11 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
+import com.luna.android.LunaApplication
 import com.luna.android.MainActivity
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
-import com.luna.android.flavor.FlavorCapabilities
+import com.luna.android.mornye.matchingVerificationGrant
 import com.luna.android.service.DownloadForegroundService
 
 class SilentCaptureActivity : Activity() {
@@ -40,6 +41,12 @@ class SilentCaptureActivity : Activity() {
     private fun handleDirectIntent(intent: Intent?) {
         if (handled) return
         handled = true
+        val data = intent?.data
+        if (intent?.action == Intent.ACTION_VIEW && data?.scheme.equals("mornye", ignoreCase = true)) {
+            submitMornyeGrant(data.toString())
+            finish()
+            return
+        }
         val raw = when (intent?.action) {
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
             Intent.ACTION_VIEW -> intent.dataString
@@ -54,9 +61,24 @@ class SilentCaptureActivity : Activity() {
         finish()
     }
 
+    // Callback from verification done in the external browser, where Turnstile always renders.
+    private fun submitMornyeGrant(callbackUrl: String) {
+        val engine = (application as LunaApplication).container.mornyeEngine
+        val state = engine.pendingVerification.value?.expectedState.orEmpty()
+        val grant = matchingVerificationGrant(callbackUrl, state)
+        if (grant.isEmpty()) {
+            Toast.makeText(this, "Luna: verification expired. Retry the download.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        engine.submitVerificationGrant(state, grant)
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        )
+    }
+
     private fun dispatchCapturedUrl(url: String, directToast: String) {
-        if (FlavorCapabilities.supportsSocialCapture &&
-            UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT
+        if (UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT
         ) {
             val openPickerIntent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
