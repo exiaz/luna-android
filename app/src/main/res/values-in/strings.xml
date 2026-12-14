@@ -2,6 +2,7 @@
 <resources>
     <string name="nav_downloads">Unduhan</string>
     <string name="nav_browser">Peramban</string>
+    <string name="nav_music">Musik</string>
     <string name="nav_library">Koleksi</string>
     <string name="nav_settings">Setelan</string>
     <string name="status_downloading">Mengunduh</string>
@@ -11,6 +12,7 @@
     <string name="status_failed">Gagal</string>
     <string name="filter_all">Semua</string>
     <string name="filter_active">Aktif</string>
+    <string name="filter_music">Musik</string>
     <string name="filter_done">Selesai</string>
     <string name="downloads_subtitle">Pengelola unduhan</string>
     <string name="downloads_title">Unduhan\nhari ini</string>
@@ -115,4 +117,24 @@
     <plurals name="notif_downloads_paused">
         <item quantity="other">%1$d unduhan dijeda</item>
     </plurals>
+    <string name="sticker_title">Stiker WhatsApp</string>
+    <string name="sticker_preview">Pratinjau stiker</string>
+    <string name="sticker_no_image">Belum ada gambar. Pilih gambar.</string>
+    <string name="sticker_pick_image">Pilih gambar lain</string>
+    <string name="sticker_start">Mulai: %1$s</string>
+    <string name="sticker_length">Durasi suara: %1$s</string>
+    <string name="sticker_sound">Tambah suara</string>
+    <string name="sticker_sound_unsupported">Stiker suara butuh Android 10 atau lebih baru.</string>
+    <string name="sticker_sound_note">Suara diputar di WhatsApp 2.26.48.10 atau lebih baru. Versi lama menambahkan stiker tanpa suara.</string>
+    <string name="sticker_pack_count">Pack Luna: %1$d / %2$d stiker</string>
+    <string name="sticker_need_three">WhatsApp butuh minimal 3 stiker dalam satu pack.</string>
+    <string name="sticker_add_to_pack">Tambah ke pack</string>
+    <string name="sticker_working">Memproses…</string>
+    <string name="sticker_add_to_whatsapp">Tambah ke WhatsApp</string>
+    <string name="sticker_clear_pack">Kosongkan pack</string>
+    <string name="sticker_saved">Stiker ditambahkan ke pack.</string>
+    <string name="sticker_failed">Gagal membuat stiker</string>
+    <string name="sticker_added_to_whatsapp">Pack ditambahkan ke WhatsApp.</string>
+    <string name="sticker_whatsapp_rejected">WhatsApp menolak pack</string>
+    <string name="sticker_no_whatsapp">WhatsApp belum terpasang.</string>
 </resources>

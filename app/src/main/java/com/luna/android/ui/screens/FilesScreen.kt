@@ -71,6 +71,7 @@ import com.luna.android.ui.components.LocalMediaThumbnail
 import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaEmptyState
 import com.luna.android.ui.components.SelectionActionBar
+import com.luna.android.ui.components.StickerMakerDialog
 import com.luna.android.ui.components.ViewModeToggle
 import com.luna.android.ui.model.DownloadItem
 import com.luna.android.ui.model.LunaUiState
@@ -83,6 +84,8 @@ import com.luna.android.ui.theme.LunaTypography
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private val STICKER_SOURCES = setOf(MediaCategory.PHOTO, MediaCategory.VIDEO, MediaCategory.AUDIO)
 
 enum class LibrarySort(val label: String) {
     NEWEST("Newest"),
@@ -116,6 +119,8 @@ fun FilesScreen(
     val selectedMap = remember { mutableStateMapOf<String, Boolean>() }
     var actionItem by remember { mutableStateOf<DownloadItem?>(null) }
     var showClearSheet by remember { mutableStateOf(false) }
+    var stickerItem by remember { mutableStateOf<DownloadItem?>(null) }
+    stickerItem?.let { StickerMakerDialog(item = it, onDismiss = { stickerItem = null }) }
 
     BackHandler(enabled = selectMode) {
         selectMode = false
@@ -584,6 +589,19 @@ fun FilesScreen(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) {
                                 Text(stringResource(R.string.action_redownload), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (item.id !in missingIds && item.category in STICKER_SOURCES) {
+                            OutlinedButton(
+                                onClick = {
+                                    actionItem = null
+                                    stickerItem = item
+                                },
+                                shape = LunaShapes.Control,
+                                border = BorderStroke(1.dp, colors.line),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.sticker_title), color = colors.text)
                             }
                         }
                         Row(

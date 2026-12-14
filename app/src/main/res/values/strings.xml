@@ -119,4 +119,24 @@
         <item quantity="one">%1$d paused download</item>
         <item quantity="other">%1$d paused downloads</item>
     </plurals>
+    <string name="sticker_title">WhatsApp sticker</string>
+    <string name="sticker_preview">Sticker preview</string>
+    <string name="sticker_no_image">No image yet. Pick one.</string>
+    <string name="sticker_pick_image">Pick another image</string>
+    <string name="sticker_start">Start: %1$s</string>
+    <string name="sticker_length">Sound length: %1$s</string>
+    <string name="sticker_sound">Add sound</string>
+    <string name="sticker_sound_unsupported">Sticker sounds need Android 10 or newer.</string>
+    <string name="sticker_sound_note">Sounds play in WhatsApp 2.26.48.10 or newer. Older versions add the sticker without sound.</string>
+    <string name="sticker_pack_count">Luna pack: %1$d / %2$d stickers</string>
+    <string name="sticker_need_three">WhatsApp needs at least 3 stickers in a pack.</string>
+    <string name="sticker_add_to_pack">Add to pack</string>
+    <string name="sticker_working">Working…</string>
+    <string name="sticker_add_to_whatsapp">Add to WhatsApp</string>
+    <string name="sticker_clear_pack">Clear pack</string>
+    <string name="sticker_saved">Sticker added to the pack.</string>
+    <string name="sticker_failed">Could not make the sticker</string>
+    <string name="sticker_added_to_whatsapp">Pack added to WhatsApp.</string>
+    <string name="sticker_whatsapp_rejected">WhatsApp rejected the pack</string>
+    <string name="sticker_no_whatsapp">WhatsApp is not installed.</string>
 </resources>
