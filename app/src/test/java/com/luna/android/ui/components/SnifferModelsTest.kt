@@ -2,6 +2,7 @@ package com.luna.android.ui.components
 
 import com.luna.android.storage.PhotoDownloadFormat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -66,5 +67,15 @@ class SnifferModelsTest {
         assertTrue(webp.suggestedFileName(PhotoDownloadFormat.PNG).endsWith(".webp"))
         val unknown = DetectedMediaItem(url = "https://cdn.example.com/p/photo")
         assertTrue(unknown.suggestedFileName(PhotoDownloadFormat.PNG).endsWith(".png"))
+    }
+
+    @Test
+    fun googleSignInHostOnlyMatchesAccountsPage() {
+        assertTrue(isGoogleSignInHost("https://accounts.google.com/v3/signin/identifier?x=1"))
+        assertTrue(isGoogleSignInHost("https://Accounts.Google.com/"))
+        assertFalse(isGoogleSignInHost("https://www.google.com/search?q=accounts.google.com"))
+        assertFalse(isGoogleSignInHost("https://accounts.google.com.evil.example/"))
+        assertFalse(isGoogleSignInHost(null))
+        assertFalse(isGoogleSignInHost("not a url"))
     }
 }

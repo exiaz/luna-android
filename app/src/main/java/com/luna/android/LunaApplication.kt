@@ -63,7 +63,13 @@ internal val instagramRedirectGuard = Interceptor { chain ->
 
 data class FinalizedFile(val file: File, val folder: String, val contentUri: String?)
 
+private const val FALLBACK_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
 class AppContainer(private val context: Context) {
+    private val webViewUserAgent: String? by lazy {
+        runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
     private val prefs = context.getSharedPreferences("luna_prefs", Context.MODE_PRIVATE)
     val sessionVault: SessionVault = SessionVault(
         context.getSharedPreferences("luna_vault", Context.MODE_PRIVATE),
@@ -75,12 +81,7 @@ class AppContainer(private val context: Context) {
         .addInterceptor { chain ->
             val request = chain.request()
             val builder = request.newBuilder()
-            if (request.header("User-Agent") == null) {
-                builder.header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-                )
-            }
+            var attachedCookie = false
             val host = request.url.host.lowercase()
             if (request.header("Referer") == null) {
                 when {
@@ -104,7 +105,12 @@ class AppContainer(private val context: Context) {
                 val cookie = cookieFor(request.url.toString(), request.url)
                 if (cookie != null) {
                     builder.header("Cookie", cookie)
+                    attachedCookie = true
                 }
+            }
+            if (request.header("User-Agent") == null) {
+                // Cookies come from the WebView, so send its User-Agent with them to match the session.
+                builder.header("User-Agent", if (attachedCookie) webViewUserAgent ?: FALLBACK_USER_AGENT else FALLBACK_USER_AGENT)
             }
             chain.proceed(builder.build())
         }

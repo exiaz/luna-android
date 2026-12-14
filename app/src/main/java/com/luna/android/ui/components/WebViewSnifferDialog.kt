@@ -271,6 +271,7 @@ fun InAppBrowserScreen(
         val wv = webViewRef
         if (wv != null) {
             pendingLoadUrl = null
+            wv.applyBrowserMode(desktopMode, target)
             wv.loadUrl(target)
         } else {
             pendingLoadUrl = target
@@ -537,7 +538,7 @@ fun InAppBrowserScreen(
                     SnifferIconButton(
                         onClick = {
                             desktopMode = !desktopMode
-                            webViewRef?.applyBrowserMode(desktopMode)
+                            webViewRef?.applyBrowserMode(desktopMode, currentUrl)
                             webViewRef?.reload()
                         },
                     ) {
@@ -715,7 +716,7 @@ fun InAppBrowserScreen(
                             modifier = Modifier.fillMaxSize(),
                             update = { wv ->
                                 webViewRef = wv
-                                wv.applyBrowserMode(desktopMode)
+                                wv.applyBrowserMode(desktopMode, pendingLoadUrl ?: currentUrl)
                                 pendingLoadUrl?.let { url ->
                                     pendingLoadUrl = null
                                     wv.loadUrl(url)
@@ -753,7 +754,7 @@ fun InAppBrowserScreen(
                                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                                         settings.safeBrowsingEnabled = true
                                     }
-                                    applyBrowserMode(desktopMode)
+                                    applyBrowserMode(desktopMode, initialUrl)
 
                                     val bridge = LunaSnifferBridge(
                                         onMediaBatch = { batch -> post { mergeDetectedItems(batch) } },
@@ -783,6 +784,13 @@ fun InAppBrowserScreen(
                                             val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
                                             if (scheme == "http" || scheme == "https") {
                                                 val target = uri.toString()
+                                                // A new User-Agent applies only to the next load, so restart a top-level GET with it.
+                                                if (request.isForMainFrame && request.method.equals("GET", ignoreCase = true) &&
+                                                    view != null && view.applyBrowserMode(desktopMode, target)
+                                                ) {
+                                                    view.loadUrl(target)
+                                                    return true
+                                                }
                                                 trustedHost.set(hostOf(target))
                                                 currentUrl = target
                                                 urlInput = target
@@ -1305,17 +1313,24 @@ fun InAppBrowserScreen(
 private const val DESKTOP_UA =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-private fun WebView.applyBrowserMode(desktopMode: Boolean) {
+private fun WebView.applyBrowserMode(desktopMode: Boolean, url: String?): Boolean {
     // Cloudflare rejects a User-Agent that disagrees with the WebView's Sec-CH-UA client hints,
-    // so mobile mode keeps the WebView's own UA (null restores it) and only desktop mode overrides it.
-    if (desktopMode) {
-        if (settings.userAgentString != DESKTOP_UA) settings.userAgentString = DESKTOP_UA
-    } else if (settings.userAgentString == DESKTOP_UA) {
-        settings.userAgentString = null
+    // so the WebView's own UA is the default. Google sign-in blocks embedded WebViews ("; wv"),
+    // so only its pages get the UA without that token. Returns true when the UA changed.
+    val target = when {
+        desktopMode -> DESKTOP_UA
+        isGoogleSignInHost(url) -> WebSettings.getDefaultUserAgent(context).replace("; wv", "")
+        else -> null
     }
+    val changed = settings.userAgentString != (target ?: WebSettings.getDefaultUserAgent(context))
+    if (changed) settings.userAgentString = target // null restores the WebView default
     settings.useWideViewPort = desktopMode
     settings.loadWithOverviewMode = desktopMode
+    return changed
 }
+
+internal fun isGoogleSignInHost(url: String?): Boolean =
+    runCatching { java.net.URI(url).host }.getOrNull()?.lowercase(Locale.ROOT) == "accounts.google.com"
 
 private fun SharedPreferences.readBrowserBookmarks(): Map<String, String> {
     val entries = runCatching { JSONObject(getString("bookmarks", "{}").orEmpty()) }.getOrNull()
