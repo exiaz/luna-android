@@ -160,7 +160,7 @@ class StickerTest {
         assertEquals(6, readLe(animated, 34, 4).toInt())
         assertEquals(0, readLe(animated, 42, 2).toInt())
 
-        // Chunk 3 & 4: two ANMF chunks with exact durations and dispose+no-blend flags (0x03)
+        // Chunk 3 & 4: two ANMF chunks with exact durations and no-dispose + no-blend flags (0x02)
         var pos = 44
         val durations = mutableListOf<Int>()
         while (pos + 8 <= animated.size) {
@@ -170,7 +170,7 @@ class StickerTest {
             assertEquals(511, readLe(animated, pos + 14, 3).toInt())
             assertEquals(511, readLe(animated, pos + 17, 3).toInt())
             durations += readLe(animated, pos + 20, 3).toInt()
-            assertEquals(0x03, animated[pos + 23].toInt() and 0xFF)
+            assertEquals(0x02, animated[pos + 23].toInt() and 0xFF)
             pos += 8 + size + (size and 1)
         }
         assertEquals(listOf(100, 125), durations)
@@ -220,10 +220,85 @@ class StickerTest {
         assertEquals(StickerAnimated.MIN_DURATION_MS, StickerAnimated.clampDurationMs(100L))
         assertEquals(9_900L, StickerAnimated.MAX_DURATION_MS)
         assertEquals(StickerAnimated.MAX_DURATION_MS, StickerAnimated.clampDurationMs(30_000L))
-        assertEquals(15, StickerAnimated.targetFpsFor(3_000L))
-        assertEquals(12, StickerAnimated.targetFpsFor(6_000L))
-        assertEquals(10, StickerAnimated.targetFpsFor(9_900L))
+        assertEquals(20, StickerAnimated.targetFpsFor(3_000L))
+        assertEquals(15, StickerAnimated.targetFpsFor(6_000L))
+        assertEquals(15, StickerAnimated.targetFpsFor(9_900L))
         assertEquals(9_900L, StickerSound.MAX_MS)
+    }
+
+    @Test
+    fun frameStepsAreWholeSourceIntervalsAndStayUnderFrameCap() {
+        // 30 fps source at max length: 15 fps first, 10 fps as the fallback.
+        assertEquals(listOf(66_666L, 99_999L), StickerAnimated.frameStepsUs(9_900L, 30f))
+        // 24 fps source: 15 and 10 fps both map to every 2nd frame (12 fps), so only one tier remains.
+        assertEquals(listOf(83_334L), StickerAnimated.frameStepsUs(9_900L, 24f))
+        // 30 fps source, short clip: 20 fps is not a whole stride, so 15 fps.
+        assertEquals(listOf(66_666L), StickerAnimated.frameStepsUs(3_000L, 30f))
+        // Unknown source rate: plain targets.
+        assertEquals(listOf(66_666L, 100_000L), StickerAnimated.frameStepsUs(9_900L, null))
+        for (fps in listOf(null, 23.976f, 25f, 30f, 60f, 120f)) {
+            StickerAnimated.frameStepsUs(9_900L, fps).forEach { assertTrue(9_900_000L / it <= 150) }
+        }
+    }
+
+    @Test
+    fun frameDurationsKeepRealTimeSpeedWithoutDrift() {
+        // 15 fps picked from a 30 fps source: 66.667 ms steps.
+        val pts = List(148) { it * 66_667L }
+        val d = StickerAnimated.frameDurationsMs(pts)
+        // Truncation would give 66 ms each (1% fast); cumulative rounding keeps real time.
+        assertEquals(((147 * 66_667L + 500) / 1_000L).toInt(), d.take(147).sum())
+        assertTrue(d.all { it == 66 || it == 67 })
+        // Last frame gets the typical step instead of a long tail before the loop restarts.
+        assertTrue(d.last() == 66 || d.last() == 67)
+    }
+
+    @Test
+    fun dirtyRectFindsChangedAreaAlignedToEvenOffsets() {
+        val size = 16
+        val shown = IntArray(size * size) { 0xFF102030.toInt() }
+        assertEquals(null, StickerAnimated.dirtyRect(shown, shown.copyOf(), size, threshold = 8))
+
+        val small = shown.copyOf().also { it[7 * size + 5] = 0xFF162030.toInt() } // red +6: below threshold
+        assertEquals(null, StickerAnimated.dirtyRect(shown, small, size, threshold = 8))
+
+        val changed = shown.copyOf().also { it[7 * size + 5] = 0xFF242030.toInt() } // red +20
+        assertArrayEquals(intArrayOf(4, 6, 2, 2), StickerAnimated.dirtyRect(shown, changed, size, threshold = 8))
+
+        val corner = shown.copyOf().also { it[15 * size + 15] = 0x00000000 }
+        assertArrayEquals(intArrayOf(10, 10, 6, 6), StickerAnimated.dirtyRect(shown, corner, size, threshold = 8, pad = 4))
+    }
+
+    @Test
+    fun animatedWebpWriterPlacesSubFrames() {
+        val frame = syntheticSingleWebp(vp8Payload = byteArrayOf(1, 2, 3, 4), alphaPayload = null)
+        val animated = AnimatedWebpWriter.mux(
+            width = 512,
+            height = 512,
+            frames = listOf(
+                AnimatedWebpWriter.Frame(frame, durationMs = 66),
+                AnimatedWebpWriter.Frame(frame, durationMs = 133, x = 10, y = 4, width = 20, height = 30),
+            ),
+        )
+        val first = 44
+        assertEquals(0, readLe(animated, first + 8, 3).toInt())
+        val firstSize = readLe(animated, first + 4, 4).toInt()
+        val pos = first + 8 + firstSize + (firstSize and 1)
+        assertEquals("ANMF", String(animated, pos, 4, Charsets.US_ASCII))
+        assertEquals(5, readLe(animated, pos + 8, 3).toInt()) // x / 2
+        assertEquals(2, readLe(animated, pos + 11, 3).toInt()) // y / 2
+        assertEquals(19, readLe(animated, pos + 14, 3).toInt())
+        assertEquals(29, readLe(animated, pos + 17, 3).toInt())
+        assertEquals(133, readLe(animated, pos + 20, 3).toInt())
+
+        val odd = runCatching {
+            AnimatedWebpWriter.mux(
+                512,
+                512,
+                listOf(AnimatedWebpWriter.Frame(frame, 66), AnimatedWebpWriter.Frame(frame, 66, x = 3, width = 8, height = 8)),
+            )
+        }
+        assertTrue(odd.isFailure)
     }
 
     @Test

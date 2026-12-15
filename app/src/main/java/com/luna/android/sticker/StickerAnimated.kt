@@ -16,15 +16,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlin.math.roundToInt
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 /**
- * Fast, lag-free video -> WhatsApp Animated WebP encoder:
- * - 1-pass hardware MediaCodec decode (direct YUV_420_888 -> 512x512 ARGB_8888, skipping non-target frames)
- *   with automatic MediaMetadataRetriever fallback for exotic codecs.
- * - Smooth 12–15 fps cadence with real PTS durations (max 6.0 s so playback stays fluid and <= 490 KB).
- * - 4-frame quality prediction + parallel multi-core WebP compression + soft-detail fallback so it never
- *   stutters down to a slideshow and never fails the 500 KB WhatsApp budget.
+ * Video -> WhatsApp Animated WebP encoder:
+ * - 1-pass hardware MediaCodec decode (direct YUV_420_888 -> 512x512 ARGB_8888) with a
+ *   MediaMetadataRetriever fallback for exotic codecs.
+ * - The frame step is a whole multiple of the source frame interval, so every frame shows for the
+ *   same time (no 83/42 ms judder from 24 fps sources).
+ * - Sub-frame (delta) encoding: each frame carries only the rectangle that changed and identical
+ *   frames are merged, so 15 fps fits 500 KB even for 9.9 s clips.
+ * - A lower fps is used only when the higher one cannot fit 500 KB at a decent quality.
  */
 object StickerAnimated {
     const val MIN_DURATION_MS = 500L
@@ -32,6 +35,13 @@ object StickerAnimated {
     const val MAX_BYTES = 500 * 1024
     private const val TARGET_BYTES = 488 * 1024
     private const val CODEC_TIMEOUT_US = 15_000L
+    private const val MAX_FRAMES = 150
+
+    /** Per-channel change (0..255) below which a pixel counts as unchanged; also bounds drift in static areas. */
+    private const val DIFF_THRESHOLD = 8
+
+    /** Extra pixels around a changed area, so softened (blurred) edges are also refreshed. */
+    private const val DIRTY_PAD = 4
 
     enum class Stage {
         EXTRACTING,
@@ -49,11 +59,43 @@ object StickerAnimated {
         val durationMs: Int,
     )
 
-    /** Target FPS chosen to keep playback smooth (10–15 fps) across 0.5–9.9 s within 500 KB. */
-    fun targetFpsFor(durationMs: Long): Int = when {
-        durationMs <= 3_500L -> 15
-        durationMs <= 6_000L -> 12
-        else -> 10
+    /** A frame placed at ([x], [y]) on the canvas, covering only the area that changed. */
+    internal data class DeltaFrame(
+        val source: Bitmap,
+        val x: Int,
+        val y: Int,
+        val w: Int,
+        val h: Int,
+        val durationMs: Int,
+    )
+
+    private class Pass(val softSize: Int, val qualities: IntArray)
+
+    /** FPS candidates, best first. The next one is used only if the previous one cannot fit at a decent quality. */
+    internal fun fpsTiersFor(durationMs: Long): List<Int> =
+        if (durationMs <= 3_500L) listOf(20, 15) else listOf(15, 10)
+
+    /** Nominal fps shown in the UI. */
+    fun targetFpsFor(durationMs: Long): Int = fpsTiersFor(durationMs).first()
+
+    /**
+     * Frame step (µs) for each fps tier. A step is a whole multiple of the source frame interval, so every kept
+     * frame lasts the same time. Steps are distinct and keep the frame count <= [MAX_FRAMES].
+     */
+    internal fun frameStepsUs(durationMs: Long, sourceFps: Float?): List<Long> {
+        val durationUs = durationMs * 1_000L
+        val intervalUs = sourceFps?.takeIf { it in 5f..240f }?.let { (1_000_000f / it).roundToLong() }
+        return fpsTiersFor(durationMs).map { fps ->
+            val desiredUs = 1_000_000L / fps
+            var step = if (intervalUs == null) {
+                desiredUs
+            } else {
+                intervalUs * (desiredUs.toDouble() / intervalUs).roundToLong().coerceAtLeast(1L)
+            }
+            val grow = intervalUs ?: (desiredUs / 10)
+            while (durationUs / step > MAX_FRAMES) step += grow
+            step
+        }.distinct()
     }
 
     /** Computes safe clamped clip duration within [MIN_DURATION_MS]..[MAX_DURATION_MS]. */
@@ -70,54 +112,77 @@ object StickerAnimated {
     ): EncodedAnimatedSticker {
         val safeDuration = clampDurationMs(clipDurationMs)
         val safeStartMs = startMs.coerceAtLeast(0L)
-        val fps = targetFpsFor(safeDuration)
-        val targetCount = ((safeDuration * fps) / 1000L).toInt().coerceIn(4, 100)
-
-        onProgress(0.04f, Stage.EXTRACTING)
-
-        val frames = extractFramesFast(
-            context = context,
-            uri = uri,
-            startMs = safeStartMs,
-            durationMs = safeDuration,
-            targetCount = targetCount,
-            cropSquare = cropSquare,
-            onProgress = { frac -> onProgress(0.04f + frac * 0.56f, Stage.EXTRACTING) },
-        ).ifEmpty {
-            extractFramesFallback(
-                context = context,
-                uri = uri,
-                startMs = safeStartMs,
-                durationMs = safeDuration,
-                targetCount = targetCount,
-                cropSquare = cropSquare,
-                onProgress = { frac -> onProgress(0.04f + frac * 0.56f, Stage.EXTRACTING) },
-            )
+        val steps = frameStepsUs(safeDuration, probeSourceFps(context, uri))
+        var shown = 0f
+        // A retry at a lower fps decodes again; never let the progress bar move back.
+        val report: (Float, Stage) -> Unit = { p, stage ->
+            shown = maxOf(shown, p)
+            onProgress(shown, stage)
         }
+        report(0.04f, Stage.EXTRACTING)
 
-        check(frames.isNotEmpty()) { "Could not read frames from this video" }
-
-        val ensuredFrames = if (frames.size == 1) {
-            val single = frames.first()
-            val halfDuration = (safeDuration / 2L).toInt().coerceIn(80, 1_000)
-            listOf(
-                TimedFrame(single.bitmap, halfDuration),
-                TimedFrame(single.bitmap.copy(Bitmap.Config.ARGB_8888, false).also { it.setHasAlpha(single.bitmap.hasAlpha()) }, halfDuration),
-            )
-        } else {
-            frames
-        }
-
-        try {
-            onProgress(0.62f, Stage.COMPRESSING)
-            val tray = StickerImage.encodeTray(ensuredFrames.first().bitmap)
-            val encoded = encodeWithinBudget(ensuredFrames) { frac ->
-                onProgress(0.62f + frac * 0.34f, Stage.COMPRESSING)
+        var tray: ByteArray? = null
+        for ((tier, stepUs) in steps.withIndex()) {
+            val frames = extractFrames(context, uri, safeStartMs, safeDuration, stepUs, cropSquare) { frac ->
+                report(0.04f + frac * 0.56f, Stage.EXTRACTING)
             }
-            onProgress(0.98f, Stage.FINALIZING)
-            return EncodedAnimatedSticker(webp = encoded, tray = tray)
+            try {
+                report(0.62f, Stage.COMPRESSING)
+                val trayBytes = tray ?: StickerImage.encodeTray(frames.first().bitmap).also { tray = it }
+                val webp = encodeWithinBudget(frames, strict = tier < steps.lastIndex) { frac ->
+                    report(0.62f + frac * 0.34f, Stage.COMPRESSING)
+                }
+                if (webp != null) {
+                    report(0.98f, Stage.FINALIZING)
+                    return EncodedAnimatedSticker(webp = webp, tray = trayBytes)
+                }
+            } finally {
+                frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
+            }
+        }
+        error("Animated sticker exceeds WhatsApp's 500 KB limit")
+    }
+
+    private fun extractFrames(
+        context: Context,
+        uri: Uri,
+        startMs: Long,
+        durationMs: Long,
+        stepUs: Long,
+        cropSquare: Boolean,
+        onProgress: (Float) -> Unit,
+    ): List<TimedFrame> {
+        val targetCount = ((durationMs * 1_000L) / stepUs).toInt().coerceIn(4, MAX_FRAMES)
+        val frames = extractFramesFast(context, uri, startMs, durationMs, stepUs, targetCount, cropSquare, onProgress)
+            .ifEmpty { extractFramesFallback(context, uri, startMs, durationMs, targetCount, cropSquare, onProgress) }
+        check(frames.isNotEmpty()) { "Could not read frames from this video" }
+        if (frames.size > 1) return frames
+        val single = frames.first()
+        val halfDuration = (durationMs / 2L).toInt().coerceIn(80, 1_000)
+        return listOf(
+            TimedFrame(single.bitmap, halfDuration),
+            TimedFrame(single.bitmap.copy(Bitmap.Config.ARGB_8888, false).also { it.setHasAlpha(single.bitmap.hasAlpha()) }, halfDuration),
+        )
+    }
+
+    /** Nominal source frame rate from the container, or null when it is not declared. */
+    private fun probeSourceFps(context: Context, uri: Uri): Float? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, uri, null)
+            (0 until extractor.trackCount).asSequence()
+                .map { extractor.getTrackFormat(it) }
+                .firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+                ?.takeIf { it.containsKey(MediaFormat.KEY_FRAME_RATE) }
+                ?.let { f ->
+                    runCatching { f.getInteger(MediaFormat.KEY_FRAME_RATE).toFloat() }
+                        .recoverCatching { f.getFloat(MediaFormat.KEY_FRAME_RATE) }
+                        .getOrNull()
+                }
+        } catch (_: Exception) {
+            null
         } finally {
-            ensuredFrames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
+            runCatching { extractor.release() }
         }
     }
 
@@ -130,6 +195,7 @@ object StickerAnimated {
         uri: Uri,
         startMs: Long,
         durationMs: Long,
+        stepUs: Long,
         targetCount: Int,
         cropSquare: Boolean,
         onProgress: (Float) -> Unit,
@@ -155,7 +221,9 @@ object StickerAnimated {
 
             val startUs = startMs * 1_000L
             val endUs = startUs + durationMs * 1_000L
-            val stepUs = ((durationMs * 1_000L) / targetCount).coerceAtLeast(33_000L)
+            // Frame targets are anchored on the first kept frame; the tolerance absorbs pts jitter (VFR phone video).
+            val toleranceUs = minOf(stepUs / 4, 8_000L)
+            var anchorUs = -1L
             extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
             var inputDone = false
@@ -188,17 +256,18 @@ object StickerAnimated {
                         spinNoOutput = 0
                         val ptsUs = info.presentationTimeUs
                         val isEos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                        if (info.size > 0 && ptsUs >= startUs && ptsUs >= nextTargetUs && nextSampleIdx < targetCount) {
+                        if (info.size > 0 && ptsUs >= startUs - toleranceUs && ptsUs >= nextTargetUs - toleranceUs && nextSampleIdx < targetCount) {
                             val image = runCatching { decoder.getOutputImage(outIdx) }.getOrNull()
                             if (image != null) {
                                 try {
                                     val bmp = yuvImageToStickerBitmap(image, rotation, cropSquare, scratch)
                                     if (bmp != null) {
                                         captured += bmp to ptsUs
+                                        if (anchorUs < 0) anchorUs = ptsUs
                                         do {
                                             nextSampleIdx++
-                                            nextTargetUs = startUs + nextSampleIdx * stepUs
-                                        } while (nextSampleIdx < targetCount && nextTargetUs <= ptsUs)
+                                            nextTargetUs = anchorUs + nextSampleIdx * stepUs
+                                        } while (nextSampleIdx < targetCount && nextTargetUs - toleranceUs <= ptsUs)
                                         onProgress(nextSampleIdx.toFloat() / targetCount.toFloat())
                                     }
                                 } finally {
@@ -275,18 +344,24 @@ object StickerAnimated {
         durationMs: Long,
     ): List<TimedFrame> {
         if (captured.isEmpty()) return emptyList()
-        val endUs = (startMs + durationMs) * 1_000L
-        val avgStepMs = (durationMs / captured.size.coerceAtLeast(1)).toInt().coerceIn(40, 250)
-        val raw = captured.mapIndexed { idx, (bmp, ptsUs) ->
-            val rawDeltaMs = if (idx < captured.lastIndex) {
-                ((captured[idx + 1].second - ptsUs) / 1_000L).toInt()
-            } else {
-                val tail = ((endUs - ptsUs) / 1_000L).toInt()
-                if (tail in 33..300) tail else avgStepMs
-            }
-            TimedFrame(bmp, rawDeltaMs.coerceIn(33, 500))
-        }
+        val durations = frameDurationsMs(captured.map { it.second })
+        val raw = captured.mapIndexed { idx, (bmp, _) -> TimedFrame(bmp, durations[idx]) }
         return clampTotalDuration(raw, MAX_DURATION_MS.toInt())
+    }
+
+    /**
+     * Real-time frame durations from presentation times. Durations come from rounded cumulative milliseconds,
+     * so 66.67 ms steps become 67/66/67 and the clip neither speeds up nor slows down. The last frame gets
+     * the typical step, so the loop point does not hitch.
+     */
+    internal fun frameDurationsMs(ptsUs: List<Long>): IntArray {
+        if (ptsUs.size < 2) return IntArray(ptsUs.size) { 100 }
+        val ms = ptsUs.map { ((it + 500L) / 1_000L).toInt() }
+        val out = IntArray(ms.size)
+        for (i in 0 until ms.lastIndex) out[i] = (ms[i + 1] - ms[i]).coerceIn(33, 1_000)
+        val sorted = out.copyOf(ms.lastIndex).sorted()
+        out[ms.lastIndex] = sorted[sorted.size / 2]
+        return out
     }
 
     /**
@@ -483,134 +558,178 @@ object StickerAnimated {
     }
 
     /**
-     * Predicts optimal WebP quality from 4 sample frames, compresses all frames in parallel on
-     * multi-core CPU, and preserves smooth full FPS (10–15 fps even at 9.9 s) by softening
-     * high-frequency detail (384 -> 320 -> 512) before ever dropping frames.
+     * Encodes delta frames at the highest quality that fits [TARGET_BYTES]. Smooth motion wins over detail: the
+     * picture is softened step by step at full fps. With [strict] it returns null instead of dropping frames,
+     * so the caller retries at the next lower even fps; otherwise frames are thinned as a last resort.
      */
     private suspend fun encodeWithinBudget(
         frames: List<TimedFrame>,
+        strict: Boolean,
         onProgress: (Float) -> Unit,
-    ): ByteArray {
+    ): ByteArray? {
         @Suppress("DEPRECATION")
         val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-        val fullQualities = intArrayOf(72, 56, 44, 34, 24, 16)
-
-        // Stage 1: Full 512x512 detail at FULL smooth FPS (skip immediately if 4-frame sample predicts > 520 KB).
-        val predictedFull = predictQualityIndexOrSkip(frames, format, fullQualities)
-        if (predictedFull >= 0) {
-            for (qIdx in predictedFull until fullQualities.size) {
-                val muxed = compressAndMuxParallel(frames, format, fullQualities[qIdx])
-                onProgress(0.50f)
-                if (muxed.size <= TARGET_BYTES) return muxed
-            }
-        }
-
-        // Stage 2: Keep FULL smooth FPS (all 60-99 frames), soften high-frequency detail (384 -> 512).
-        val soft384 = softenFrames(frames, innerSize = 384)
-        try {
-            val softQualities = intArrayOf(32, 22, 14, 9)
-            val predictedSoft = predictQualityIndexOrSkip(soft384, format, softQualities)
-            if (predictedSoft >= 0) {
-                for (qIdx in predictedSoft until softQualities.size) {
-                    val muxed = compressAndMuxParallel(soft384, format, softQualities[qIdx])
-                    onProgress(0.72f)
+        val passes = listOf(
+            Pass(0, intArrayOf(85, 76, 66, 56, 46, 38, 30)),
+            Pass(384, intArrayOf(36, 28, 20, 14)),
+            Pass(320, intArrayOf(24, 16, 10)),
+        )
+        for ((i, pass) in passes.withIndex()) {
+            // Deltas are planned on the pixels that get encoded: blur hides sensor noise, so rectangles shrink.
+            val deltas = planDeltas(frames, pass.softSize)
+            val start = predictQualityIndex(deltas, format, pass, mustTry = !strict && i == passes.lastIndex)
+            if (start >= 0) {
+                for (qIdx in start until pass.qualities.size) {
+                    val muxed = compressAndMuxParallel(deltas, format, pass.qualities[qIdx], pass.softSize)
                     if (muxed.size <= TARGET_BYTES) return muxed
                 }
             }
-
-            // Stage 3: Still FULL smooth FPS for busy 8-9.9 s clips — soften to 320 -> 512 before dropping any frame.
-            val soft320 = softenFrames(frames, innerSize = 320)
-            try {
-                val medQualities = intArrayOf(24, 15, 9)
-                val predictedMed = predictQualityIndexOrSkip(soft320, format, medQualities)
-                val startIdx = if (predictedMed >= 0) predictedMed else medQualities.lastIndex
-                for (qIdx in startIdx until medQualities.size) {
-                    val muxed = compressAndMuxParallel(soft320, format, medQualities[qIdx])
-                    onProgress(0.88f)
-                    if (muxed.size <= TARGET_BYTES) return muxed
-                }
-
-                // Stage 4: Extreme fallback (e.g., 9.9 s full-screen static noise) — gentle 25% -> 50% thinning.
-                var thinned = thinFrames(soft320, dropEveryN = 4)
-                var muxed = compressAndMuxParallel(thinned, format, 12)
-                if (muxed.size <= TARGET_BYTES) return muxed
-
-                thinned = thinFrames(soft320, dropEveryN = 2)
-                muxed = compressAndMuxParallel(thinned, format, 10)
-                if (muxed.size <= MAX_BYTES) return muxed
-
-                val tiny = softenFrames(thinned, innerSize = 256)
-                try {
-                    val finalMuxed = compressAndMuxParallel(tiny, format, 8)
-                    onProgress(1f)
-                    check(finalMuxed.size <= MAX_BYTES) { "Animated sticker exceeds WhatsApp's 500 KB limit" }
-                    return finalMuxed
-                } finally {
-                    tiny.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
-                }
-            } finally {
-                soft320.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
-            }
-        } finally {
-            soft384.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
+            onProgress((i + 1f) / (passes.size + 1f))
         }
+        if (strict) return null
+
+        // Extreme fallback (e.g. 9.9 s of full-screen noise): drop every 2nd frame, then 256 px detail.
+        // Halving keeps the cadence even (dropping every 4th would alternate 1x/2x frame times).
+        val half = thinFrames(frames, dropEveryN = 2)
+        var muxed = compressAndMuxParallel(planDeltas(half, 320), format, 12, 320)
+        if (muxed.size <= MAX_BYTES) return muxed
+        muxed = compressAndMuxParallel(planDeltas(half, 256), format, 8, 256)
+        onProgress(1f)
+        check(muxed.size <= MAX_BYTES) { "Animated sticker exceeds WhatsApp's 500 KB limit" }
+        return muxed
     }
 
-    /** Returns the highest quality index predicted to fit <= TARGET_BYTES, or -1 if even lowest quality is clearly over. */
-    private fun predictQualityIndexOrSkip(
-        frames: List<TimedFrame>,
-        format: Bitmap.CompressFormat,
-        qualities: IntArray,
-    ): Int {
-        val sampleCount = minOf(4, frames.size)
-        val sampleIndices = IntArray(sampleCount) { i ->
-            if (sampleCount == 1) 0 else ((i.toFloat() / (sampleCount - 1)) * (frames.size - 1)).roundToInt()
+    /**
+     * Turns full frames into delta frames: each frame keeps only the rectangle that differs from what the canvas
+     * already shows, and frames with no visible change are merged into the previous one.
+     */
+    private fun planDeltas(frames: List<TimedFrame>, softSize: Int): List<DeltaFrame> {
+        val size = StickerImage.SIZE
+        val shown = IntArray(size * size)
+        val cur = IntArray(size * size)
+        fun readPixels(bitmap: Bitmap, into: IntArray) {
+            val src = if (softSize > 0) soften(bitmap, softSize) else bitmap
+            src.getPixels(into, 0, size, 0, 0, size, size)
+            if (src !== bitmap) src.recycle()
         }
-        val overhead = 64 + frames.size * 32
-        var lowestEstimate = Int.MAX_VALUE
-        for (qIdx in qualities.indices) {
-            val q = qualities[qIdx]
-            var totalSampleBytes = 0
-            for (idx in sampleIndices) {
-                val out = ByteArrayOutputStream(16_384)
-                frames[idx].bitmap.compress(format, q, out)
-                totalSampleBytes += out.size()
+        readPixels(frames[0].bitmap, shown)
+        val out = ArrayList<DeltaFrame>(frames.size)
+        out += DeltaFrame(frames[0].bitmap, 0, 0, size, size, frames[0].durationMs)
+        for (i in 1 until frames.size) {
+            val frame = frames[i]
+            readPixels(frame.bitmap, cur)
+            val r = dirtyRect(shown, cur, size, DIFF_THRESHOLD, DIRTY_PAD)
+            if (r == null) {
+                val prev = out.removeAt(out.lastIndex)
+                out += prev.copy(durationMs = prev.durationMs + frame.durationMs)
+                continue
             }
-            val avgBytes = totalSampleBytes.toFloat() / sampleCount
-            val estimated = (avgBytes * frames.size).toInt() + overhead
-            lowestEstimate = estimated
-            if (estimated <= (TARGET_BYTES * 0.96f).toInt()) return qIdx
+            for (row in r[1] until r[1] + r[3]) {
+                System.arraycopy(cur, row * size + r[0], shown, row * size + r[0], r[2])
+            }
+            out += DeltaFrame(frame.bitmap, r[0], r[1], r[2], r[3], frame.durationMs)
         }
-        return if (lowestEstimate <= (TARGET_BYTES * 1.12f).toInt()) qualities.lastIndex else -1
+        if (out.size > 1) return out
+        // Fully static clip: the muxer needs two frames.
+        val only = out[0]
+        val first = (only.durationMs / 2).coerceAtLeast(8)
+        return listOf(only.copy(durationMs = first), only.copy(durationMs = (only.durationMs - first).coerceAtLeast(8)))
+    }
+
+    /**
+     * Bounding box `[x, y, w, h]` of pixels whose ARGB channels differ by more than [threshold], grown by [pad]
+     * and aligned to even x/y (ANMF offsets are stored halved). Returns null when nothing changed.
+     */
+    internal fun dirtyRect(shown: IntArray, cur: IntArray, size: Int, threshold: Int, pad: Int = 0): IntArray? {
+        var minX = size
+        var maxX = -1
+        var minY = -1
+        var maxY = -1
+        for (y in 0 until size) {
+            val row = y * size
+            for (x in 0 until size) {
+                val a = shown[row + x]
+                val b = cur[row + x]
+                if (a == b) continue
+                if (abs((a ushr 24) - (b ushr 24)) > threshold ||
+                    abs(((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)) > threshold ||
+                    abs(((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)) > threshold ||
+                    abs((a and 0xFF) - (b and 0xFF)) > threshold
+                ) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (minY < 0) minY = y
+                    maxY = y
+                }
+            }
+        }
+        if (maxX < 0) return null
+        val x0 = (minX - pad).coerceAtLeast(0) and 1.inv()
+        val y0 = (minY - pad).coerceAtLeast(0) and 1.inv()
+        val x1 = ((maxX + pad + 2) and 1.inv()).coerceAtMost(size)
+        val y1 = ((maxY + pad + 2) and 1.inv()).coerceAtMost(size)
+        return intArrayOf(x0, y0, x1 - x0, y1 - y0)
+    }
+
+    /** Returns the highest quality index predicted to fit, or -1 when even the lowest is clearly over (unless [mustTry]). */
+    private fun predictQualityIndex(
+        deltas: List<DeltaFrame>,
+        format: Bitmap.CompressFormat,
+        pass: Pass,
+        mustTry: Boolean,
+    ): Int {
+        val n = minOf(6, deltas.size)
+        val samples = IntArray(n) { i -> if (n == 1) 0 else (i * (deltas.size - 1)) / (n - 1) }
+        val sampleArea = samples.sumOf { deltas[it].w.toLong() * deltas[it].h }
+        val totalArea = deltas.sumOf { it.w.toLong() * it.h }
+        val overhead = 64L + deltas.size * 48L
+        var estimate = Long.MAX_VALUE
+        for ((qIdx, q) in pass.qualities.withIndex()) {
+            val sampleBytes = samples.sumOf { compressFrame(deltas[it], format, q, pass.softSize).size.toLong() }
+            estimate = sampleBytes * totalArea / sampleArea + overhead
+            if (estimate <= TARGET_BYTES * 96L / 100L) return qIdx
+        }
+        return if (mustTry || estimate <= TARGET_BYTES * 112L / 100L) pass.qualities.lastIndex else -1
     }
 
     private suspend fun compressAndMuxParallel(
-        frames: List<TimedFrame>,
+        deltas: List<DeltaFrame>,
         format: Bitmap.CompressFormat,
         quality: Int,
+        softSize: Int,
     ): ByteArray = coroutineScope {
-        val workerCount = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
-        val chunkSize = ((frames.size + workerCount - 1) / workerCount).coerceAtLeast(1)
-        val encodedChunks = frames.chunked(chunkSize).map { chunk ->
+        // One task per frame: delta frames differ a lot in cost, so fixed chunks would leave cores idle.
+        val encoded = deltas.map { f ->
             async(Dispatchers.Default) {
-                chunk.map { frame ->
-                    val out = ByteArrayOutputStream(16_384)
-                    frame.bitmap.compress(format, quality, out)
-                    AnimatedWebpWriter.Frame(out.toByteArray(), frame.durationMs)
-                }
+                AnimatedWebpWriter.Frame(compressFrame(f, format, quality, softSize), f.durationMs, f.x, f.y, f.w, f.h)
             }
-        }.awaitAll().flatten()
-        AnimatedWebpWriter.mux(StickerImage.SIZE, StickerImage.SIZE, encodedChunks)
+        }.awaitAll()
+        AnimatedWebpWriter.mux(StickerImage.SIZE, StickerImage.SIZE, encoded)
     }
 
-    private fun softenFrames(frames: List<TimedFrame>, innerSize: Int): List<TimedFrame> =
-        frames.map { frame ->
-            val small = Bitmap.createScaledBitmap(frame.bitmap, innerSize, innerSize, true)
-            val restored = Bitmap.createScaledBitmap(small, StickerImage.SIZE, StickerImage.SIZE, true)
-            restored.setHasAlpha(frame.bitmap.hasAlpha())
-            small.recycle()
-            TimedFrame(restored, frame.durationMs)
+    /** Compresses one delta frame; softening is done on the fly so no extra copy of all frames is kept. */
+    private fun compressFrame(frame: DeltaFrame, format: Bitmap.CompressFormat, quality: Int, softSize: Int): ByteArray {
+        val src = if (softSize > 0) soften(frame.source, softSize) else frame.source
+        val full = frame.w == StickerImage.SIZE && frame.h == StickerImage.SIZE
+        val part = if (full) src else Bitmap.createBitmap(src, frame.x, frame.y, frame.w, frame.h)
+        try {
+            if (part !== src) part.setHasAlpha(src.hasAlpha())
+            val out = ByteArrayOutputStream(if (full) 16_384 else 4_096)
+            part.compress(format, quality, out)
+            return out.toByteArray()
+        } finally {
+            if (part !== src) part.recycle()
+            if (src !== frame.source) src.recycle()
         }
+    }
+
+    private fun soften(bitmap: Bitmap, innerSize: Int): Bitmap {
+        val small = Bitmap.createScaledBitmap(bitmap, innerSize, innerSize, true)
+        val restored = Bitmap.createScaledBitmap(small, StickerImage.SIZE, StickerImage.SIZE, true)
+        restored.setHasAlpha(bitmap.hasAlpha())
+        small.recycle()
+        return restored
+    }
 
     /** Drops every [dropEveryN]-th frame and merges its duration into the previous kept frame to keep speed exact. */
     internal fun thinFrames(frames: List<TimedFrame>, dropEveryN: Int): List<TimedFrame> {
@@ -620,7 +739,7 @@ object StickerAnimated {
             val drop = i > 0 && i % dropEveryN == dropEveryN - 1
             if (drop && result.isNotEmpty()) {
                 val prev = result.removeAt(result.lastIndex)
-                result += prev.copy(durationMs = (prev.durationMs + frames[i].durationMs).coerceAtMost(600))
+                result += prev.copy(durationMs = prev.durationMs + frames[i].durationMs)
             } else {
                 result += frames[i]
             }

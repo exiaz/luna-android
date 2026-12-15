@@ -8,10 +8,20 @@ import java.io.ByteArrayOutputStream
  * ALPH / VP8 / VP8L bitstream chunks into an animated WebP (VP8X + ANIM + ANMF frames).
  */
 object AnimatedWebpWriter {
+    /**
+     * One frame. [x]/[y]/[width]/[height] place a sub-frame on the canvas (x and y must be even);
+     * width/height 0 means the full canvas. Pixels outside a sub-frame keep the previous frame.
+     */
     data class Frame(
         val webpBytes: ByteArray,
         val durationMs: Int,
+        val x: Int = 0,
+        val y: Int = 0,
+        val width: Int = 0,
+        val height: Int = 0,
     )
+
+    private class Placed(val data: ExtractedFrame, val durationMs: Int, val x: Int, val y: Int, val w: Int, val h: Int)
 
     internal data class ExtractedFrame(
         val chunkBytes: ByteArray,
@@ -39,33 +49,38 @@ object AnimatedWebpWriter {
         require(width in 1..16_777_215 && height in 1..16_777_215) { "Invalid canvas dimensions: ${width}x$height" }
         require(frameDurationMs >= 8) { "Frame duration must be at least 8 ms" }
         val extracted = extractFrameChunks(singleFrameWebp)
-        return muxExtracted(width, height, listOf(extracted to frameDurationMs, extracted to frameDurationMs))
+        val placed = Placed(extracted, frameDurationMs, 0, 0, width, height)
+        return muxExtracted(width, height, listOf(placed, placed))
     }
 
     /**
      * Muxes [frames] into an animated WebP of [width]x[height] pixels with infinite looping.
-     * Each frame is rendered at (0, 0) covering the full canvas with dispose-to-background
-     * and no alpha blending over the previous frame.
+     * Each frame overwrites its rectangle (no alpha blending) and is not disposed, so sub-frames
+     * only need to carry the pixels that changed.
      */
     fun mux(width: Int, height: Int, frames: List<Frame>): ByteArray {
         require(width in 1..16_777_215 && height in 1..16_777_215) { "Invalid canvas dimensions: ${width}x$height" }
         require(frames.size >= 2) { "Animated WebP requires at least 2 frames" }
 
-        val extracted = frames.map { frame ->
+        val placed = frames.map { frame ->
             require(frame.durationMs >= 8) { "Frame duration must be at least 8 ms" }
-            extractFrameChunks(frame.webpBytes) to frame.durationMs
+            val w = if (frame.width > 0) frame.width else width
+            val h = if (frame.height > 0) frame.height else height
+            require(frame.x >= 0 && frame.y >= 0 && frame.x % 2 == 0 && frame.y % 2 == 0) { "Frame offset must be even" }
+            require(frame.x + w <= width && frame.y + h <= height) { "Frame exceeds the canvas" }
+            Placed(extractFrameChunks(frame.webpBytes), frame.durationMs, frame.x, frame.y, w, h)
         }
-        return muxExtracted(width, height, extracted)
+        return muxExtracted(width, height, placed)
     }
 
     private fun muxExtracted(
         width: Int,
         height: Int,
-        extracted: List<Pair<ExtractedFrame, Int>>,
+        extracted: List<Placed>,
     ): ByteArray {
-        val anyAlpha = extracted.any { it.first.hasAlpha }
+        val anyAlpha = extracted.any { it.data.hasAlpha }
 
-        val estimatedSize = 64 + extracted.sumOf { 24 + it.first.chunkBytes.size }
+        val estimatedSize = 64 + extracted.sumOf { 24 + it.data.chunkBytes.size }
         val body = ByteArrayOutputStream(estimatedSize)
 
         // 1. VP8X chunk (10-byte payload)
@@ -86,18 +101,18 @@ object AnimatedWebpWriter {
         body.writeLe16(0)
 
         // 3. ANMF chunks
-        for ((frameData, durationMs) in extracted) {
-            val payloadSize = 16 + frameData.chunkBytes.size
+        for (frame in extracted) {
+            val payloadSize = 16 + frame.data.chunkBytes.size
             body.writeAscii("ANMF")
             body.writeLe32(payloadSize)
-            body.writeLe24(0) // frame X / 2
-            body.writeLe24(0) // frame Y / 2
-            body.writeLe24(width - 1)
-            body.writeLe24(height - 1)
-            body.writeLe24(durationMs)
-            // Flags: bit 0 = dispose to background (1), bit 1 = do not blend (1) => 0x03.
-            body.write(0x03)
-            body.write(frameData.chunkBytes)
+            body.writeLe24(frame.x / 2)
+            body.writeLe24(frame.y / 2)
+            body.writeLe24(frame.w - 1)
+            body.writeLe24(frame.h - 1)
+            body.writeLe24(frame.durationMs)
+            // Flags: bit 0 = dispose none (0), bit 1 = do not blend (1) => 0x02.
+            body.write(0x02)
+            body.write(frame.data.chunkBytes)
             if (payloadSize and 1 != 0) body.write(0)
         }
 
