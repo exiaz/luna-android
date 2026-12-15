@@ -55,8 +55,28 @@ fun AppearanceCard(
     LunaCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
         Text(text = stringResource(R.string.section_appearance), style = LunaTypography.CardTitle, color = colors.accent)
         Spacer(Modifier.height(10.dp))
+        AppearanceContent(
+            currentIcon = currentIcon,
+            customLogo = customLogo,
+            needsRestart = needsRestart,
+            onSelectIcon = onSelectIcon,
+            onPickPhoto = onPickPhoto,
+            onRestart = onRestart,
+        )
+    }
+}
 
-        // Live squircle launcher preview
+@Composable
+fun AppearanceContent(
+    currentIcon: AppIcon,
+    customLogo: ImageBitmap?,
+    needsRestart: Boolean,
+    onSelectIcon: (AppIcon) -> Unit,
+    onPickPhoto: () -> Unit,
+    onRestart: () -> Unit,
+) {
+    val colors = LunaTheme.colors
+    // Live squircle launcher preview
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -172,7 +192,6 @@ fun AppearanceCard(
                 PillButton(text = "Apply & reopen", filled = true, onClick = onRestart)
             }
         }
-    }
 }
 
 @Composable
@@ -186,35 +205,49 @@ fun AccountsCard(
     LunaCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
         Text(text = stringResource(R.string.section_accounts), style = LunaTypography.CardTitle, color = colors.accent)
         Spacer(Modifier.height(6.dp))
-        for (platform in SocialPlatform.entries) {
-            val isSignedIn = platform in signedIn
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(text = platform.label, style = LunaTypography.CardTitle, color = colors.text)
-                    Text(
-                        text = if (isSignedIn) "Signed in" else "Not signed in",
-                        style = LunaTypography.Meta.copy(fontSize = 12.sp),
-                        color = colors.muted,
-                    )
-                }
-                if (isSignedIn) {
-                    PillButton(text = "Sign out", filled = false, onClick = { onSignOut(platform) })
-                } else {
-                    PillButton(text = "Sign in", filled = true, onClick = { onSignIn(platform) })
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Optional. Only the session cookie is kept, encrypted on this device. Never your password.",
-            style = LunaTypography.Meta.copy(fontSize = 12.sp),
-            color = colors.muted,
+        AccountsContent(
+            signedIn = signedIn,
+            onSignIn = onSignIn,
+            onSignOut = onSignOut,
         )
     }
+}
+
+@Composable
+fun AccountsContent(
+    signedIn: Set<SocialPlatform>,
+    onSignIn: (SocialPlatform) -> Unit,
+    onSignOut: (SocialPlatform) -> Unit,
+) {
+    val colors = LunaTheme.colors
+    for (platform in SocialPlatform.entries) {
+        val isSignedIn = platform in signedIn
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(text = platform.label, style = LunaTypography.CardTitle, color = colors.text)
+                Text(
+                    text = if (isSignedIn) "Signed in" else "Not signed in",
+                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    color = if (isSignedIn) colors.ok else colors.muted,
+                )
+            }
+            if (isSignedIn) {
+                PillButton(text = "Sign out", filled = false, onClick = { onSignOut(platform) })
+            } else {
+                PillButton(text = "Sign in", filled = true, onClick = { onSignIn(platform) })
+            }
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = "Optional. Only the session cookie is kept, encrypted on this device. Never your password.",
+        style = LunaTypography.Meta.copy(fontSize = 12.sp),
+        color = colors.muted,
+    )
 }
 
 @Composable

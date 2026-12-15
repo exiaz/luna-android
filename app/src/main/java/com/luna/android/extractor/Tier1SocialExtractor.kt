@@ -3,6 +3,7 @@ package com.luna.android.extractor
 import com.luna.android.engine.DownloadSource
 import java.math.BigInteger
 import java.net.URI
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -1070,44 +1071,123 @@ class Tier1SocialExtractor(
         } else {
             url
         }
-        val html = fetchText(resolvedUrl, desktop = true)
-        if (html.isBlank()) return emptyList()
+        val html = fetchText(resolvedUrl, desktop = true, includeCookies = true)
+        if (html.isNotBlank()) {
+            val universal = parseTikTokUniversalHtml(html)
+            if (universal.isNotEmpty()) return universal
 
-        val universal = parseTikTokUniversalHtml(html)
-        if (universal.isNotEmpty()) return universal
+            val results = linkedMapOf<String, ExtractedMedia>()
+            val videoPatterns = listOf(
+                Regex(""""downloadAddr"\s*:\s*"([^"]+)""""),
+                Regex(""""playAddr"\s*:\s*"([^"]+)""""),
+            )
+            for (pattern in videoPatterns) {
+                for (match in pattern.findAll(html)) {
+                    val mediaUrl = unescapeJsonUrl(match.groupValues[1])
+                    if (mediaUrl.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(mediaUrl)) {
+                        results.putIfAbsent(
+                            mediaUrl,
+                            ExtractedMedia(mediaUrl, guessFileName(mediaUrl, isVideo = true, prefix = "tiktok"), isVideo = true),
+                        )
+                        break
+                    }
+                }
+                if (results.isNotEmpty()) break
+            }
+            if (results.isNotEmpty()) return results.values.toList()
+        }
 
-        val results = linkedMapOf<String, ExtractedMedia>()
-        val videoPatterns = listOf(
-            Regex(""""downloadAddr"\s*:\s*"([^"]+)""""),
-            Regex(""""playAddr"\s*:\s*"([^"]+)""""),
-        )
-        for (pattern in videoPatterns) {
-            for (match in pattern.findAll(html)) {
-                val mediaUrl = unescapeJsonUrl(match.groupValues[1])
-                if (mediaUrl.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(mediaUrl)) {
-                    results.putIfAbsent(
-                        mediaUrl,
-                        ExtractedMedia(mediaUrl, guessFileName(mediaUrl, isVideo = true, prefix = "tiktok"), isVideo = true),
+        // TikTok's web HTML frequently serves a 1.4 KB JS challenge without video JSON; fall back to TikWM public API.
+        val viaApi = extractTikTokViaTikwm(resolvedUrl)
+        if (viaApi.isNotEmpty()) return viaApi
+
+        if (html.isNotBlank()) {
+            if (resolvedUrl.contains("/@")) {
+                val avatarMatch = Regex(""""avatarLarger"\s*:\s*"([^"]+)"""").find(html)
+                val avatarUrl = avatarMatch?.groupValues?.get(1)?.let(::unescapeJsonUrl)
+                if (!avatarUrl.isNullOrBlank() && avatarUrl.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(avatarUrl)) {
+                    return listOf(
+                        ExtractedMedia(avatarUrl, guessFileName(avatarUrl, isVideo = false, prefix = "tiktok"), isVideo = false),
                     )
-                    break
                 }
             }
-            if (results.isNotEmpty()) break
+            return parseMetaMedia(html, SocialPlatform.TIKTOK)
         }
+        return emptyList()
+    }
 
-        if (results.isEmpty() && resolvedUrl.contains("/@")) {
-            val avatarMatch = Regex(""""avatarLarger"\s*:\s*"([^"]+)"""").find(html)
-            val avatarUrl = avatarMatch?.groupValues?.get(1)?.let(::unescapeJsonUrl)
-            if (!avatarUrl.isNullOrBlank() && avatarUrl.startsWith("http", ignoreCase = true) && !isStaticJunkAsset(avatarUrl)) {
-                results.putIfAbsent(
-                    avatarUrl,
-                    ExtractedMedia(avatarUrl, guessFileName(avatarUrl, isVideo = false, prefix = "tiktok"), isVideo = false),
-                )
+    private fun extractTikTokViaTikwm(postUrl: String): List<ExtractedMedia> {
+        val encoded = URLEncoder.encode(postUrl, "UTF-8")
+        val json = fetchText(
+            url = "https://www.tikwm.com/api/?url=$encoded&hd=1",
+            desktop = true,
+            extraHeaders = mapOf("Accept" to "application/json"),
+        )
+        if (json.isBlank()) return emptyList()
+        return parseTikTokTikwmJson(json)
+    }
+
+    internal fun parseTikTokTikwmJson(rawJson: String): List<ExtractedMedia> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        if (root.optInt("code", -1) != 0) return emptyList()
+        val data = root.optJSONObject("data") ?: return emptyList()
+
+        fun normalizeTikwmUrl(raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            return when {
+                trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                trimmed.startsWith("/") -> "https://www.tikwm.com$trimmed"
+                else -> null
             }
         }
 
-        if (results.isNotEmpty()) return results.values.toList()
-        return parseMetaMedia(html, SocialPlatform.TIKTOK)
+        val author = data.optJSONObject("author")?.optString("unique_id")?.takeIf { it.isNotBlank() }
+        val id = data.optString("id").takeIf { it.isNotBlank() }
+        val prefix = listOfNotNull("tiktok", author, id).joinToString("_")
+
+        // Photo slideshow posts return an images array.
+        val images = data.optJSONArray("images")
+        if (images != null && images.length() > 0) {
+            val out = linkedMapOf<String, ExtractedMedia>()
+            for (i in 0 until images.length()) {
+                val imgUrl = normalizeTikwmUrl(images.optString(i)) ?: continue
+                if (isStaticJunkAsset(imgUrl)) continue
+                val baseName = guessFileName(imgUrl, isVideo = false, prefix = "${prefix}_${i + 1}")
+                out.putIfAbsent(
+                    imgUrl,
+                    ExtractedMedia(
+                        url = imgUrl,
+                        fileName = baseName,
+                        isVideo = false,
+                        thumbnailUrl = imgUrl,
+                        author = author,
+                    ),
+                )
+            }
+            if (out.isNotEmpty()) return out.values.toList()
+        }
+
+        val videoUrl = listOf("hdplay", "play", "wmplay")
+            .asSequence()
+            .mapNotNull { normalizeTikwmUrl(data.optString(it)) }
+            .firstOrNull { !isStaticJunkAsset(it) }
+            ?: return emptyList()
+        val coverUrl = listOf("origin_cover", "cover")
+            .asSequence()
+            .mapNotNull { normalizeTikwmUrl(data.optString(it)) }
+            .firstOrNull()
+        val rawName = guessFileName(videoUrl, isVideo = true, prefix = prefix)
+        val mp4Name = if (rawName.endsWith(".mp4", ignoreCase = true)) rawName else "${rawName.substringBeforeLast('.')}.mp4"
+        return listOf(
+            ExtractedMedia(
+                url = videoUrl,
+                fileName = mp4Name,
+                isVideo = true,
+                thumbnailUrl = coverUrl,
+                author = author,
+            ),
+        )
     }
 
     internal fun parseTikTokUniversalHtml(html: String): List<ExtractedMedia> {

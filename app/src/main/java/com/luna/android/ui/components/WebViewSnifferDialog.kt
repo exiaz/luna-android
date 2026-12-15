@@ -717,8 +717,14 @@ fun InAppBrowserScreen(
                             modifier = Modifier.fillMaxSize(),
                             update = { wv ->
                                 webViewRef = wv
-                                // An idle, empty WebView could paint black over the toolbar on first open.
-                                wv.visibility = if (showHomePage) View.INVISIBLE else View.VISIBLE
+                                // Keep WebView out of rendering and accessibility tree when hidden or on another tab.
+                                val showWebView = isActiveTab && !showHomePage
+                                wv.visibility = if (showWebView) View.VISIBLE else View.GONE
+                                wv.importantForAccessibility = if (showWebView) {
+                                    View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                                } else {
+                                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                }
                                 wv.applyBrowserMode(desktopMode, pendingLoadUrl ?: currentUrl)
                                 pendingLoadUrl?.let { url ->
                                     pendingLoadUrl = null

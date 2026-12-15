@@ -38,7 +38,6 @@ import java.util.Locale
  * Advanced engine (yt-dlp) settings. When the device cannot run the engine,
  * the card shows a short "not available" note instead.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EngineCard(
     supported: Boolean,
@@ -58,15 +57,47 @@ fun EngineCard(
     LunaCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
         Text(text = stringResource(R.string.section_download_engine), style = LunaTypography.CardTitle, color = colors.accent)
         Spacer(Modifier.height(10.dp))
-        if (!supported) {
-            Text(text = "Unavailable in this build", style = LunaTypography.CardTitle, color = colors.text)
-            Text(
-                text = "Advanced yt-dlp engine is not included in this build.",
-                style = LunaTypography.Meta,
-                color = colors.muted,
-            )
-            return@LunaCard
-        }
+        EngineContent(
+            supported = supported,
+            enabled = enabled,
+            version = version,
+            updateStatus = updateStatus,
+            updating = updating,
+            onToggle = onToggle,
+            onUpdate = onUpdate,
+            selectedQuality = selectedQuality,
+            allowPlaylist = allowPlaylist,
+            onSelectQuality = onSelectQuality,
+            onToggleAllowPlaylist = onToggleAllowPlaylist,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EngineContent(
+    supported: Boolean,
+    enabled: Boolean,
+    version: String?,
+    updateStatus: String?,
+    updating: Boolean,
+    onToggle: () -> Unit,
+    onUpdate: () -> Unit,
+    selectedQuality: AdvancedQuality = AdvancedQuality.BEST,
+    allowPlaylist: Boolean = false,
+    onSelectQuality: (AdvancedQuality) -> Unit = {},
+    onToggleAllowPlaylist: () -> Unit = {},
+) {
+    val colors = LunaTheme.colors
+    if (!supported) {
+        Text(text = "Unavailable in this build", style = LunaTypography.CardTitle, color = colors.text)
+        Text(
+            text = "Advanced yt-dlp engine is not included in this build.",
+            style = LunaTypography.Meta,
+            color = colors.muted,
+        )
+        return
+    }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -182,5 +213,4 @@ fun EngineCard(
                 )
             }
         }
-    }
 }

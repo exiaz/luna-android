@@ -1,5 +1,6 @@
 package com.luna.android.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -29,6 +30,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -69,6 +72,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -505,6 +509,7 @@ fun AddUrlDialog(
     onDismiss: () -> Unit,
     onAddUrl: (String) -> Unit,
 ) {
+    BackHandler(onBack = onDismiss)
     val colors = LunaTheme.colors
     val clipboard = LocalClipboardManager.current
     var urlText by remember {
@@ -580,7 +585,7 @@ fun AddUrlDialog(
                     }
                 }
                 Text(
-                    text = "Paste a direct file URL or social post link (Instagram, Threads, TikTok, X).",
+                    text = "Paste a direct file URL or social link (YouTube, Instagram, TikTok, X, Threads, Facebook, Pinterest).",
                     style = LunaTypography.Body,
                     color = colors.muted,
                 )
@@ -589,6 +594,15 @@ fun AddUrlDialog(
                     onValueChange = { urlText = it },
                     placeholder = { Text("https://...", color = colors.faint) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (urlText.isNotBlank()) {
+                                onAddUrl(urlText)
+                                onDismiss()
+                            }
+                        },
+                    ),
                     shape = LunaShapes.Tile,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.accent,

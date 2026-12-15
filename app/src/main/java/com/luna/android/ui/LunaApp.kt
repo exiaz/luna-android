@@ -109,6 +109,7 @@ import com.luna.android.ui.components.MornyeVerificationDialog
 import com.luna.android.ui.screens.DownloadsScreen
 import com.luna.android.ui.screens.FilesScreen
 import com.luna.android.ui.screens.MusicScreen
+import com.luna.android.ui.screens.MusicSearchState
 import com.luna.android.ui.screens.SettingsScreen
 import com.luna.android.ui.theme.LunaTheme
 import java.net.URI
@@ -134,8 +135,14 @@ fun LunaApp(
         hasNotificationPermission = granted || checkNotificationPermission(context)
     }
     var liveFilter by rememberSaveable { mutableStateOf(QueueFilter.ALL) }
+    val musicSearchState = remember { MusicSearchState() }
     var clipboardPromptUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var lastPromptedClipboardUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var stickerStudioActive by rememberSaveable { mutableStateOf(false) }
+    var selectionModeActive by rememberSaveable { mutableStateOf(false) }
+    var pendingStickerImport by rememberSaveable { mutableStateOf(false) }
+    var stickerImportBaselineIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingStickerImportedItem by remember { mutableStateOf<DownloadItem?>(null) }
 
     val liveNotificationEnabled = if (appContainer == null) true else {
         val enabled by appContainer.liveNotificationEnabled.collectAsStateWithLifecycle()
@@ -503,9 +510,29 @@ fun LunaApp(
         deleteLibraryItems(completed, deleteFromStorage)
     }
 
-    fun startUrlDownload(rawInput: String) {
+    LaunchedEffect(selectedTab) {
+        selectionModeActive = false
+    }
+
+    LaunchedEffect(uiState.completedItems, pendingStickerImport) {
+        if (!pendingStickerImport) return@LaunchedEffect
+        val newlyCompleted = uiState.completedItems.firstOrNull { item ->
+            item.id !in stickerImportBaselineIds &&
+                (item.category == MediaCategory.VIDEO || item.category == MediaCategory.PHOTO || item.category == MediaCategory.AUDIO)
+        }
+        if (newlyCompleted != null) {
+            pendingStickerImportedItem = newlyCompleted
+            pendingStickerImport = false
+        }
+    }
+
+    fun startUrlDownload(rawInput: String, forSticker: Boolean = false) {
         val url = UrlExtractor.extractFirstHttpUrl(rawInput) ?: rawInput.trim()
         if (url.isBlank()) return
+        if (forSticker) {
+            stickerImportBaselineIds = uiState.completedItems.map { it.id }.toSet()
+            pendingStickerImport = true
+        }
         if (appContainer != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -522,40 +549,52 @@ fun LunaApp(
                         runCatching { appContainer.socialExtractor.extract(url) }.getOrDefault(emptyList())
                     }
                     when {
+                        extracted.size == 1 && forSticker -> {
+                            val media = extracted.first()
+                            DownloadForegroundService.enqueue(context, media.url, media.fileName, media.source)
+                        }
                         extracted.isNotEmpty() -> {
                             pendingPickerMedia = extracted
                         }
                         useAdvanced -> {
                             DownloadForegroundService.enqueue(context, url)
-                            selectedTab = LunaTab.DOWNLOADS
+                            if (!forSticker) selectedTab = LunaTab.DOWNLOADS
                             showInfo("Downloading with yt-dlp...")
                         }
                         else -> {
+                            if (forSticker) pendingStickerImport = false
                             showInfo("Couldn't fetch public media. Try the Browser tab.")
                         }
                     }
                 }
             } else if (useAdvanced) {
                 DownloadForegroundService.enqueue(context, url)
-                selectedTab = LunaTab.DOWNLOADS
-            } else if (UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT
-            ) {
+                if (!forSticker) selectedTab = LunaTab.DOWNLOADS
+            } else if (UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT) {
                 scope.launch {
                     val extracted = withFetchingNote {
                         runCatching { appContainer.socialExtractor.extract(url) }.getOrDefault(emptyList())
                     }
-                    if (extracted.isEmpty()) {
-                        showInfo("Couldn't fetch public media. Try the Browser tab.")
-                    } else {
-                        pendingPickerMedia = extracted
+                    when {
+                        extracted.size == 1 && forSticker -> {
+                            val media = extracted.first()
+                            DownloadForegroundService.enqueue(context, media.url, media.fileName, media.source)
+                        }
+                        extracted.isNotEmpty() -> {
+                            pendingPickerMedia = extracted
+                        }
+                        else -> {
+                            if (forSticker) pendingStickerImport = false
+                            showInfo("Couldn't fetch public media. Try the Browser tab.")
+                        }
                     }
                 }
             } else {
                 DownloadForegroundService.enqueue(context, url)
-                selectedTab = LunaTab.DOWNLOADS
+                if (!forSticker) selectedTab = LunaTab.DOWNLOADS
             }
         } else if (stateHolder.addUrl(url)) {
-            selectedTab = LunaTab.DOWNLOADS
+            if (!forSticker) selectedTab = LunaTab.DOWNLOADS
             showInfo("Added to queue")
         }
     }
@@ -713,6 +752,7 @@ fun LunaApp(
                                         onDeleteItems = ::deleteLibraryItems,
                                         onOpenAddUrl = { showAddUrlDialog = true },
                                         onOpenCompletedItem = ::openDownloadedItem,
+                                        onSelectionModeChanged = { active -> selectionModeActive = active },
                                     )
 
                                     LunaTab.MUSIC -> if (appContainer != null) {
@@ -738,6 +778,7 @@ fun LunaApp(
                                             initialMusicQuery = pendingMusicQuery,
                                             onConsumeInitialMusicQuery = { pendingMusicQuery = null },
                                             extensionsRefreshKey = extensionsRefreshKey,
+                                            searchState = musicSearchState,
                                         )
                                     }
 
@@ -750,7 +791,17 @@ fun LunaApp(
                                         onDeleteItems = ::deleteLibraryItems,
                                         onClearHistory = ::clearLibraryHistory,
                                         onOpenAddUrl = { showAddUrlDialog = true },
-                                        onRedownloadItem = { item -> item.sourceUrl?.let(::startUrlDownload) },
+                                        onRedownloadItem = { item -> item.sourceUrl?.let { startUrlDownload(it) } },
+                                        onImportUrlForSticker = { url ->
+                                            clipboardPromptUrl = null
+                                            lastPromptedClipboardUrl = url
+                                            startUrlDownload(url, forSticker = true)
+                                        },
+                                        isImportingStickerLink = pendingStickerImport,
+                                        importedStickerItem = pendingStickerImportedItem,
+                                        onConsumeImportedStickerItem = { pendingStickerImportedItem = null },
+                                        onStickerStudioActiveChanged = { active -> stickerStudioActive = active },
+                                        onSelectionModeChanged = { active -> selectionModeActive = active },
                                     )
 
                                     LunaTab.SETTINGS -> SettingsScreen(
@@ -915,7 +966,9 @@ fun LunaApp(
                             modifier = Modifier.align(Alignment.BottomCenter).zIndex(5f),
                         )
 
-                        clipboardPromptUrl?.let { clipUrl ->
+                        val hideClipboardBanner = selectionModeActive ||
+                            (selectedTab == LunaTab.LIBRARY && stickerStudioActive)
+                        clipboardPromptUrl?.takeIf { !hideClipboardBanner }?.let { clipUrl ->
                             val isMusicLink = appContainer?.mornyeEngine?.isSupported == true &&
                                 UrlExtractor.isSupportedMusicUrl(clipUrl)
                             androidx.compose.material3.Surface(
@@ -1115,20 +1168,25 @@ fun LunaApp(
                 else appContainer.setPhotoFormat(format)
             },
             onDismiss = { showAddUrlDialog = false },
-            onAddUrl = ::startUrlDownload,
+            onAddUrl = { url -> startUrlDownload(url) },
         )
     }
 
     if (pendingPickerMedia.isNotEmpty()) {
         PostMediaPickerDialog(
             items = pendingPickerMedia,
-            onDismiss = { pendingPickerMedia = emptyList() },
+            onDismiss = {
+                pendingPickerMedia = emptyList()
+                pendingStickerImport = false
+            },
             onConfirm = { chosen ->
                 chosen.forEach { media ->
                     DownloadForegroundService.enqueue(context, media.url, media.fileName, media.source)
                 }
                 pendingPickerMedia = emptyList()
-                selectedTab = LunaTab.DOWNLOADS
+                if (!pendingStickerImport) {
+                    selectedTab = LunaTab.DOWNLOADS
+                }
             },
         )
     }

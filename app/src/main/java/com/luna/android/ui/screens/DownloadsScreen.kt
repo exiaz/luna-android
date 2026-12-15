@@ -12,10 +12,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -111,6 +113,7 @@ fun DownloadsScreen(
     onPauseAll: () -> Unit = {},
     onResumeAll: () -> Unit = {},
     onRetryAllFailed: () -> Unit = {},
+    onSelectionModeChanged: (Boolean) -> Unit = {},
 ) {
     val detailItem = selectedDetailId?.let { id -> uiState.items.firstOrNull { it.id == id } }
     if (detailItem != null) {
@@ -135,6 +138,12 @@ fun DownloadsScreen(
     var selectMode by rememberSaveable { mutableStateOf(false) }
     val selectedMap = remember { mutableStateMapOf<String, Boolean>() }
     val haptics = LocalHapticFeedback.current
+    androidx.compose.runtime.LaunchedEffect(selectMode) {
+        onSelectionModeChanged(selectMode)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onSelectionModeChanged(false) }
+    }
     BackHandler(enabled = selectMode) {
         selectMode = false
         selectedMap.clear()
@@ -232,14 +241,16 @@ fun DownloadsScreen(
                 if (!selectMode && (canPauseAll || uiState.pausedCount > 0 || uiState.failedCount > 0)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (canPauseAll) {
-                            TextButton(onClick = onPauseAll) { Text(stringResource(R.string.action_pause_all), color = colors.accent) }
+                            QueueActionPill(label = stringResource(R.string.action_pause_all), onClick = onPauseAll)
                         } else if (uiState.pausedCount > 0) {
-                            TextButton(onClick = onResumeAll) { Text(stringResource(R.string.action_resume_all), color = colors.accent) }
+                            QueueActionPill(label = stringResource(R.string.action_resume_all), onClick = onResumeAll)
                         }
                         if (uiState.failedCount > 0) {
-                            TextButton(onClick = onRetryAllFailed) {
-                                Text(stringResource(R.string.action_retry_failed, uiState.failedCount), color = colors.accent)
-                            }
+                            QueueActionPill(
+                                label = stringResource(R.string.action_retry_failed, uiState.failedCount),
+                                onClick = onRetryAllFailed,
+                                isAccent = true,
+                            )
                         }
                     }
                 }
@@ -503,7 +514,13 @@ private fun DownloadGridCard(
                     } else {
                         LunaTypography.Meta.copy(fontSize = 12.sp)
                     },
-                    color = if (isActive) colors.text else colors.muted,
+                    color = when {
+                        isActive -> colors.text
+                        item.status == DownloadStatus.FAILED -> colors.err
+                        item.status == DownloadStatus.COMPLETED -> colors.ok
+                        item.status == DownloadStatus.PAUSED -> colors.warn
+                        else -> colors.muted
+                    },
                 )
                 if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.PAUSED) {
                     Spacer(Modifier.height(2.dp))
@@ -733,16 +750,27 @@ private fun TransferDetailView(
             onSelect = { periodTab = it },
         )
 
+        val isFailed = item.status == DownloadStatus.FAILED
+        val heroGradient = when {
+            isFailed -> listOf(Color(0xFF561D2B), Color(0xFF31131B))
+            isDone -> listOf(Color(0xFF173D2B), Color(0xFF10281D))
+            else -> listOf(colors.cobaltStart, colors.cobaltEnd)
+        }
+        val heroBorder = when {
+            isFailed -> colors.err.copy(alpha = 0.45f)
+            isDone -> colors.ok.copy(alpha = 0.4f)
+            else -> Color(0x38FFFFFF)
+        }
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = LunaShapes.Card,
             color = Color.Transparent,
-            border = BorderStroke(1.dp, Color(0x38FFFFFF)),
+            border = BorderStroke(1.dp, heroBorder),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.linearGradient(listOf(colors.cobaltStart, colors.cobaltEnd)))
+                    .background(Brush.linearGradient(heroGradient))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -756,16 +784,21 @@ private fun TransferDetailView(
                     style = LunaTypography.CardTitle.copy(fontSize = 18.sp, lineHeight = 23.sp),
                     color = colors.text,
                 )
-                WaveformBars(active = isActive)
+                if (!isFailed && !isDone) {
+                    WaveformBars(active = isActive)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "$pct%",
-                        style = LunaTypography.CardTitle.copy(fontSize = 16.sp),
-                        color = colors.text,
-                    )
+                    if (!isFailed) {
+                        Text(
+                            text = "$pct%",
+                            style = LunaTypography.CardTitle.copy(fontSize = 16.sp),
+                            color = colors.text,
+                        )
+                    }
                     val meta = if (periodTab == 0) {
                         if (isActive) "${formatSpeedMb(item.speedBytesPerSec)} MB/s · ${item.etaLabel}" else item.etaLabel
                     } else {
@@ -774,17 +807,17 @@ private fun TransferDetailView(
                     Text(
                         text = meta,
                         style = LunaTypography.Meta.copy(fontSize = 12.sp),
-                        color = Color(0xFFEEF2FF),
+                        color = if (isFailed) colors.err else Color(0xFFEEF2FF),
                     )
                 }
             }
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LunaCard(modifier = Modifier.weight(1f), contentPadding = PaddingValues(14.dp)) {
+            LunaCard(modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(14.dp)) {
                 Text("Format & size", style = LunaTypography.Meta.copy(fontSize = 12.sp), color = colors.muted)
                 Spacer(Modifier.height(6.dp))
                 Text(extLabel, style = LunaTypography.HeroSpeed.copy(fontSize = 22.sp), color = colors.text)
@@ -795,7 +828,7 @@ private fun TransferDetailView(
                     color = colors.muted,
                 )
             }
-            LunaCard(modifier = Modifier.weight(1f), contentPadding = PaddingValues(14.dp)) {
+            LunaCard(modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(14.dp)) {
                 Text(
                     text = if (periodTab == 0) "Status" else "Queue",
                     style = LunaTypography.Meta.copy(fontSize = 12.sp),
@@ -809,7 +842,12 @@ private fun TransferDetailView(
                         "$totalItems files"
                     },
                     style = LunaTypography.CardTitle.copy(fontSize = 18.sp),
-                    color = colors.text,
+                    color = when {
+                        periodTab != 0 -> colors.text
+                        isFailed -> colors.err
+                        isDone -> colors.ok
+                        else -> colors.text
+                    },
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(item.savedFolder, style = LunaTypography.Meta.copy(fontSize = 12.sp), color = colors.muted)
@@ -848,6 +886,31 @@ private fun TransferDetailView(
                 Text("Remove", color = colors.text)
             }
         }
+    }
+}
+
+@Composable
+private fun QueueActionPill(
+    label: String,
+    onClick: () -> Unit,
+    isAccent: Boolean = false,
+) {
+    val colors = LunaTheme.colors
+    Box(
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .clip(LunaShapes.Control)
+            .background(if (isAccent) colors.accentSoft else colors.tile)
+            .border(1.dp, if (isAccent) colors.accent.copy(alpha = 0.5f) else colors.line, LunaShapes.Control)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = LunaTypography.Chip.copy(fontSize = 12.sp),
+            color = if (isAccent) colors.accent else colors.text,
+        )
     }
 }
 

@@ -89,7 +89,7 @@ class AppContainer(private val context: Context) {
                         builder.header("Referer", "https://www.instagram.com/")
                     host.contains("twimg.com") ->
                         builder.header("Referer", "https://x.com/")
-                    host.contains("tiktokcdn.com") ->
+                    host.contains("tiktokcdn") ->
                         builder.header("Referer", "https://www.tiktok.com/")
                 }
             }

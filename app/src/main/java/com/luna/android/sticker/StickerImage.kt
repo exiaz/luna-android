@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.RectF
 import android.media.MediaMetadataRetriever
@@ -11,10 +12,12 @@ import android.net.Uri
 import android.os.Build
 import com.luna.android.appearance.CustomLogo
 import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 
 object StickerImage {
     const val SIZE = 512
     private const val MAX_WEBP_BYTES = 100 * 1024
+    private const val MAX_ANIMATED_STATIC_BYTES = 490 * 1024
     private const val TRAY_SIZE = 96
 
     /** A video frame at [atMs], the embedded cover of an audio file, or the decoded image. */
@@ -25,8 +28,25 @@ object StickerImage {
             else r.getFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
         }
         isAudio -> withRetriever(context, uri) { r -> r.embeddedPicture?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
-        else -> CustomLogo.decodeFromUri(context, uri, maxSide = 1024)
+        else -> decodeGalleryImage(context, uri) ?: CustomLogo.decodeFromUri(context, uri, maxSide = 1024)
     }
+
+    /** Uses ImageDecoder on API 28+ so portrait camera/gallery photos keep their EXIF orientation. */
+    private fun decodeGalleryImage(context: Context, uri: Uri): Bitmap? = runCatching {
+        if (Build.VERSION.SDK_INT < 28) return@runCatching null
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val longest = maxOf(info.size.width, info.size.height)
+            if (longest > 1024) {
+                val scale = 1024.0 / longest
+                decoder.setTargetSize(
+                    (info.size.width * scale).roundToInt().coerceAtLeast(1),
+                    (info.size.height * scale).roundToInt().coerceAtLeast(1),
+                )
+            }
+        }
+    }.getOrNull()
 
     fun durationMs(context: Context, uri: Uri): Long =
         withRetriever(context, uri) { it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() } ?: 0L
@@ -43,15 +63,22 @@ object StickerImage {
         }
     }
 
-    /** Fits [source] inside a transparent square of [size] pixels. */
-    fun fit(source: Bitmap, size: Int = SIZE): Bitmap {
+    /** Fits [source] inside a transparent square of [size] pixels, or center-crops to fill it when [cropSquare] is true. */
+    fun fit(source: Bitmap, size: Int = SIZE, cropSquare: Boolean = false): Bitmap {
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val scale = minOf(size.toFloat() / source.width, size.toFloat() / source.height)
+        val scale = if (cropSquare) {
+            maxOf(size.toFloat() / source.width, size.toFloat() / source.height)
+        } else {
+            minOf(size.toFloat() / source.width, size.toFloat() / source.height)
+        }
         val w = source.width * scale
         val h = source.height * scale
         val left = (size - w) / 2f
         val top = (size - h) / 2f
         Canvas(out).drawBitmap(source, null, RectF(left, top, left + w, top + h), Paint(Paint.FILTER_BITMAP_FLAG))
+        if (cropSquare && !source.hasAlpha()) {
+            out.setHasAlpha(false)
+        }
         return out
     }
 
@@ -70,8 +97,49 @@ object StickerImage {
         }
     }
 
+    /**
+     * Static photo encoded as a 2-frame animated WebP (512x512, <= 490 KB) so static photos
+     * and moving video stickers share a single unified WhatsApp pack.
+     */
+    fun encodeAnimatedStaticWebp(sticker: Bitmap): ByteArray {
+        @Suppress("DEPRECATION")
+        val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+        val qualities = intArrayOf(88, 74, 58, 42, 26, 14)
+        for (quality in qualities) {
+            val single = ByteArrayOutputStream().also { sticker.compress(format, quality, it) }.toByteArray()
+            val wrapped = AnimatedWebpWriter.wrapStaticFrame(single, SIZE, SIZE)
+            if (wrapped.size <= MAX_ANIMATED_STATIC_BYTES) return wrapped
+        }
+        error("Sticker image is too large")
+    }
+
     fun encodeTray(sticker: Bitmap): ByteArray {
         val tray = Bitmap.createScaledBitmap(sticker, TRAY_SIZE, TRAY_SIZE, true)
         return ByteArrayOutputStream().also { tray.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
+
+    /**
+     * If [uri] points to an existing animated WebP sticker already within WhatsApp's 500 KB budget,
+     * returns its raw bytes so users can add existing animated .webp stickers without flattening them.
+     */
+    fun readExistingAnimatedWebp(context: Context, uri: Uri): ByteArray? = runCatching {
+        val mime = context.contentResolver.getType(uri).orEmpty()
+        if (mime.isNotEmpty() && !mime.contains("webp", ignoreCase = true) && mime != "application/octet-stream") {
+            return@runCatching null
+        }
+        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            val buf = ByteArrayOutputStream()
+            val chunk = ByteArray(16_384)
+            var total = 0
+            while (true) {
+                val n = input.read(chunk)
+                if (n <= 0) break
+                total += n
+                if (total > StickerAnimated.MAX_BYTES) return@runCatching null
+                buf.write(chunk, 0, n)
+            }
+            buf.toByteArray()
+        } ?: return@runCatching null
+        if (AnimatedWebpWriter.isAnimatedWebp(bytes)) bytes else null
+    }.getOrNull()
 }

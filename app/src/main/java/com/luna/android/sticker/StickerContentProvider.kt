@@ -13,9 +13,13 @@ import android.os.ParcelFileDescriptor
  * Exported, but readable only by holders of com.whatsapp.sticker.READ (declared in the manifest).
  */
 class StickerContentProvider : ContentProvider() {
-    private val store by lazy { StickerPackStore.of(requireNotNull(context)) }
-
     override fun onCreate(): Boolean = true
+
+    private fun resolveStore(packId: String): StickerPackStore? {
+        val ctx = context ?: return null
+        val known = StickerPackStore.listPackIds(ctx)
+        return if (packId in known) StickerPackStore.ofId(ctx, packId) else null
+    }
 
     override fun query(
         uri: Uri,
@@ -24,12 +28,22 @@ class StickerContentProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
+        val ctx = requireNotNull(context)
         val segments = uri.pathSegments
-        val pack = store.read()
         return when {
-            segments.firstOrNull() == METADATA && (segments.size == 1 || segments.getOrNull(1) == StickerPackStore.IDENTIFIER) ->
-                metadataCursor(pack)
-            segments.size == 2 && segments[0] == STICKERS && segments[1] == StickerPackStore.IDENTIFIER -> {
+            segments.firstOrNull() == METADATA && segments.size == 1 -> {
+                val ids = StickerPackStore.listPackIds(ctx)
+                metadataCursor(ids.map { id -> id to StickerPackStore.ofId(ctx, id).read() })
+            }
+            segments.firstOrNull() == METADATA && segments.size == 2 -> {
+                val id = segments[1]
+                val store = resolveStore(id) ?: throw IllegalArgumentException("Unknown pack: $id")
+                metadataCursor(listOf(id to store.read()))
+            }
+            segments.size == 2 && segments[0] == STICKERS -> {
+                val id = segments[1]
+                val store = resolveStore(id) ?: throw IllegalArgumentException("Unknown pack: $id")
+                val pack = store.read()
                 MatrixCursor(arrayOf("sticker_file_name", "sticker_emoji", "sticker_accessibility_text", "sticker_sound_file_name")).apply {
                     pack.stickers.forEach { addRow(arrayOf(it.image, it.emoji, null, it.sound)) }
                 }
@@ -38,7 +52,7 @@ class StickerContentProvider : ContentProvider() {
         }
     }
 
-    private fun metadataCursor(pack: StickerPackData) = MatrixCursor(
+    private fun metadataCursor(entries: List<Pair<String, StickerPackData>>) = MatrixCursor(
         arrayOf(
             "sticker_pack_identifier", "sticker_pack_name", "sticker_pack_publisher", "sticker_pack_icon",
             "android_play_store_link", "ios_app_download_link", "sticker_pack_publisher_email",
@@ -47,17 +61,20 @@ class StickerContentProvider : ContentProvider() {
             "animated_sticker_pack",
         ),
     ).apply {
-        addRow(
-            arrayOf(
-                StickerPackStore.IDENTIFIER, StickerPackStore.NAME, StickerPackStore.PUBLISHER, StickerPackStore.TRAY_FILE,
-                "", "", "", "", "", "", pack.version.toString(), 0, 0,
-            ),
-        )
+        for ((id, pack) in entries) {
+            addRow(
+                arrayOf(
+                    id, pack.name.ifBlank { StickerPackStore.NAME }, StickerPackStore.PUBLISHER, StickerPackStore.TRAY_FILE,
+                    "", "", "", "", "", "", pack.version.toString(), 0, 1,
+                ),
+            )
+        }
     }
 
     override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? {
         val segments = uri.pathSegments
-        if (segments.size != 3 || segments[0] != STICKERS_ASSET || segments[1] != StickerPackStore.IDENTIFIER) return null
+        if (segments.size != 3 || segments[0] != STICKERS_ASSET) return null
+        val store = resolveStore(segments[1]) ?: return null
         val name = segments[2]
         // Only files listed in the pack are served, which also blocks path traversal.
         if (!store.read().servesFile(name)) return null

@@ -20,12 +20,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -35,7 +38,9 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -43,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +66,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,6 +86,14 @@ import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
 import kotlinx.coroutines.launch
 
+/** Retained across tab switches so checking Downloads doesn't wipe Music search results. */
+class MusicSearchState {
+    var query by mutableStateOf("")
+    var resultTitle by mutableStateOf("")
+    var tracks by mutableStateOf<List<MornyeTrack>>(emptyList())
+    var searchError by mutableStateOf<String?>(null)
+}
+
 @Composable
 fun MusicScreen(
     engine: MornyeEngine,
@@ -93,6 +108,7 @@ fun MusicScreen(
     initialMusicQuery: String? = null,
     onConsumeInitialMusicQuery: () -> Unit = {},
     extensionsRefreshKey: Int = 0,
+    searchState: MusicSearchState = remember { MusicSearchState() },
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
@@ -108,11 +124,7 @@ fun MusicScreen(
     }
     BackHandler(enabled = showExtensions) { showExtensions = false }
 
-    var query by rememberSaveable { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
-    var resultTitle by rememberSaveable { mutableStateOf("") }
-    var tracks by remember { mutableStateOf<List<MornyeTrack>>(emptyList()) }
-    var searchError by rememberSaveable { mutableStateOf<String?>(null) }
     val focusManager = LocalFocusManager.current
 
     var installedExtensions by remember { mutableStateOf<List<MornyeExtension>>(emptyList()) }
@@ -148,12 +160,12 @@ fun MusicScreen(
         if (q.isEmpty() || searching) return
         focusManager.clearFocus()
         searching = true
-        searchError = null
+        searchState.searchError = null
         scope.launch {
             val res = engine.find(q)
-            tracks = res.tracks
-            resultTitle = res.title
-            searchError = res.error?.let { err ->
+            searchState.tracks = res.tracks
+            searchState.resultTitle = res.title
+            searchState.searchError = res.error?.let { err ->
                 if (err.startsWith("no extension found", ignoreCase = true)) {
                     "No installed extension supports this link. Install one from Extensions."
                 } else {
@@ -168,7 +180,7 @@ fun MusicScreen(
         val q = initialMusicQuery?.trim().orEmpty()
         if (q.isNotEmpty() && engine.isSupported) {
             showExtensions = false
-            query = q
+            searchState.query = q
             onConsumeInitialMusicQuery()
             runFind(q)
         }
@@ -239,12 +251,39 @@ fun MusicScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
+                            value = searchState.query,
+                            onValueChange = { searchState.query = it },
                             placeholder = {
                                 Text("Search tracks or paste link...", color = colors.faint, fontSize = 13.sp)
                             },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { runFind(searchState.query) }),
+                            trailingIcon = if (searchState.query.isNotEmpty()) {
+                                {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .clickable(role = Role.Button) {
+                                                searchState.query = ""
+                                                searchState.tracks = emptyList()
+                                                searchState.resultTitle = ""
+                                                searchState.searchError = null
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Clear",
+                                            tint = colors.muted,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent,
@@ -263,7 +302,7 @@ fun MusicScreen(
                                 .clickable(role = Role.Button) {
                                     val pasted = clipboard.getText()?.text?.trim().orEmpty()
                                     if (pasted.isNotEmpty()) {
-                                        query = pasted
+                                        searchState.query = pasted
                                         runFind(pasted)
                                     }
                                 },
@@ -280,9 +319,9 @@ fun MusicScreen(
                             modifier = Modifier
                                 .height(36.dp)
                                 .clip(LunaShapes.Chip)
-                                .background(colors.accent)
-                                .clickable(enabled = !searching && query.isNotBlank(), role = Role.Button) {
-                                    runFind(query)
+                                .background(if (searchState.query.isNotBlank()) colors.accent else colors.tile)
+                                .clickable(enabled = !searching && searchState.query.isNotBlank(), role = Role.Button) {
+                                    runFind(searchState.query)
                                 }
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center,
@@ -294,7 +333,11 @@ fun MusicScreen(
                                     color = colors.onAccent,
                                 )
                             } else {
-                                Text("Go", style = LunaTypography.Chip, color = colors.onAccent)
+                                Text(
+                                    "Go",
+                                    style = LunaTypography.Chip,
+                                    color = if (searchState.query.isNotBlank()) colors.onAccent else colors.faint,
+                                )
                             }
                         }
                     }
@@ -314,8 +357,10 @@ fun MusicScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                val extLabel = if (installedExtensions.size == 1) "Extension" else "Extensions"
+                                val providerLabel = if (enabledDownloadCount == 1) "Download Provider" else "Download Providers"
                                 Text(
-                                    text = "${installedExtensions.size} Extensions · $enabledDownloadCount Download Provider",
+                                    text = "${installedExtensions.size} $extLabel · $enabledDownloadCount $providerLabel",
                                     style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
                                     color = colors.text,
                                     maxLines = 1,
@@ -364,6 +409,31 @@ fun MusicScreen(
                             ) {
                                 Text("Install Extension", fontWeight = FontWeight.Bold)
                             }
+                        }
+                    }
+                }
+
+                val tracks = searchState.tracks
+                val resultTitle = searchState.resultTitle
+                val searchError = searchState.searchError
+
+                if (installedExtensions.isNotEmpty() && tracks.isEmpty() && !searching && searchError == null) {
+                    item {
+                        LunaCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(18.dp),
+                        ) {
+                            Text(
+                                text = "Lossless music search",
+                                style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
+                                color = colors.text,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Search by track, artist, or album — or paste a Spotify, Apple Music, Tidal, or Qobuz link to download in FLAC or Hi-Res.",
+                                style = LunaTypography.Body,
+                                color = colors.muted,
+                            )
                         }
                     }
                 }
@@ -506,6 +576,7 @@ private fun TrackResultCard(
                     NetworkThumbnail(
                         url = track.coverUrl,
                         isVideo = false,
+                        fallbackIcon = LunaIcons.MusicNote,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -581,6 +652,7 @@ private fun TrackResultCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MornyeDownloadOptionsSheet(
     title: String,
@@ -605,135 +677,139 @@ private fun MornyeDownloadOptionsSheet(
         Triple("HIGH", "High", "320 kbps"),
     )
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xA607090C))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
-        contentAlignment = Alignment.BottomCenter,
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        modifier = Modifier.statusBarsPadding(),
+        containerColor = colors.panel,
+        scrimColor = Color(0xA607090C),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 4.dp)
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x44FFFFFF)),
+            )
+        },
     ) {
-        Surface(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-            color = colors.panel,
-            border = BorderStroke(1.dp, colors.line),
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = title.ifBlank { "Download Options" },
+                        style = LunaTypography.CardTitle.copy(fontSize = 17.sp),
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(destinationLabel, style = LunaTypography.Meta, color = colors.muted)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(colors.tile)
+                        .clickable(role = Role.Button, onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title.ifBlank { "Download Options" },
-                            style = LunaTypography.CardTitle.copy(fontSize = 16.sp),
-                            color = colors.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(destinationLabel, style = LunaTypography.Meta, color = colors.muted)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(colors.tile)
-                            .clickable(role = Role.Button, onClick = onDismiss),
-                        contentAlignment = Alignment.Center,
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.text, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            Text("PROVIDER", style = LunaTypography.Chip, color = colors.faint)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val autoSelected = selectedProviderId.isEmpty()
+                ProviderChip("Auto (Download Priority)", autoSelected) { selectedProviderId = "" }
+                installedProviders.forEach { ext ->
+                    ProviderChip(ext.label, selectedProviderId == ext.id) { selectedProviderId = ext.id }
+                }
+            }
+
+            Text("AUDIO QUALITY", style = LunaTypography.Chip, color = colors.faint)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                qualityPresets.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.text, modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                Text("PROVIDER", style = LunaTypography.Chip, color = colors.faint)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val autoSelected = selectedProviderId.isEmpty()
-                    ProviderChip("Auto (Download Priority)", autoSelected) { selectedProviderId = "" }
-                    installedProviders.forEach { ext ->
-                        ProviderChip(ext.label, selectedProviderId == ext.id) { selectedProviderId = ext.id }
-                    }
-                }
-
-                Text("AUDIO QUALITY", style = LunaTypography.Chip, color = colors.faint)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    qualityPresets.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            pair.forEach { (id, label, desc) ->
-                                val selected = selectedQuality == id
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(LunaShapes.Inner)
-                                        .background(if (selected) colors.accentSoft else colors.card)
-                                        .border(1.dp, if (selected) colors.accent else colors.rule, LunaShapes.Inner)
-                                        .clickable(role = Role.RadioButton) { selectedQuality = id }
-                                        .padding(10.dp),
-                                ) {
-                                    Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.text)
-                                    Text(desc, fontSize = 11.sp, color = colors.muted)
-                                }
+                        pair.forEach { (id, label, desc) ->
+                            val selected = selectedQuality == id
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(LunaShapes.Inner)
+                                    .background(if (selected) colors.accentSoft else colors.card)
+                                    .border(1.dp, if (selected) colors.accent else colors.rule, LunaShapes.Inner)
+                                    .clickable(role = Role.RadioButton) { selectedQuality = id }
+                                    .padding(10.dp),
+                            ) {
+                                Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.text)
+                                Text(desc, fontSize = 11.sp, color = colors.muted)
                             }
                         }
                     }
                 }
+            }
 
-                Text("OPTIONS", style = LunaTypography.Chip, color = colors.faint)
+            Text("OPTIONS", style = LunaTypography.Chip, color = colors.faint)
+            LunaCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = LunaShapes.Tile,
+                backgroundColor = colors.card,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            ) {
                 OptionSwitchRow("Quality Fallback", "Step down if unavailable", qualityFallback) { qualityFallback = it }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rule))
                 OptionSwitchRow("Fallback Extensions", "Try backup providers", providerFallback) { providerFallback = it }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rule))
                 OptionSwitchRow("Embed Metadata", "Tags & cover art", embedMetadata) { embedMetadata = it }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rule))
                 OptionSwitchRow("Embed Lyrics", "Synced .lrc", embedLyrics) { embedLyrics = it }
+            }
 
-                Button(
-                    onClick = {
-                        preferences.setDefaultQuality(selectedQuality)
-                        preferences.setQualityFallback(qualityFallback)
-                        preferences.setProviderFallback(providerFallback)
-                        preferences.setEmbedMetadata(embedMetadata)
-                        preferences.setEmbedLyrics(embedLyrics)
-                        onConfirm(
-                            MornyeDownloadOptions(
-                                providerId = selectedProviderId,
-                                quality = selectedQuality,
-                                qualityFallback = qualityFallback,
-                                providerFallback = providerFallback,
-                                embedMetadata = embedMetadata,
-                                embedLyrics = embedLyrics,
-                            ),
-                        )
-                    },
-                    shape = LunaShapes.Control,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.accent,
-                        contentColor = colors.onAccent,
-                    ),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text("Start Download", fontWeight = FontWeight.Bold)
-                }
+            Button(
+                onClick = {
+                    preferences.setDefaultQuality(selectedQuality)
+                    preferences.setQualityFallback(qualityFallback)
+                    preferences.setProviderFallback(providerFallback)
+                    preferences.setEmbedMetadata(embedMetadata)
+                    preferences.setEmbedLyrics(embedLyrics)
+                    onConfirm(
+                        MornyeDownloadOptions(
+                            providerId = selectedProviderId,
+                            quality = selectedQuality,
+                            qualityFallback = qualityFallback,
+                            providerFallback = providerFallback,
+                            embedMetadata = embedMetadata,
+                            embedLyrics = embedLyrics,
+                        ),
+                    )
+                },
+                shape = LunaShapes.Control,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = colors.onAccent,
+                ),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text("Start Download", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -765,15 +841,12 @@ private fun OptionSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(LunaShapes.Tile)
-            .background(colors.tile)
-            .border(1.dp, colors.rule, LunaShapes.Tile)
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(title, style = LunaTypography.CardTitle.copy(fontSize = 13.sp), color = colors.text)
             Text(subtitle, style = LunaTypography.Meta, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

@@ -14,8 +14,17 @@ class StickerTest {
 
     @Test
     fun packDataRoundTripsAndOnlyServesListedFiles() {
-        val data = StickerPackData(7, listOf(StickerEntry("s_1.webp", "😀", "s_1.opus"), StickerEntry("s_2.webp", "🔥", null)))
+        val data = StickerPackData(
+            7,
+            listOf(
+                StickerEntry("s_1.webp", "😀", "s_1.opus", isAnimated = true),
+                StickerEntry("s_2.webp", "🔥", null, isAnimated = false),
+            ),
+        )
         assertEquals(data, StickerPackData.decode(data.encode()))
+        // Backward compatibility with legacy 3-column pack.txt lines.
+        val legacy = StickerPackData.decode("v=3\ns_old.webp\t👍\t\n")
+        assertEquals(listOf(StickerEntry("s_old.webp", "👍", null, isAnimated = false)), legacy.stickers)
         assertTrue(data.servesFile("s_1.opus"))
         assertTrue(data.servesFile(StickerPackStore.TRAY_FILE))
         assertFalse(data.servesFile("../pack.txt"))
@@ -41,6 +50,31 @@ class StickerTest {
         assertTrue(cleared.stickers.isEmpty())
         assertTrue(cleared.version > second.version)
         assertFalse(store.file(entry.image).exists())
+    }
+
+    @Test
+    fun storeRemovesSingleStickerAndDeletesFiles() {
+        val store = StickerPackStore(tmp.newFolder("pack_remove"))
+        val sound = tmp.newFile("s.opus").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        val first = store.add(byteArrayOf(1), byteArrayOf(10), "😀", sound)
+        // Ensure distinct timestamp filename for the second sticker.
+        Thread.sleep(2)
+        val second = store.add(byteArrayOf(2), byteArrayOf(20), "🔥", null)
+        val firstEntry = first.stickers.single()
+        val secondEntry = second.stickers.last()
+
+        val afterRemoveFirst = store.remove(firstEntry.image, replacementTray = byteArrayOf(20))
+        assertEquals(1, afterRemoveFirst.stickers.size)
+        assertEquals(secondEntry, afterRemoveFirst.stickers.single())
+        assertTrue(afterRemoveFirst.version > second.version)
+        assertFalse(store.file(firstEntry.image).exists())
+        assertFalse(store.file(requireNotNull(firstEntry.sound)).exists())
+        assertFalse(afterRemoveFirst.servesFile(firstEntry.image))
+        assertArrayEquals(byteArrayOf(20), store.file(StickerPackStore.TRAY_FILE).readBytes())
+
+        val afterRemoveLast = store.remove(secondEntry.image)
+        assertTrue(afterRemoveLast.stickers.isEmpty())
+        assertFalse(store.file(StickerPackStore.TRAY_FILE).exists())
     }
 
     @Test
@@ -94,6 +128,218 @@ class StickerTest {
         assertEquals(listOf(4000.toShort(), (-8000).toShort()), pcm.toList()) // capped at 4x
         val csd = "AOPUSHDR".toByteArray() + ByteArray(8) + "OpusHead".toByteArray() + byteArrayOf(1, 1, 0x38, 0x01) + ByteArray(7)
         assertEquals(312, StickerSound.findPreSkip(csd))
+    }
+
+    @Test
+    fun animatedWebpWriterProducesValidRiffWithVp8xAnimAndAnmf() {
+        val opaqueFrame = syntheticSingleWebp(vp8Payload = byteArrayOf(1, 2, 3, 4, 5), alphaPayload = null)
+        val alphaFrame = syntheticSingleWebp(vp8Payload = byteArrayOf(9, 8, 7), alphaPayload = byteArrayOf(0x00, 0x42, 0x11))
+
+        val animated = AnimatedWebpWriter.mux(
+            width = 512,
+            height = 512,
+            frames = listOf(
+                AnimatedWebpWriter.Frame(opaqueFrame, durationMs = 100),
+                AnimatedWebpWriter.Frame(alphaFrame, durationMs = 125),
+            ),
+        )
+
+        assertEquals("RIFF", String(animated, 0, 4, Charsets.US_ASCII))
+        assertEquals("WEBP", String(animated, 8, 4, Charsets.US_ASCII))
+        assertEquals(animated.size - 8, readLe(animated, 4, 4).toInt())
+
+        // Chunk 1: VP8X (animation 0x02 | alpha 0x10 = 0x12, canvas 511x511)
+        assertEquals("VP8X", String(animated, 12, 4, Charsets.US_ASCII))
+        assertEquals(10, readLe(animated, 16, 4).toInt())
+        assertEquals(0x12, animated[20].toInt() and 0xFF)
+        assertEquals(511, readLe(animated, 24, 3).toInt())
+        assertEquals(511, readLe(animated, 27, 3).toInt())
+
+        // Chunk 2: ANIM (6 bytes: bg=0, loop=0)
+        assertEquals("ANIM", String(animated, 30, 4, Charsets.US_ASCII))
+        assertEquals(6, readLe(animated, 34, 4).toInt())
+        assertEquals(0, readLe(animated, 42, 2).toInt())
+
+        // Chunk 3 & 4: two ANMF chunks with exact durations and dispose+no-blend flags (0x03)
+        var pos = 44
+        val durations = mutableListOf<Int>()
+        while (pos + 8 <= animated.size) {
+            val tag = String(animated, pos, 4, Charsets.US_ASCII)
+            val size = readLe(animated, pos + 4, 4).toInt()
+            assertEquals("ANMF", tag)
+            assertEquals(511, readLe(animated, pos + 14, 3).toInt())
+            assertEquals(511, readLe(animated, pos + 17, 3).toInt())
+            durations += readLe(animated, pos + 20, 3).toInt()
+            assertEquals(0x03, animated[pos + 23].toInt() and 0xFF)
+            pos += 8 + size + (size and 1)
+        }
+        assertEquals(listOf(100, 125), durations)
+        assertEquals(animated.size, pos)
+    }
+
+    @Test
+    fun wrapStaticFrameProducesValidTwoFrameAnimatedWebpAndIsIdempotent() {
+        val staticWebp = syntheticSingleWebp(vp8Payload = byteArrayOf(11, 22, 33, 44), alphaPayload = null)
+        assertFalse(AnimatedWebpWriter.isAnimatedWebp(staticWebp))
+
+        val wrapped = AnimatedWebpWriter.wrapStaticFrame(staticWebp, width = 512, height = 512, frameDurationMs = 500)
+        assertTrue(AnimatedWebpWriter.isAnimatedWebp(wrapped))
+        assertEquals("RIFF", String(wrapped, 0, 4, Charsets.US_ASCII))
+        assertEquals("VP8X", String(wrapped, 12, 4, Charsets.US_ASCII))
+        // Wrapping an already animated WebP returns it unchanged.
+        assertArrayEquals(wrapped, AnimatedWebpWriter.wrapStaticFrame(wrapped))
+    }
+
+    @Test
+    fun migrateLegacyDirsMergesStaticAndAnimatedIntoUnifiedPack() {
+        val legacyStaticDir = tmp.newFolder("legacy_static")
+        val legacyAnimDir = tmp.newFolder("legacy_anim")
+        val unifiedDir = tmp.newFolder("unified_pack")
+
+        val staticWebp = syntheticSingleWebp(vp8Payload = byteArrayOf(1, 2, 3, 4), alphaPayload = null)
+        val animWebp = AnimatedWebpWriter.wrapStaticFrame(staticWebp, frameDurationMs = 100)
+
+        StickerPackStore(legacyStaticDir).add(staticWebp, byteArrayOf(10, 11), "😀", null, isAnimated = false)
+        StickerPackStore(legacyAnimDir).add(animWebp, byteArrayOf(20, 21), "🔥", null, isAnimated = true)
+
+        val unified = StickerPackStore(unifiedDir)
+        val merged = unified.migrateLegacyDirs(listOf(legacyAnimDir to true, legacyStaticDir to false))
+        assertEquals(2, merged.stickers.size)
+        assertTrue(merged.stickers[0].isAnimated)
+        assertFalse(merged.stickers[1].isAnimated)
+        // Both stored WebPs must be valid animated WebPs so WhatsApp accepts them in one pack.
+        merged.stickers.forEach { entry ->
+            assertTrue(AnimatedWebpWriter.isAnimatedWebp(unified.file(entry.image).readBytes()))
+        }
+        assertFalse(legacyStaticDir.exists())
+        assertFalse(legacyAnimDir.exists())
+    }
+
+    @Test
+    fun animatedDurationAndFpsCapsEnforceSmoothLimits() {
+        assertEquals(StickerAnimated.MIN_DURATION_MS, StickerAnimated.clampDurationMs(100L))
+        assertEquals(9_900L, StickerAnimated.MAX_DURATION_MS)
+        assertEquals(StickerAnimated.MAX_DURATION_MS, StickerAnimated.clampDurationMs(30_000L))
+        assertEquals(15, StickerAnimated.targetFpsFor(3_000L))
+        assertEquals(12, StickerAnimated.targetFpsFor(6_000L))
+        assertEquals(10, StickerAnimated.targetFpsFor(9_900L))
+        assertEquals(9_900L, StickerSound.MAX_MS)
+    }
+
+    @Test
+    fun storeSupportsInPlaceEditReplaceReorderAndExportTracking() {
+        val store = StickerPackStore(tmp.newFolder("pack_edit"))
+        val sound1 = tmp.newFile("s1.opus").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val sound2 = tmp.newFile("s2.opus").apply { writeBytes(byteArrayOf(4, 5, 6, 7)) }
+
+        val first = store.add(byteArrayOf(10), byteArrayOf(100), "😀", sound1, isAnimated = true)
+        val second = store.add(byteArrayOf(20), byteArrayOf(101), "🔥", null, isAnimated = false)
+        val firstEntry = first.stickers.single()
+        val secondEntry = second.stickers.last()
+
+        // Mark exported without bumping version.
+        val exported = store.markExported(second.version)
+        assertEquals(second.version, exported.exportedVersion)
+        assertEquals(second.version, exported.version)
+
+        // Update emoji in place -> bumps version above exportedVersion.
+        val emojiUpdated = store.updateEmoji(secondEntry.image, "😭")
+        assertTrue(emojiUpdated.version > emojiUpdated.exportedVersion)
+        assertEquals("😭", emojiUpdated.stickers[1].emoji)
+
+        // Update sound in place -> adds sound then removes it.
+        val soundAdded = store.updateSound(secondEntry.image, sound2)
+        val addedSoundName = requireNotNull(soundAdded.stickers[1].sound)
+        assertArrayEquals(byteArrayOf(4, 5, 6, 7), store.file(addedSoundName).readBytes())
+        val soundRemoved = store.updateSound(secondEntry.image, null)
+        assertEquals(null, soundRemoved.stickers[1].sound)
+        assertFalse(store.file(addedSoundName).exists())
+
+        // Replace sticker in place at index 0 -> updates tray & deletes old image/sound.
+        val replaced = store.replace(
+            imageName = firstEntry.image,
+            webp = byteArrayOf(99, 98),
+            tray = byteArrayOf(120),
+            emoji = "😍",
+            sound = null,
+            isAnimated = false,
+        )
+        assertEquals(2, replaced.stickers.size)
+        assertEquals("😍", replaced.stickers[0].emoji)
+        assertFalse(replaced.stickers[0].isAnimated)
+        assertFalse(store.file(firstEntry.image).exists())
+        assertFalse(store.file(requireNotNull(firstEntry.sound)).exists())
+        assertArrayEquals(byteArrayOf(120), store.file(StickerPackStore.TRAY_FILE).readBytes())
+
+        // Move slot #2 to front -> becomes #1 and updates tray.
+        val reordered = store.moveToFront(secondEntry.image, byteArrayOf(125))
+        assertEquals(secondEntry.image, reordered.stickers[0].image)
+        assertArrayEquals(byteArrayOf(125), store.file(StickerPackStore.TRAY_FILE).readBytes())
+        assertEquals(reordered, StickerPackData.decode(reordered.encode()))
+    }
+
+    @Test
+    fun storeSupportsRenameAndMultiPackCreationAndDeletion() {
+        val root = tmp.newFolder("stickers_root")
+        assertEquals(listOf(StickerPackStore.IDENTIFIER), StickerPackStore.listPackIdsInRoot(root))
+
+        val pack1 = StickerPackStore(java.io.File(root, StickerPackStore.IDENTIFIER))
+        val renamed = pack1.rename("Meme Harian\t\n")
+        assertEquals("Meme Harian", renamed.name)
+        assertTrue(renamed.version > 1)
+        assertEquals(renamed, StickerPackData.decode(renamed.encode()))
+
+        val (id2, pack2) = StickerPackStore.createNewPackInRoot(root)
+        assertEquals("${StickerPackStore.IDENTIFIER}_2", id2)
+        assertEquals("Luna 2", pack2.read().name)
+        assertEquals(listOf(StickerPackStore.IDENTIFIER, id2), StickerPackStore.listPackIdsInRoot(root))
+
+        val (id3, pack3) = StickerPackStore.createNewPackInRoot(root, customName = "Kerja")
+        assertEquals("${StickerPackStore.IDENTIFIER}_3", id3)
+        assertEquals("Kerja", pack3.read().name)
+
+        // Default pack cannot be deleted, secondary pack can.
+        assertEquals(3, StickerPackStore.deletePackInRoot(root, StickerPackStore.IDENTIFIER).size)
+        val afterDelete = StickerPackStore.deletePackInRoot(root, id2)
+        assertEquals(listOf(StickerPackStore.IDENTIFIER, id3), afterDelete)
+        assertFalse(java.io.File(root, id2).exists())
+    }
+
+    @Test
+    fun stickerSupportedUrlExtractsSocialAndDirectMedia() {
+        assertEquals(
+            "https://vt.tiktok.com/ZSGdd1gWu/",
+            com.luna.android.ui.screens.extractStickerSupportedUrl("check this https://vt.tiktok.com/ZSGdd1gWu/ wow"),
+        )
+        assertEquals(
+            "https://cdn.example.com/clip.mp4",
+            com.luna.android.ui.screens.extractStickerSupportedUrl("https://cdn.example.com/clip.mp4"),
+        )
+        assertEquals(
+            null,
+            com.luna.android.ui.screens.extractStickerSupportedUrl("https://example.com/about"),
+        )
+    }
+
+    private fun syntheticSingleWebp(vp8Payload: ByteArray, alphaPayload: ByteArray?): ByteArray {
+        val body = ByteArrayOutputStream()
+        fun writeChunk(tag: String, payload: ByteArray) {
+            body.write(tag.toByteArray(Charsets.US_ASCII))
+            val n = payload.size
+            body.write(byteArrayOf((n and 0xFF).toByte(), ((n ushr 8) and 0xFF).toByte(), ((n ushr 16) and 0xFF).toByte(), ((n ushr 24) and 0xFF).toByte()))
+            body.write(payload)
+            if (n and 1 != 0) body.write(0)
+        }
+        if (alphaPayload != null) writeChunk("ALPH", alphaPayload)
+        writeChunk("VP8 ", vp8Payload)
+        val bodyBytes = body.toByteArray()
+        val out = ByteArrayOutputStream()
+        out.write("RIFF".toByteArray(Charsets.US_ASCII))
+        val total = 4 + bodyBytes.size
+        out.write(byteArrayOf((total and 0xFF).toByte(), ((total ushr 8) and 0xFF).toByte(), ((total ushr 16) and 0xFF).toByte(), ((total ushr 24) and 0xFF).toByte()))
+        out.write("WEBP".toByteArray(Charsets.US_ASCII))
+        out.write(bodyBytes)
+        return out.toByteArray()
     }
 
     private fun granule(page: ByteArray) = readLe(page, 6, 8)

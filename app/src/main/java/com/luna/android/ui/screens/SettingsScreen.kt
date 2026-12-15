@@ -7,12 +7,15 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,24 +26,34 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -52,7 +65,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.ImageBitmap
 import com.luna.android.R
 import com.luna.android.advanced.AdvancedQuality
 import com.luna.android.appearance.AppIcon
@@ -62,14 +74,17 @@ import com.luna.android.mornye.MornyeLinkStatus
 import com.luna.android.mornye.MornyePairingInfo
 import com.luna.android.storage.FolderSettings
 import com.luna.android.storage.MediaKind
-import com.luna.android.storage.SocialPlatform
 import com.luna.android.storage.PhotoDownloadFormat
+import com.luna.android.storage.SocialPlatform
 import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaCard
 import com.luna.android.ui.model.LunaUiState
 import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
+import java.util.Locale
+
+private enum class BadgeTone { NEUTRAL, OK, WARN, ACCENT }
 
 @Composable
 fun SettingsScreen(
@@ -121,8 +136,16 @@ fun SettingsScreen(
     onToggleAllowPlaylist: () -> Unit = {},
 ) {
     val colors = LunaTheme.colors
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val versionLabel = "v${com.luna.android.BuildConfig.VERSION_NAME.substringBefore('-')}"
     var editing by remember { mutableStateOf<MediaKind?>(null) }
+    var expandedSection by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun toggleSection(key: String) {
+        expandedSection = if (expandedSection == key) null else key
+    }
+
     editing?.let { kind ->
         FolderDialog(
             kind = kind,
@@ -135,15 +158,37 @@ fun SettingsScreen(
         )
     }
 
+    val ignoringBatteryOptimizations = remember(context) {
+        runCatching {
+            context.getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(context.packageName) == true
+        }.getOrDefault(true)
+    }
+
+    val appOp = "android:read_clipboard_in_background"
+    val bgClipboardPermGranted = runCatching {
+        val appOps = context.getSystemService(AppOpsManager::class.java)
+        val uid = Process.myUid()
+        @Suppress("DEPRECATION")
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps?.unsafeCheckOpNoThrow(appOp, uid, context.packageName)
+        } else {
+            appOps?.checkOpNoThrow(appOp, uid, context.packageName)
+        }
+        mode == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+    val adbCmd = "adb shell appops set ${context.packageName} READ_CLIPBOARD_IN_BACKGROUND allow"
+    var copiedAdb by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom,
         ) {
@@ -174,62 +219,125 @@ fun SettingsScreen(
             }
         }
 
-        AppearanceCard(
-            currentIcon = currentIcon,
-            customLogo = customLogo,
-            needsRestart = iconNeedsRestart,
-            onSelectIcon = onSelectIcon,
-            onPickPhoto = onPickPhoto,
-            onRestart = onRestart,
-        )
+        // 1. Icon & custom logo
+        SettingsDropdownSection(
+            title = stringResource(R.string.section_appearance),
+            summary = if (customLogo != null) "Custom gallery photo" else "Preset: ${currentIcon.label}",
+            badge = if (iconNeedsRestart) "Restart" else currentIcon.label,
+            badgeTone = if (iconNeedsRestart) BadgeTone.WARN else BadgeTone.NEUTRAL,
+            expanded = expandedSection == "appearance",
+            onToggle = { toggleSection("appearance") },
+        ) {
+            AppearanceContent(
+                currentIcon = currentIcon,
+                customLogo = customLogo,
+                needsRestart = iconNeedsRestart,
+                onSelectIcon = onSelectIcon,
+                onPickPhoto = onPickPhoto,
+                onRestart = onRestart,
+            )
+        }
 
-        AccountsCard(
-            signedIn = signedInPlatforms,
-            onSignIn = onSignIn,
-            onSignOut = onSignOut,
-        )
+        // 2. Accounts
+        val accountsSummary = if (signedInPlatforms.isEmpty()) {
+            "Optional session cookies for private posts"
+        } else {
+            signedInPlatforms.joinToString(", ") { it.label }
+        }
+        SettingsDropdownSection(
+            title = stringResource(R.string.section_accounts),
+            summary = accountsSummary,
+            badge = "${signedInPlatforms.size}/${SocialPlatform.entries.size}",
+            badgeTone = if (signedInPlatforms.isNotEmpty()) BadgeTone.OK else BadgeTone.NEUTRAL,
+            expanded = expandedSection == "accounts",
+            onToggle = { toggleSection("accounts") },
+        ) {
+            AccountsContent(
+                signedIn = signedInPlatforms,
+                onSignIn = onSignIn,
+                onSignOut = onSignOut,
+            )
+        }
 
-        EngineCard(
-            supported = engineSupported,
-            enabled = engineEnabled,
-            version = engineVersion,
-            updateStatus = engineUpdateStatus,
-            updating = engineUpdating,
-            onToggle = onToggleEngine,
-            onUpdate = onUpdateEngine,
-            selectedQuality = selectedQuality,
-            allowPlaylist = allowPlaylist,
-            onSelectQuality = onSelectQuality,
-            onToggleAllowPlaylist = onToggleAllowPlaylist,
-        )
+        // 3. Download engine (yt-dlp)
+        val engineSummary = when {
+            !engineSupported -> "Not available on this device"
+            engineEnabled -> "${selectedQuality.label} · ${selectedQuality.outputFormat.uppercase(Locale.ROOT)}" +
+                (if (allowPlaylist) " · Playlists" else "")
+            else -> "Disabled (standard extractor only)"
+        }
+        SettingsDropdownSection(
+            title = stringResource(R.string.section_download_engine),
+            summary = engineSummary,
+            badge = when {
+                !engineSupported -> "N/A"
+                engineEnabled -> "On"
+                else -> "Off"
+            },
+            badgeTone = if (engineSupported && engineEnabled) BadgeTone.OK else BadgeTone.NEUTRAL,
+            expanded = expandedSection == "ytdlp",
+            onToggle = { toggleSection("ytdlp") },
+        ) {
+            EngineContent(
+                supported = engineSupported,
+                enabled = engineEnabled,
+                version = engineVersion,
+                updateStatus = engineUpdateStatus,
+                updating = engineUpdating,
+                onToggle = onToggleEngine,
+                onUpdate = onUpdateEngine,
+                selectedQuality = selectedQuality,
+                allowPlaylist = allowPlaylist,
+                onSelectQuality = onSelectQuality,
+                onToggleAllowPlaylist = onToggleAllowPlaylist,
+            )
+        }
 
+        // 4. Mornye Music Engine
         if (mornyeSupported) {
-            LunaCard(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(16.dp),
+            val mornyeSummary = buildString {
+                append(
+                    when (mornyeState) {
+                        MornyeEngineState.ACTIVE -> "Sidecar active"
+                        MornyeEngineState.IDLE -> "Idle · 0 MB"
+                        MornyeEngineState.UNAVAILABLE -> "Unavailable"
+                    },
+                )
+                append(" · ")
+                append(if (mornyeLinkStatus.running) "Link :${mornyeLinkStatus.port}" else "Link off")
+            }
+            SettingsDropdownSection(
+                title = "Mornye Engine",
+                summary = mornyeSummary,
+                badge = when (mornyeState) {
+                    MornyeEngineState.ACTIVE -> "Active"
+                    MornyeEngineState.IDLE -> "Idle"
+                    MornyeEngineState.UNAVAILABLE -> "Off"
+                },
+                badgeTone = if (mornyeState == MornyeEngineState.ACTIVE) BadgeTone.OK else BadgeTone.NEUTRAL,
+                expanded = expandedSection == "mornye",
+                onToggle = { toggleSection("mornye") },
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Mornye Engine", style = LunaTypography.CardTitle, color = colors.accent)
-                        Text(
-                            text = when (mornyeState) {
-                                MornyeEngineState.ACTIVE -> "Sidecar active · libluna_mornye.so"
-                                MornyeEngineState.IDLE -> "Idle · 0 MB · LGPL-3.0"
-                                MornyeEngineState.UNAVAILABLE -> "Unavailable"
-                            },
-                            style = LunaTypography.Meta,
-                            color = colors.muted,
-                        )
-                    }
+                    Text(
+                        text = when (mornyeState) {
+                            MornyeEngineState.ACTIVE -> "libluna_mornye.so · Running"
+                            MornyeEngineState.IDLE -> "Idle · 0 MB · LGPL-3.0"
+                            MornyeEngineState.UNAVAILABLE -> "Unavailable"
+                        },
+                        style = LunaTypography.Meta,
+                        color = colors.muted,
+                        modifier = Modifier.weight(1f),
+                    )
                     TextButton(onClick = onOpenMornyeExtensions) {
                         Text("Extensions", color = colors.accent)
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
                 SettingSwitchRow(
                     title = "Mornye Link",
                     subtitle = if (mornyeLinkStatus.running) "Listening on port ${mornyeLinkStatus.port}" else "Pair with Luna Desktop",
@@ -287,20 +395,24 @@ fun SettingsScreen(
             }
         }
 
-        // Engine & Storage Card
-        LunaCard(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(16.dp),
+        // 5. Storage & speed
+        val storageSummary = buildString {
+            append(uiState.photoFormat.label)
+            append(" · ${uiState.maxParallelDownloads} parallel · ${uiState.segmentsPerFile} seg")
+            if (uiState.speedLimitEnabled) append(" · ${uiState.speedLimitMbps} MB/s")
+        }
+        SettingsDropdownSection(
+            title = stringResource(R.string.section_engine_storage),
+            summary = storageSummary,
+            badge = if (folders.platformSubfolders) "Subfolders" else null,
+            badgeTone = BadgeTone.NEUTRAL,
+            expanded = expandedSection == "storage",
+            onToggle = { toggleSection("storage") },
         ) {
-            Text(
-                text = stringResource(R.string.section_engine_storage),
-                style = LunaTypography.CardTitle,
-                color = colors.accent,
-            )
-            Spacer(Modifier.height(10.dp))
             MediaKind.entries.forEach { kind ->
                 FolderRow(kind = kind, path = folders.pathFor(kind), onChange = { editing = kind })
             }
+            Spacer(Modifier.height(4.dp))
             SettingSwitchRow(
                 title = "Platform subfolders",
                 subtitle = "e.g. Movies/Luna/Instagram",
@@ -328,7 +440,7 @@ fun SettingsScreen(
                             .clip(LunaShapes.Chip)
                             .background(if (selected) colors.accent else colors.tile)
                             .then(
-                                if (!selected) Modifier.border(1.dp, colors.line, LunaShapes.Chip) else Modifier
+                                if (!selected) Modifier.border(1.dp, colors.line, LunaShapes.Chip) else Modifier,
                             )
                             .selectable(selected = selected, role = Role.RadioButton) { onSelectPhotoFormat(format) }
                             .padding(horizontal = 12.dp),
@@ -373,34 +485,26 @@ fun SettingsScreen(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(colors.rule),
-            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rule))
             Spacer(Modifier.height(10.dp))
             SettingInfoRow(label = "Video format", value = "MP4")
         }
 
-        // Network & Notifications Card
-        val batteryContext = LocalContext.current
-        val ignoringBatteryOptimizations = remember(batteryContext) {
-            runCatching {
-                batteryContext.getSystemService(PowerManager::class.java)
-                    ?.isIgnoringBatteryOptimizations(batteryContext.packageName) == true
-            }.getOrDefault(true)
-        }
-        LunaCard(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(16.dp),
+        // 6. Battery & notifications
+        val notifNeedsAttention = !hasNotificationPermission || !ignoringBatteryOptimizations
+        val notifSummary = buildList {
+            add(if (liveNotificationEnabled) "Live notif on" else "Live notif off")
+            if (dynamicIslandEnabled) add("Island on")
+            if (uiState.wifiOnly) add("Wi-Fi only")
+        }.joinToString(" · ")
+        SettingsDropdownSection(
+            title = stringResource(R.string.section_battery_notifications),
+            summary = notifSummary,
+            badge = if (notifNeedsAttention) "Check" else "Ready",
+            badgeTone = if (notifNeedsAttention) BadgeTone.WARN else BadgeTone.OK,
+            expanded = expandedSection == "notifications",
+            onToggle = { toggleSection("notifications") },
         ) {
-            Text(
-                text = stringResource(R.string.section_battery_notifications),
-                style = LunaTypography.CardTitle,
-                color = colors.accent,
-            )
-            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -463,12 +567,12 @@ fun SettingsScreen(
                         val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
-                        runCatching { batteryContext.startActivity(intent) }.onFailure {
+                        runCatching { context.startActivity(intent) }.onFailure {
                             val appIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                data = Uri.fromParts("package", batteryContext.packageName, null)
+                                data = Uri.fromParts("package", context.packageName, null)
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                            runCatching { batteryContext.startActivity(appIntent) }
+                            runCatching { context.startActivity(appIntent) }
                         }
                     },
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -504,33 +608,19 @@ fun SettingsScreen(
             }
         }
 
-        // Quick Grab Clipboard Monitor
-        val context = LocalContext.current
-        val clipboard = LocalClipboardManager.current
-        val appOp = "android:read_clipboard_in_background"
-        val permissionGranted = runCatching {
-            val appOps = context.getSystemService(AppOpsManager::class.java)
-            val uid = Process.myUid()
-            @Suppress("DEPRECATION")
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                appOps?.unsafeCheckOpNoThrow(appOp, uid, context.packageName)
-            } else {
-                appOps?.checkOpNoThrow(appOp, uid, context.packageName)
-            }
-            mode == AppOpsManager.MODE_ALLOWED
-        }.getOrDefault(false)
-        val adbCmd = "adb shell appops set ${context.packageName} READ_CLIPBOARD_IN_BACKGROUND allow"
-        var copiedAdb by remember { mutableStateOf(false) }
-        LunaCard(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(16.dp),
+        // 7. Quick grab clipboard monitor
+        SettingsDropdownSection(
+            title = stringResource(R.string.section_quick_grab),
+            summary = if (bgClipboardPermGranted) "Background clipboard ready" else "Silent clipboard requires ADB / Shizuku",
+            badge = when {
+                bgClipboardPermGranted && uiState.backgroundClipboardMonitor -> "Active"
+                bgClipboardPermGranted -> "Ready"
+                else -> "ADB"
+            },
+            badgeTone = if (bgClipboardPermGranted) BadgeTone.OK else BadgeTone.WARN,
+            expanded = expandedSection == "quick_grab",
+            onToggle = { toggleSection("quick_grab") },
         ) {
-            Text(
-                text = stringResource(R.string.section_quick_grab),
-                style = LunaTypography.CardTitle,
-                color = colors.accent,
-            )
-            Spacer(Modifier.height(8.dp))
             SettingSwitchRow(
                 title = stringResource(R.string.label_bg_clipboard),
                 subtitle = stringResource(R.string.subtitle_bg_clipboard_no_adb),
@@ -546,16 +636,16 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .clip(LunaShapes.Chip)
-                        .background(if (permissionGranted) colors.okBg else colors.warnBg)
+                        .background(if (bgClipboardPermGranted) colors.okBg else colors.warnBg)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = if (permissionGranted) "Permission granted" else "Needs ADB / Shizuku",
+                        text = if (bgClipboardPermGranted) "Permission granted" else "Needs ADB / Shizuku",
                         style = LunaTypography.Chip,
-                        color = if (permissionGranted) colors.ok else colors.warn,
+                        color = if (bgClipboardPermGranted) colors.ok else colors.warn,
                     )
                 }
-                if (!permissionGranted) {
+                if (!bgClipboardPermGranted) {
                     Box(
                         modifier = Modifier
                             .heightIn(min = 36.dp)
@@ -577,7 +667,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            if (!permissionGranted) {
+            if (!bgClipboardPermGranted) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = adbCmd,
@@ -586,7 +676,112 @@ fun SettingsScreen(
                 )
             }
         }
+
         Spacer(Modifier.height(LocalOverlayInsets.current.calculateBottomPadding() + 12.dp))
+    }
+}
+
+@Composable
+private fun SettingsDropdownSection(
+    title: String,
+    summary: String,
+    badge: String?,
+    badgeTone: BadgeTone,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = LunaTheme.colors
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "settings_chevron",
+    )
+    LunaCard(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = if (expanded) colors.accent.copy(alpha = 0.45f) else colors.line,
+        contentPadding = PaddingValues(0.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .clickable(role = Role.Button, onClick = onToggle)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
+                    color = if (expanded) colors.accent else colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = summary,
+                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    color = colors.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!badge.isNullOrBlank()) {
+                    val (bg, fg) = when (badgeTone) {
+                        BadgeTone.OK -> colors.okBg to colors.ok
+                        BadgeTone.WARN -> colors.warnBg to colors.warn
+                        BadgeTone.ACCENT -> colors.accentSoft to colors.accent
+                        BadgeTone.NEUTRAL -> colors.tile to colors.muted
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(LunaShapes.Chip)
+                            .background(bg)
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    ) {
+                        Text(text = badge, style = LunaTypography.Chip, color = fg)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(if (expanded) colors.accentSoft else colors.tile),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        tint = if (expanded) colors.accent else colors.muted,
+                        modifier = Modifier.size(18.dp).rotate(chevronRotation),
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(1.dp)
+                        .background(colors.rule),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+                    content = content,
+                )
+            }
+        }
     }
 }
 
@@ -614,7 +809,7 @@ private fun SettingNumberOptions(
                     .background(if (isSelected) colors.accent else colors.tile)
                     .then(if (isSelected) Modifier else Modifier.border(1.dp, colors.line, LunaShapes.Chip))
                     .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(option) })
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 44.dp)
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {

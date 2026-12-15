@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.luna.android.ui.theme.LunaTheme
@@ -38,19 +39,27 @@ internal fun NetworkThumbnail(
     url: String?,
     isVideo: Boolean,
     modifier: Modifier = Modifier,
+    fallbackIcon: ImageVector? = null,
 ) {
     val colors = LunaTheme.colors
-    var bitmap by remember(url) { mutableStateOf(url?.let(SnifferThumbnailCache::get)) }
+    val normalizedUrl = remember(url) {
+        url?.trim()
+            ?.replace("{w}", "300")
+            ?.replace("{h}", "300")
+            ?.replace("{f}", "jpg")
+    }
+    var bitmap by remember(normalizedUrl) { mutableStateOf(normalizedUrl?.let(SnifferThumbnailCache::get)) }
 
-    LaunchedEffect(url) {
-        if (url.isNullOrBlank() || bitmap != null) return@LaunchedEffect
+    LaunchedEffect(normalizedUrl) {
+        if (normalizedUrl.isNullOrBlank() || bitmap != null) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                val conn = (URL(normalizedUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
                     connectTimeout = 6_000
                     readTimeout = 6_000
                     setRequestProperty("User-Agent", CHROME_MOBILE_UA)
-                    runCatching { CookieManager.getInstance().getCookie(url) }
+                    runCatching { CookieManager.getInstance().getCookie(normalizedUrl) }
                         .getOrNull()
                         ?.takeIf { it.isNotBlank() }
                         ?.let { setRequestProperty("Cookie", it) }
@@ -86,7 +95,7 @@ internal fun NetworkThumbnail(
             }.getOrNull()
         }
         if (loaded != null) {
-            SnifferThumbnailCache.put(url, loaded)
+            SnifferThumbnailCache.put(normalizedUrl, loaded)
             bitmap = loaded
         }
     }
@@ -100,12 +109,12 @@ internal fun NetworkThumbnail(
         )
     } else {
         Icon(
-            imageVector = if (isVideo) LunaIcons.Videocam else LunaIcons.Image,
+            imageVector = fallbackIcon ?: if (isVideo) LunaIcons.Videocam else LunaIcons.Image,
             contentDescription = null,
             tint = colors.muted,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(22.dp),
         )
     }
 }
 
-private const val MAX_THUMBNAIL_BYTES = 2L * 1024L * 1024L
+private const val MAX_THUMBNAIL_BYTES = 6L * 1024L * 1024L

@@ -511,6 +511,33 @@ class UrlExtractorAndTier1Test {
         assertEquals(2, ttMedia.size)
         assertEquals("tt_creator", ttMedia[0].author)
         assertEquals("https://p16.tiktokcdn.com/slide1.jpeg", ttMedia[0].url)
+
+        val tikwmVideoJson = """
+            {"code":0,"msg":"success","data":{
+              "id":"7647168976966995221",
+              "author":{"unique_id":"_oyanemsi"},
+              "cover":"https://p19-common-sign.tiktokcdn-us.com/cover.jpeg",
+              "play":"https://v16m.tiktokcdn-us.com/sd.mp4",
+              "hdplay":"https://v16-notes.tiktokcdn-us.com/hd.mp4"
+            }}
+        """.trimIndent()
+        val tikwmVideo = extractor.parseTikTokTikwmJson(tikwmVideoJson).single()
+        assertTrue(tikwmVideo.isVideo)
+        assertEquals("https://v16-notes.tiktokcdn-us.com/hd.mp4", tikwmVideo.url)
+        assertEquals("_oyanemsi", tikwmVideo.author)
+        assertTrue(tikwmVideo.fileName.endsWith(".mp4"))
+
+        val tikwmSlidesJson = """
+            {"code":0,"msg":"success","data":{
+              "id":"7647000000000000001",
+              "author":{"unique_id":"slides_user"},
+              "images":["https://p16.tiktokcdn.com/a.jpeg","https://p16.tiktokcdn.com/b.jpeg"]
+            }}
+        """.trimIndent()
+        val tikwmSlides = extractor.parseTikTokTikwmJson(tikwmSlidesJson)
+        assertEquals(2, tikwmSlides.size)
+        assertFalse(tikwmSlides[0].isVideo)
+        assertEquals("https://p16.tiktokcdn.com/a.jpeg", tikwmSlides[0].url)
     }
 
     @Test

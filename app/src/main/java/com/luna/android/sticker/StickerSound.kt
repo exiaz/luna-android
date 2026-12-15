@@ -15,7 +15,7 @@ import kotlin.math.abs
 
 /** Cuts a clip of a media file into a WhatsApp sticker sound: mono 48 kHz Opus in Ogg, at most 10 s. */
 object StickerSound {
-    const val MAX_MS = 10_000L
+    const val MAX_MS = 9_900L
     private const val RATE = 48_000
     private const val BITRATE = 32_000
     private const val MAX_BYTES = 1_000_000L
