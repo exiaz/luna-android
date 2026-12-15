@@ -2026,12 +2026,11 @@ fun StickerStudioScreen(
                 pack.stickers.size + 1,
             )
             val rows = (0 until slotCount).chunked(4)
-            val gridNeedsScroll = rows.size > 2
 
-            if (pack.stickers.isNotEmpty() && (gridNeedsScroll || !isInWhatsApp)) {
+            if (pack.stickers.isNotEmpty() && !isInWhatsApp) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = stringResource(if (gridNeedsScroll) R.string.sticker_scroll_hint else R.string.sticker_tap_to_edit),
+                    text = stringResource(R.string.sticker_tap_to_edit),
                     style = LunaTypography.Meta.copy(fontSize = 11.sp),
                     color = colors.faint,
                 )
@@ -2039,17 +2038,8 @@ fun StickerStudioScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            val gridScrollState = rememberScrollState()
-            val gridModifier = if (gridNeedsScroll) {
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 264.dp)
-                    .verticalScroll(gridScrollState)
-            } else {
-                Modifier.fillMaxWidth()
-            }
             Column(
-                modifier = gridModifier,
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 rows.forEach { rowIndices ->
@@ -3171,7 +3161,7 @@ private fun StudioPackTile(
             )
         }
         Row(
-            modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             if (entry.isAnimated) {

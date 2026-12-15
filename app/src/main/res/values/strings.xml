@@ -187,7 +187,6 @@
     <string name="sticker_remove_sound">Remove sound</string>
     <string name="sticker_set_pack_icon">Set as pack icon</string>
     <string name="sticker_updated">Sticker updated in Luna pack.</string>
-    <string name="sticker_scroll_hint">Scroll grid · Tap sticker to edit</string>
     <string name="sticker_tap_to_edit">Tap any sticker to edit · + to add more</string>
     <string name="sticker_clear_pack">Clear</string>
     <string name="sticker_clear_confirm">Confirm clear?</string>

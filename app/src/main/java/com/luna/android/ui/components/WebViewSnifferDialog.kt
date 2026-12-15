@@ -1390,7 +1390,7 @@ private fun BrowserQuickDialHome(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Explore & Download",
-                    style = LunaTypography.PageTitle.copy(fontSize = 26.sp),
+                    style = LunaTypography.PageTitle.copy(fontSize = 28.sp),
                     color = colors.text,
                 )
                 Text(

@@ -200,7 +200,7 @@ fun FilesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -232,7 +232,7 @@ fun FilesScreen(
                         if (completed.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 42.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(LunaShapes.Control)
                                     .background(if (selectMode) colors.accent else Color(0x18FFFFFF))
                                     .border(1.dp, if (selectMode) colors.accent else colors.line, LunaShapes.Control)

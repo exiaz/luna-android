@@ -1,5 +1,7 @@
 package com.luna.android.ui.screens
 
+import com.luna.android.R
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -219,8 +221,8 @@ fun MusicScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Music",
-                        style = LunaTypography.PageTitle.copy(fontSize = 24.sp),
+                        text = stringResource(R.string.nav_music),
+                        style = LunaTypography.PageTitle.copy(fontSize = 28.sp),
                         color = colors.text,
                     )
                     SidecarStatusPill(state = engineState)
