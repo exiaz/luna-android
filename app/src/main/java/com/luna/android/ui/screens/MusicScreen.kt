@@ -1,5 +1,6 @@
 package com.luna.android.ui.screens
 
+import androidx.compose.ui.platform.LocalContext
 import com.luna.android.R
 import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
@@ -114,6 +115,7 @@ fun MusicScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
@@ -169,7 +171,7 @@ fun MusicScreen(
             searchState.resultTitle = res.title
             searchState.searchError = res.error?.let { err ->
                 if (err.startsWith("no extension found", ignoreCase = true)) {
-                    "No installed extension supports this link. Install one from Extensions."
+                    context.getString(R.string.music_no_extension)
                 } else {
                     err
                 }
@@ -232,9 +234,9 @@ fun MusicScreen(
             if (!engine.isSupported) {
                 item {
                     LunaCard(modifier = Modifier.fillMaxWidth()) {
-                        Text("Mornye Engine Unavailable", style = LunaTypography.CardTitle, color = colors.text)
+                        Text(stringResource(R.string.music_unavailable_title), style = LunaTypography.CardTitle, color = colors.text)
                         Text(
-                            "The Mornye engine does not support this device (arm64 or x86_64 is required).",
+                            stringResource(R.string.music_unavailable_body),
                             style = LunaTypography.Meta,
                             color = colors.muted,
                         )
@@ -256,7 +258,7 @@ fun MusicScreen(
                             value = searchState.query,
                             onValueChange = { searchState.query = it },
                             placeholder = {
-                                Text("Search tracks or paste link...", color = colors.faint, fontSize = 13.sp)
+                                Text(stringResource(R.string.music_search_hint), color = colors.faint, fontSize = 13.sp)
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -277,7 +279,7 @@ fun MusicScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Clear",
+                                            contentDescription = stringResource(R.string.action_clear),
                                             tint = colors.muted,
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -312,7 +314,7 @@ fun MusicScreen(
                         ) {
                             Icon(
                                 imageVector = LunaIcons.ContentPaste,
-                                contentDescription = "Paste",
+                                contentDescription = stringResource(R.string.action_paste),
                                 tint = colors.text,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -336,7 +338,7 @@ fun MusicScreen(
                                 )
                             } else {
                                 Text(
-                                    "Go",
+                                    stringResource(R.string.action_go),
                                     style = LunaTypography.Chip,
                                     color = if (searchState.query.isNotBlank()) colors.onAccent else colors.faint,
                                 )
@@ -359,8 +361,8 @@ fun MusicScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                val extLabel = if (installedExtensions.size == 1) "Extension" else "Extensions"
-                                val providerLabel = if (enabledDownloadCount == 1) "Download Provider" else "Download Providers"
+                                val extLabel = if (installedExtensions.size == 1) stringResource(R.string.ext_one) else stringResource(R.string.ext_many)
+                                val providerLabel = if (enabledDownloadCount == 1) stringResource(R.string.provider_one) else stringResource(R.string.provider_many)
                                 Text(
                                     text = "${installedExtensions.size} $extLabel · $enabledDownloadCount $providerLabel",
                                     style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
@@ -385,7 +387,7 @@ fun MusicScreen(
                                     .clickable(role = Role.Button) { showExtensions = true }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                             ) {
-                                Text("Extensions", style = LunaTypography.Chip, color = colors.text)
+                                Text(stringResource(R.string.ext_many), style = LunaTypography.Chip, color = colors.text)
                             }
                         }
                     }
@@ -394,9 +396,9 @@ fun MusicScreen(
                 if (installedExtensions.isEmpty() && extensionsLoaded) {
                     item {
                         LunaCard(modifier = Modifier.fillMaxWidth()) {
-                            Text("No extensions installed", style = LunaTypography.CardTitle, color = colors.text)
+                            Text(stringResource(R.string.ext_none), style = LunaTypography.CardTitle, color = colors.text)
                             Text(
-                                "Install .mornye-ext files or open an extension repository.",
+                                stringResource(R.string.ext_none_body),
                                 style = LunaTypography.Meta,
                                 color = colors.muted,
                             )
@@ -409,7 +411,7 @@ fun MusicScreen(
                                     contentColor = colors.onAccent,
                                 ),
                             ) {
-                                Text("Install Extension", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.ext_install), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -426,13 +428,13 @@ fun MusicScreen(
                             contentPadding = PaddingValues(18.dp),
                         ) {
                             Text(
-                                text = "Lossless music search",
+                                text = stringResource(R.string.music_intro_title),
                                 style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
                                 color = colors.text,
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Search by track, artist, or album — or paste a Spotify, Apple Music, Tidal, or Qobuz link to download in FLAC or Hi-Res.",
+                                text = stringResource(R.string.music_intro_body),
                                 style = LunaTypography.Body,
                                 color = colors.muted,
                             )
@@ -458,14 +460,14 @@ fun MusicScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = resultTitle.ifBlank { "Results" },
+                                    text = resultTitle.ifBlank { stringResource(R.string.music_results) },
                                     style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
                                     color = colors.text,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${tracks.size} tracks",
+                                    text = stringResource(R.string.track_count, tracks.size),
                                     style = LunaTypography.Meta,
                                     color = colors.muted,
                                 )
@@ -473,7 +475,7 @@ fun MusicScreen(
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = {
-                                    pendingDownloadTitle = resultTitle.ifBlank { "${tracks.size} tracks" }
+                                    pendingDownloadTitle = resultTitle.ifBlank { context.getString(R.string.track_count, tracks.size) }
                                     pendingDownloadTracks = tracks
                                 },
                                 shape = LunaShapes.Chip,
@@ -483,7 +485,7 @@ fun MusicScreen(
                                     contentColor = colors.onAccent,
                                 ),
                             ) {
-                                Text("Download All", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.action_download_all), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -532,9 +534,9 @@ fun MusicScreen(
 private fun SidecarStatusPill(state: MornyeEngineState) {
     val colors = LunaTheme.colors
     val (label, dotColor) = when (state) {
-        MornyeEngineState.ACTIVE -> "Sidecar Active" to colors.ok
-        MornyeEngineState.IDLE -> "Idle · 0 MB" to colors.faint
-        MornyeEngineState.UNAVAILABLE -> "Unavailable" to colors.err
+        MornyeEngineState.ACTIVE -> stringResource(R.string.music_engine_active) to colors.ok
+        MornyeEngineState.IDLE -> stringResource(R.string.engine_idle) to colors.faint
+        MornyeEngineState.UNAVAILABLE -> stringResource(R.string.state_unavailable) to colors.err
     }
     Row(
         modifier = Modifier
@@ -604,7 +606,7 @@ private fun TrackResultCard(
                         if (isNotEmpty()) append(" · ")
                         append(track.albumName)
                     }
-                }.ifBlank { "Track" }
+                }.ifBlank { stringResource(R.string.track) }
                 Text(
                     text = subtitle,
                     style = LunaTypography.Meta,
@@ -624,7 +626,7 @@ private fun TrackResultCard(
                                     .background(colors.accentSoft)
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
-                                Text(track.source, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.accent)
+                                Text(track.source, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.accent)
                             }
                         }
                         if (track.formattedDuration.isNotEmpty()) {
@@ -645,7 +647,7 @@ private fun TrackResultCard(
                     .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
                 Text(
-                    text = if (isQueued) "Queued" else "Download",
+                    text = if (isQueued) stringResource(R.string.status_queued) else stringResource(R.string.action_download),
                     style = LunaTypography.Chip,
                     color = if (isQueued) colors.ok else colors.onAccent,
                 )
@@ -712,7 +714,7 @@ private fun MornyeDownloadOptionsSheet(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
-                        text = title.ifBlank { "Download Options" },
+                        text = title.ifBlank { stringResource(R.string.download_options) },
                         style = LunaTypography.CardTitle.copy(fontSize = 17.sp),
                         color = colors.text,
                         maxLines = 1,
@@ -728,23 +730,23 @@ private fun MornyeDownloadOptionsSheet(
                         .clickable(role = Role.Button, onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.text, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close), tint = colors.text, modifier = Modifier.size(18.dp))
                 }
             }
 
-            Text("PROVIDER", style = LunaTypography.Chip, color = colors.faint)
+            Text(stringResource(R.string.label_provider), style = LunaTypography.Chip, color = colors.faint)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val autoSelected = selectedProviderId.isEmpty()
-                ProviderChip("Auto (Download Priority)", autoSelected) { selectedProviderId = "" }
+                ProviderChip(stringResource(R.string.provider_auto), autoSelected) { selectedProviderId = "" }
                 installedProviders.forEach { ext ->
                     ProviderChip(ext.label, selectedProviderId == ext.id) { selectedProviderId = ext.id }
                 }
             }
 
-            Text("AUDIO QUALITY", style = LunaTypography.Chip, color = colors.faint)
+            Text(stringResource(R.string.label_audio_quality), style = LunaTypography.Chip, color = colors.faint)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 qualityPresets.chunked(2).forEach { pair ->
                     Row(
@@ -762,28 +764,28 @@ private fun MornyeDownloadOptionsSheet(
                                     .clickable(role = Role.RadioButton) { selectedQuality = id }
                                     .padding(10.dp),
                             ) {
-                                Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.text)
-                                Text(desc, fontSize = 11.sp, color = colors.muted)
+                                Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.text)
+                                Text(desc, fontSize = 13.sp, color = colors.muted)
                             }
                         }
                     }
                 }
             }
 
-            Text("OPTIONS", style = LunaTypography.Chip, color = colors.faint)
+            Text(stringResource(R.string.label_options), style = LunaTypography.Chip, color = colors.faint)
             LunaCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = LunaShapes.Tile,
                 backgroundColor = colors.card,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             ) {
-                OptionSwitchRow("Quality Fallback", "Step down if unavailable", qualityFallback) { qualityFallback = it }
+                OptionSwitchRow(stringResource(R.string.opt_quality_fallback), stringResource(R.string.opt_quality_fallback_sub), qualityFallback) { qualityFallback = it }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rule))
-                OptionSwitchRow("Fallback Extensions", "Try backup providers", providerFallback) { providerFallback = it }
+                OptionSwitchRow(stringResource(R.string.opt_ext_fallback), stringResource(R.string.opt_ext_fallback_sub), providerFallback) { providerFallback = it }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rule))
-                OptionSwitchRow("Embed Metadata", "Tags & cover art", embedMetadata) { embedMetadata = it }
+                OptionSwitchRow(stringResource(R.string.opt_metadata), stringResource(R.string.opt_metadata_sub), embedMetadata) { embedMetadata = it }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rule))
-                OptionSwitchRow("Embed Lyrics", "Synced .lrc", embedLyrics) { embedLyrics = it }
+                OptionSwitchRow(stringResource(R.string.opt_lyrics), stringResource(R.string.opt_lyrics_sub), embedLyrics) { embedLyrics = it }
             }
 
             Button(
@@ -811,7 +813,7 @@ private fun MornyeDownloadOptionsSheet(
                 ),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
-                Text("Start Download", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.start_download), fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -879,6 +881,7 @@ fun ExtensionsScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val overlayInsets = LocalOverlayInsets.current
 
@@ -926,9 +929,9 @@ fun ExtensionsScreen(
                             .clickable(role = Role.Button, onClick = onBack),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.text, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.action_back), tint = colors.text, modifier = Modifier.size(18.dp))
                     }
-                    Text("Extensions", style = LunaTypography.PageTitle.copy(fontSize = 22.sp), color = colors.text)
+                    Text(stringResource(R.string.ext_many), style = LunaTypography.PageTitle.copy(fontSize = 22.sp), color = colors.text)
                 }
                 Box(
                     modifier = Modifier
@@ -936,7 +939,7 @@ fun ExtensionsScreen(
                         .background(colors.accentSoft)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text("0 Bundled", style = LunaTypography.Chip, color = colors.accent)
+                    Text(stringResource(R.string.ext_bundled), style = LunaTypography.Chip, color = colors.accent)
                 }
             }
         }
@@ -957,8 +960,8 @@ fun ExtensionsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Installed Extensions", style = LunaTypography.CardTitle, color = colors.text)
-                        Text("Set download order and fallback", style = LunaTypography.Meta, color = colors.muted)
+                        Text(stringResource(R.string.ext_installed_title), style = LunaTypography.CardTitle, color = colors.text)
+                        Text(stringResource(R.string.ext_order_hint), style = LunaTypography.Meta, color = colors.muted)
                     }
                     OutlinedButton(
                         onClick = onPickExtensionFile,
@@ -968,13 +971,13 @@ fun ExtensionsScreen(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Install", color = colors.text, fontSize = 12.sp)
+                        Text(stringResource(R.string.action_install), color = colors.text, fontSize = 13.sp)
                     }
                 }
 
                 if (sorted.isEmpty()) {
                     Text(
-                        if (busy) "Loading extensions..." else "No extensions installed.",
+                        if (busy) stringResource(R.string.ext_loading) else stringResource(R.string.ext_none),
                         style = LunaTypography.Meta,
                         color = colors.faint,
                     )
@@ -1006,9 +1009,9 @@ fun ExtensionsScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     val cap = when {
-                                        ext.status == "error" -> "Error: ${ext.errorMessage}"
-                                        ext.hasDownloadProvider -> "Download Provider"
-                                        else -> "Metadata Provider"
+                                        ext.status == "error" -> stringResource(R.string.ext_error, ext.errorMessage.toString())
+                                        ext.hasDownloadProvider -> stringResource(R.string.provider_one)
+                                        else -> stringResource(R.string.provider_metadata)
                                     }
                                     Text(
                                         cap,
@@ -1086,7 +1089,7 @@ fun ExtensionsScreen(
                                                 .background(colors.panel)
                                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                                         ) {
-                                            Text("Metadata Only", fontSize = 11.sp, color = colors.muted)
+                                            Text(stringResource(R.string.metadata_only), fontSize = 13.sp, color = colors.muted)
                                         }
                                     }
                                 }
@@ -1105,7 +1108,7 @@ fun ExtensionsScreen(
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.err, modifier = Modifier.size(13.dp))
-                                        Text("Uninstall", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.err)
+                                        Text(stringResource(R.string.action_uninstall), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.err)
                                     }
                                 }
                             }
@@ -1118,7 +1121,7 @@ fun ExtensionsScreen(
 
         item {
             LunaCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Extension Repositories", style = LunaTypography.CardTitle, color = colors.text)
+                Text(stringResource(R.string.ext_repos), style = LunaTypography.CardTitle, color = colors.text)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1144,7 +1147,7 @@ fun ExtensionsScreen(
                         onClick = {
                             val trimmed = repoUrl.trim()
                             if (!trimmed.startsWith("https://")) {
-                                onStatus("Use an https:// repository URL.")
+                                onStatus(context.getString(R.string.repo_need_https))
                                 return@Button
                             }
                             repoLoading = true
@@ -1154,7 +1157,7 @@ fun ExtensionsScreen(
                                         resolvedRepoUrl = resolved
                                         repoCatalog = items
                                         preferences.setLastRepoUrl(trimmed)
-                                        onStatus(if (items.isEmpty()) "Repository is empty." else null)
+                                        onStatus(if (items.isEmpty()) context.getString(R.string.repo_empty) else null)
                                     }
                                     .onFailure { onStatus(it.message) }
                                 repoLoading = false
@@ -1167,7 +1170,7 @@ fun ExtensionsScreen(
                             contentColor = colors.onAccent,
                         ),
                     ) {
-                        Text(if (repoLoading) "..." else "Open", fontWeight = FontWeight.Bold)
+                        Text(if (repoLoading) "..." else stringResource(R.string.action_open), fontWeight = FontWeight.Bold)
                     }
                 }
                 Box(
@@ -1178,7 +1181,7 @@ fun ExtensionsScreen(
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                 ) {
                     Text(
-                        "Only install extensions from trusted sources.",
+                        stringResource(R.string.ext_trust),
                         style = LunaTypography.Meta,
                         color = colors.warn,
                     )
@@ -1203,7 +1206,7 @@ fun ExtensionsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                item.description.ifBlank { "Extension" },
+                                item.description.ifBlank { stringResource(R.string.ext_one) },
                                 style = LunaTypography.Meta,
                                 color = colors.muted,
                                 maxLines = 1,
@@ -1213,9 +1216,9 @@ fun ExtensionsScreen(
                         Spacer(Modifier.width(8.dp))
                         val isAdded = extensions.any { it.id.equals(item.id, ignoreCase = true) }
                         val actionLabel = when {
-                            isAdded && item.hasUpdate -> "Update"
-                            isAdded -> "Added"
-                            else -> "Install"
+                            isAdded && item.hasUpdate -> stringResource(R.string.action_update)
+                            isAdded -> stringResource(R.string.state_added)
+                            else -> stringResource(R.string.action_install)
                         }
                         Button(
                             onClick = {
@@ -1246,7 +1249,7 @@ fun ExtensionsScreen(
                                 contentColor = if (isAdded && !item.hasUpdate) colors.ok else colors.onAccent,
                             ),
                         ) {
-                            Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(actionLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1273,7 +1276,7 @@ private fun SmallExtAction(
     ) {
         Text(
             text = label,
-            fontSize = 11.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             color = when {
                 !enabled -> colors.faint

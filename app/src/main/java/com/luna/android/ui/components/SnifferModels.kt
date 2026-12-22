@@ -1,5 +1,6 @@
 package com.luna.android.ui.components
 
+import com.luna.android.extractor.captionedPrefix
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.sp
@@ -52,7 +53,7 @@ data class DetectedMediaItem(
         val prefix = if (handle != null) "${hostTag}_$handle" else hostTag
         val ext = if (isVideo) "mp4" else photoExtensionFromUrl(url) ?: photoFormat.extension
         val hash = (url.hashCode() and 0x7FFFFFFF).toString(36)
-        return "${prefix}_$hash.$ext"
+        return "${captionedPrefix(prefix, caption)}_$hash.$ext"
     }
 }
 

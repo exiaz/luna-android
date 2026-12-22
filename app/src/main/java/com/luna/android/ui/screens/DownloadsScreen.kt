@@ -35,7 +35,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.luna.android.ui.components.BatteryHintBanner
 import com.luna.android.ui.components.LocalMediaThumbnail
+import com.luna.android.ui.components.rememberIgnoringBatteryOptimizations
+import com.luna.android.ui.components.rememberMediaDetails
 import com.luna.android.ui.components.SelectionActionBar
 import com.luna.android.ui.components.ViewModeToggle
 import androidx.compose.foundation.verticalScroll
@@ -113,6 +116,8 @@ fun DownloadsScreen(
     onPauseAll: () -> Unit = {},
     onResumeAll: () -> Unit = {},
     onRetryAllFailed: () -> Unit = {},
+    showBatteryHint: Boolean = false,
+    onDismissBatteryHint: () -> Unit = {},
     onSelectionModeChanged: (Boolean) -> Unit = {},
 ) {
     val detailItem = selectedDetailId?.let { id -> uiState.items.firstOrNull { it.id == id } }
@@ -162,6 +167,7 @@ fun DownloadsScreen(
     }
     val selectedItems = filteredItems.filter { selectedMap[it.id] == true }
     val canPauseAll = uiState.activeCount + uiState.queuedCount > 0
+    val ignoringBatteryOptimizations = rememberIgnoringBatteryOptimizations()
 
     Column(modifier = modifier.fillMaxSize()) {
         LazyVerticalGrid(
@@ -186,7 +192,7 @@ fun DownloadsScreen(
                         Column {
                             Text(
                                 text = stringResource(R.string.downloads_subtitle),
-                                style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                                style = LunaTypography.Meta,
                                 color = colors.muted,
                             )
                             Text(
@@ -238,6 +244,9 @@ fun DownloadsScreen(
                     selectedIndex = activeFilterIndex,
                     onSelect = { idx -> onSelectFilter(displayFilters[idx]) },
                 )
+                if (showBatteryHint && canPauseAll && !ignoringBatteryOptimizations) {
+                    BatteryHintBanner(onDismiss = onDismissBatteryHint)
+                }
                 if (!selectMode && (canPauseAll || uiState.pausedCount > 0 || uiState.failedCount > 0)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (canPauseAll) {
@@ -405,7 +414,8 @@ private fun DownloadGridCard(
         DownloadStatus.DOWNLOADING -> "$pct%"
         DownloadStatus.QUEUED -> stringResource(R.string.status_queued)
         DownloadStatus.PAUSED -> "${stringResource(R.string.status_paused)} · $pct%"
-        DownloadStatus.COMPLETED -> stringResource(R.string.status_done)
+        DownloadStatus.COMPLETED ->
+            listOfNotNull(stringResource(R.string.status_done), rememberMediaDetails(item)).joinToString(" · ")
         DownloadStatus.FAILED -> stringResource(R.string.status_failed)
     }
 
@@ -463,7 +473,7 @@ private fun DownloadGridCard(
                 ) {
                     Text(
                         text = extLabel,
-                        style = LunaTypography.Chip.copy(fontSize = 12.sp),
+                        style = LunaTypography.Chip,
                         color = colors.text,
                     )
                 }
@@ -479,7 +489,7 @@ private fun DownloadGridCard(
                         if (isSelected) {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
-                                contentDescription = "Selected",
+                                contentDescription = stringResource(R.string.state_selected),
                                 tint = colors.onAccent,
                                 modifier = Modifier.size(15.dp),
                             )
@@ -512,7 +522,7 @@ private fun DownloadGridCard(
                     style = if (isActive) {
                         LunaTypography.HeroSpeed.copy(fontSize = 22.sp, lineHeight = 26.sp)
                     } else {
-                        LunaTypography.Meta.copy(fontSize = 12.sp)
+                        LunaTypography.Meta
                     },
                     color = when {
                         isActive -> colors.text
@@ -556,7 +566,8 @@ private fun DownloadListRow(
         DownloadStatus.QUEUED -> "$extLabel · ${stringResource(R.string.status_queued)}"
         DownloadStatus.DOWNLOADING -> "$extLabel · $pct% · ${formatSpeedMb(item.speedBytesPerSec)} MB/s"
         DownloadStatus.PAUSED -> "$extLabel · ${stringResource(R.string.status_paused)} · $pct%"
-        DownloadStatus.COMPLETED -> "$extLabel · ${stringResource(R.string.status_done)} · ${formatBytes(item.totalBytes)}"
+        DownloadStatus.COMPLETED ->
+            listOfNotNull(extLabel, rememberMediaDetails(item), formatBytes(item.totalBytes)).joinToString(" · ")
         DownloadStatus.FAILED -> "$extLabel · ${stringResource(R.string.status_failed)}"
     }
 
@@ -591,7 +602,7 @@ private fun DownloadListRow(
                 if (isSelected) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
-                        contentDescription = "Selected",
+                        contentDescription = stringResource(R.string.state_selected),
                         tint = colors.onAccent,
                         modifier = Modifier.size(14.dp),
                     )
@@ -609,7 +620,7 @@ private fun DownloadListRow(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = extLabel,
-                    style = LunaTypography.Chip.copy(fontSize = 11.sp),
+                    style = LunaTypography.Chip,
                     color = colors.muted,
                 )
             }
@@ -628,7 +639,7 @@ private fun DownloadListRow(
             )
             Text(
                 text = subText,
-                style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                style = LunaTypography.Meta,
                 color = if (isActive) Color(0xFFEEF2FF) else colors.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -650,7 +661,7 @@ private fun DownloadListRow(
                 ) {
                     Icon(
                         imageVector = if (isPaused) Icons.Rounded.PlayArrow else LunaIcons.Pause,
-                        contentDescription = if (isPaused) "Resume" else "Pause",
+                        contentDescription = if (isPaused) stringResource(R.string.action_resume) else stringResource(R.string.action_pause),
                         tint = colors.onAccent,
                         modifier = Modifier.size(20.dp),
                     )
@@ -701,11 +712,11 @@ private fun TransferDetailView(
         },
     )
     val heading = when (item.status) {
-        DownloadStatus.DOWNLOADING -> "Transfer progress"
-        DownloadStatus.QUEUED -> "Transfer queued"
-        DownloadStatus.PAUSED -> "Transfer paused"
-        DownloadStatus.COMPLETED -> "Completed"
-        DownloadStatus.FAILED -> "Transfer failed"
+        DownloadStatus.DOWNLOADING -> stringResource(R.string.transfer_progress)
+        DownloadStatus.QUEUED -> stringResource(R.string.transfer_queued)
+        DownloadStatus.PAUSED -> stringResource(R.string.transfer_paused)
+        DownloadStatus.COMPLETED -> stringResource(R.string.transfer_completed)
+        DownloadStatus.FAILED -> stringResource(R.string.transfer_failed)
     }
 
     Column(
@@ -731,7 +742,7 @@ private fun TransferDetailView(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to Downloads",
+                    contentDescription = stringResource(R.string.back_to_downloads),
                     tint = colors.text,
                     modifier = Modifier.size(20.dp),
                 )
@@ -745,7 +756,7 @@ private fun TransferDetailView(
         }
 
         SegmentedFilterPill(
-            options = listOf("Live", "Summary"),
+            options = listOf(stringResource(R.string.tab_live), stringResource(R.string.tab_summary)),
             selectedIndex = periodTab,
             onSelect = { periodTab = it },
         )
@@ -776,7 +787,7 @@ private fun TransferDetailView(
             ) {
                 Text(
                     text = "$extLabel · $statusLabel · ${item.sourceLabel}",
-                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    style = LunaTypography.Meta,
                     color = Color(0xFFEEF2FF),
                 )
                 Text(
@@ -800,13 +811,13 @@ private fun TransferDetailView(
                         )
                     }
                     val meta = if (periodTab == 0) {
-                        if (isActive) "${formatSpeedMb(item.speedBytesPerSec)} MB/s · ${item.etaLabel}" else item.etaLabel
+                        if (isActive) "${formatSpeedMb(item.speedBytesPerSec)} MB/s · ${item.etaLabel}" else if (isFailed) item.etaLabel else statusLabel
                     } else {
                         "$queuedCount waiting"
                     }
                     Text(
                         text = meta,
-                        style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                        style = LunaTypography.Meta,
                         color = if (isFailed) colors.err else Color(0xFFEEF2FF),
                     )
                 }
@@ -818,20 +829,20 @@ private fun TransferDetailView(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             LunaCard(modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(14.dp)) {
-                Text("Format & size", style = LunaTypography.Meta.copy(fontSize = 12.sp), color = colors.muted)
+                Text(stringResource(R.string.format_size), style = LunaTypography.Meta, color = colors.muted)
                 Spacer(Modifier.height(6.dp))
                 Text(extLabel, style = LunaTypography.HeroSpeed.copy(fontSize = 22.sp), color = colors.text)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (item.totalBytes > 0L) formatBytes(item.totalBytes) else "Size unknown",
-                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    text = if (item.totalBytes > 0L) formatBytes(item.totalBytes) else stringResource(R.string.size_unknown),
+                    style = LunaTypography.Meta,
                     color = colors.muted,
                 )
             }
             LunaCard(modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(14.dp)) {
                 Text(
-                    text = if (periodTab == 0) "Status" else "Queue",
-                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    text = if (periodTab == 0) stringResource(R.string.label_status) else stringResource(R.string.label_queue),
+                    style = LunaTypography.Meta,
                     color = colors.muted,
                 )
                 Spacer(Modifier.height(6.dp))
@@ -839,7 +850,7 @@ private fun TransferDetailView(
                     text = if (periodTab == 0) {
                         statusLabel
                     } else {
-                        "$totalItems files"
+                        stringResource(R.string.file_count, totalItems)
                     },
                     style = LunaTypography.CardTitle.copy(fontSize = 18.sp),
                     color = when {
@@ -850,7 +861,7 @@ private fun TransferDetailView(
                     },
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(item.savedFolder, style = LunaTypography.Meta.copy(fontSize = 12.sp), color = colors.muted)
+                Text(item.savedFolder, style = LunaTypography.Meta, color = colors.muted)
             }
         }
 
@@ -869,10 +880,10 @@ private fun TransferDetailView(
             ) {
                 Text(
                     text = when {
-                        isDone -> "Open file"
-                        isPaused -> "Resume download"
-                        item.status == DownloadStatus.FAILED -> "Retry download"
-                        else -> "Pause download"
+                        isDone -> stringResource(R.string.open_file)
+                        isPaused -> stringResource(R.string.resume_download)
+                        item.status == DownloadStatus.FAILED -> stringResource(R.string.retry_download)
+                        else -> stringResource(R.string.pause_download)
                     },
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -883,7 +894,7 @@ private fun TransferDetailView(
                 border = BorderStroke(1.dp, colors.line),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
             ) {
-                Text("Remove", color = colors.text)
+                Text(stringResource(R.string.action_remove), color = colors.text)
             }
         }
     }
@@ -908,7 +919,7 @@ private fun QueueActionPill(
     ) {
         Text(
             text = label,
-            style = LunaTypography.Chip.copy(fontSize = 12.sp),
+            style = LunaTypography.Chip,
             color = if (isAccent) colors.accent else colors.text,
         )
     }

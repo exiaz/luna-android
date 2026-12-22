@@ -1,5 +1,7 @@
 package com.luna.android.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.luna.android.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -135,7 +137,7 @@ internal fun DetectedMediaCard(
             ) {
                 Text(
                     text = if (item.isVideo) "VIDEO" else if (item.isAvatar) "AVATAR" else "PHOTO",
-                    fontSize = 9.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (item.isVideo) colors.accent else colors.photo,
                 )
@@ -147,14 +149,14 @@ internal fun DetectedMediaCard(
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
-                text = item.author ?: item.sourceHost.ifBlank { "Web media" },
+                text = item.author ?: item.sourceHost.ifBlank { stringResource(R.string.sniffer_web_media) },
                 style = LunaTypography.CardTitle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
                 color = colors.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = item.caption ?: if (item.isVideo) "Video ready to download" else "Image detected on this page",
+                text = item.caption ?: if (item.isVideo) stringResource(R.string.sniffer_video_ready) else stringResource(R.string.sniffer_image_detected),
                 style = LunaTypography.Meta,
                 color = colors.muted,
                 maxLines = 1,
@@ -164,7 +166,7 @@ internal fun DetectedMediaCard(
                 if (item.width != null && item.height != null) {
                     append("${item.width} × ${item.height}")
                 } else {
-                    append(if (item.isVideo) "Video MP4" else "Photo")
+                    append(if (item.isVideo) stringResource(R.string.media_video_mp4) else stringResource(R.string.media_photo))
                 }
                 if (item.sourceHost.isNotBlank()) {
                     append(" · ${item.sourceHost}")
@@ -172,7 +174,7 @@ internal fun DetectedMediaCard(
             }
             Text(
                 text = metaText,
-                style = LunaTypography.Meta.copy(fontSize = 11.sp, fontFeatureSettings = "tnum"),
+                style = LunaTypography.Meta.copy(fontFeatureSettings = "tnum"),
                 color = colors.faint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -200,11 +202,17 @@ internal fun DetectedMediaCard(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = if (isQueued) "Queued" else "Download",
+                    text = if (isQueued) stringResource(R.string.status_queued) else stringResource(R.string.action_download),
                     style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
                     color = if (isQueued) colors.ok else colors.onAccent,
                 )
             }
         }
     }
+}
+
+internal fun SnifferMediaFilter.labelRes(): Int = when (this) {
+    SnifferMediaFilter.ALL -> R.string.cat_all
+    SnifferMediaFilter.PHOTO -> R.string.cat_photos
+    SnifferMediaFilter.VIDEO -> R.string.cat_video
 }

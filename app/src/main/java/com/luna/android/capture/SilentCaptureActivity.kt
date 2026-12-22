@@ -1,5 +1,6 @@
 package com.luna.android.capture
 
+import com.luna.android.R
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Intent
@@ -30,9 +31,9 @@ class SilentCaptureActivity : Activity() {
             val text = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
             val url = UrlExtractor.extractFirstHttpUrl(text)
             if (url != null) {
-                dispatchCapturedUrl(url, "Luna: downloading from clipboard")
+                dispatchCapturedUrl(url, getString(R.string.toast_clip_started))
             } else {
-                Toast.makeText(this, "Luna: no link in clipboard", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.toast_clip_empty), Toast.LENGTH_SHORT).show()
             }
             finish()
         }
@@ -54,9 +55,9 @@ class SilentCaptureActivity : Activity() {
         }
         val url = UrlExtractor.extractFirstHttpUrl(raw)
         if (url != null) {
-            dispatchCapturedUrl(url, "Luna: download started in the background")
+            dispatchCapturedUrl(url, getString(R.string.toast_started))
         } else {
-            Toast.makeText(this, "Luna: no link found", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.toast_no_link), Toast.LENGTH_SHORT).show()
         }
         finish()
     }
@@ -67,7 +68,7 @@ class SilentCaptureActivity : Activity() {
         val state = engine.pendingVerification.value?.expectedState.orEmpty()
         val grant = matchingVerificationGrant(callbackUrl, state)
         if (grant.isEmpty()) {
-            Toast.makeText(this, "Luna: verification expired. Retry the download.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.toast_verify_expired), Toast.LENGTH_SHORT).show()
             return
         }
         engine.submitVerificationGrant(state, grant)

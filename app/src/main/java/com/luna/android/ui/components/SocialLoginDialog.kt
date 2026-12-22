@@ -1,5 +1,8 @@
 package com.luna.android.ui.components
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.luna.android.R
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.view.View
@@ -48,6 +51,7 @@ fun SocialLoginDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = LunaTheme.colors
+    val context = LocalContext.current
     val latestOnSignedIn by rememberUpdatedState(onSignedIn)
     var notice by remember { mutableStateOf<String?>(null) }
 
@@ -66,27 +70,26 @@ fun SocialLoginDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.accent)
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close), tint = colors.accent)
                 }
-                Text("${platform.label} sign-in", style = LunaTypography.CardTitle, color = colors.text)
+                Text(stringResource(R.string.login_title, platform.label), style = LunaTypography.CardTitle, color = colors.text)
             }
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    "This is ${platform.label}'s official login page. Luna never sees or stores your password.",
+                    stringResource(R.string.login_official_note, platform.label),
                     style = LunaTypography.Meta,
                     color = colors.muted,
                 )
                 Text(
-                    "Only the session cookie is kept, encrypted on this device and never uploaded. " +
-                        "Sign out any time in Settings.",
+                    stringResource(R.string.login_cookie_note),
                     style = LunaTypography.Meta,
                     color = colors.muted,
                 )
                 Text(
-                    "Using a login may be restricted by the platform's terms; use a spare account if you're unsure.",
+                    stringResource(R.string.login_terms_note),
                     style = LunaTypography.Meta,
                     color = colors.warn,
                 )
@@ -117,7 +120,7 @@ fun SocialLoginDialog(
                             ): Boolean {
                                 if (request?.isForMainFrame != true) return false
                                 if (isAllowedPage(request.url)) return false
-                                notice = "Only ${platform.label} pages can be opened here."
+                                notice = context.getString(R.string.login_only_pages, platform.label)
                                 return true
                             }
 

@@ -1,5 +1,7 @@
 package com.luna.android.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.luna.android.R
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -75,9 +77,9 @@ fun DynamicIslandBar(
         val isPaused = item.status == DownloadStatus.PAUSED
         val isQueued = item.status == DownloadStatus.QUEUED
         val statusLabel = when {
-            isPaused -> "Paused"
-            isQueued -> "Queued"
-            else -> "Downloading"
+            isPaused -> stringResource(R.string.status_paused)
+            isQueued -> stringResource(R.string.status_queued)
+            else -> stringResource(R.string.status_downloading)
         }
         val pct = (item.progress * 100f).roundToInt().coerceIn(0, 100)
         val badgeText = when {
@@ -124,7 +126,7 @@ fun DynamicIslandBar(
                     ) {
                         Text(
                             text = badgeText,
-                            style = LunaTypography.Chip.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                            style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
                             color = colors.onAccent,
                             maxLines = 1,
                             softWrap = false,
@@ -151,7 +153,7 @@ fun DynamicIslandBar(
                         ) {
                             Text(
                                 text = statusLabel,
-                                style = LunaTypography.Chip.copy(fontSize = 12.sp),
+                                style = LunaTypography.Chip,
                                 color = colors.text,
                             )
                         }
@@ -165,7 +167,7 @@ fun DynamicIslandBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Collapse Dynamic Island",
+                                contentDescription = stringResource(R.string.island_collapse),
                                 tint = colors.text,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -191,12 +193,12 @@ fun DynamicIslandBar(
                         }
                         Text(
                             text = progressLabel,
-                            style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                            style = LunaTypography.Meta,
                             color = colors.muted,
                         )
                         Text(
-                            text = item.etaLabel,
-                            style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                            text = if (isPaused || isQueued) statusLabel else item.etaLabel,
+                            style = LunaTypography.Meta,
                             color = colors.muted,
                         )
                     }
@@ -215,7 +217,7 @@ fun DynamicIslandBar(
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         ) {
                             Text(
-                                text = if (isPaused) "Resume" else "Pause",
+                                text = if (isPaused) stringResource(R.string.action_resume) else stringResource(R.string.action_pause),
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -225,7 +227,7 @@ fun DynamicIslandBar(
                             border = BorderStroke(1.dp, colors.line),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         ) {
-                            Text("Open details", color = colors.text)
+                            Text(stringResource(R.string.action_open_details), color = colors.text)
                         }
                     }
                 }

@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Paint
-import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -63,20 +62,18 @@ object StickerImage {
         }
     }
 
-    /** Fits [source] inside a transparent square of [size] pixels, or center-crops to fill it when [cropSquare] is true. */
-    fun fit(source: Bitmap, size: Int = SIZE, cropSquare: Boolean = false): Bitmap {
+    /** Fits [source] inside a transparent square of [size] pixels, applying [cropSquare] and [transform]. */
+    fun fit(
+        source: Bitmap,
+        size: Int = SIZE,
+        cropSquare: Boolean = false,
+        transform: StickerTransform = StickerTransform.IDENTITY,
+    ): Bitmap {
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val scale = if (cropSquare) {
-            maxOf(size.toFloat() / source.width, size.toFloat() / source.height)
-        } else {
-            minOf(size.toFloat() / source.width, size.toFloat() / source.height)
-        }
-        val w = source.width * scale
-        val h = source.height * scale
-        val left = (size - w) / 2f
-        val top = (size - h) / 2f
-        Canvas(out).drawBitmap(source, null, RectF(left, top, left + w, top + h), Paint(Paint.FILTER_BITMAP_FLAG))
-        if (cropSquare && !source.hasAlpha()) {
+        val rect = transform.destRect(source.width, source.height, size.toFloat(), cropSquare)
+        Canvas(out).drawBitmap(source, null, rect.toRectF(), Paint(Paint.FILTER_BITMAP_FLAG))
+        val coversFullCanvas = rect.left <= 0.5f && rect.top <= 0.5f && rect.right >= size - 0.5f && rect.bottom >= size - 0.5f
+        if (coversFullCanvas && !source.hasAlpha()) {
             out.setHasAlpha(false)
         }
         return out

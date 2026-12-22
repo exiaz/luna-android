@@ -1,5 +1,6 @@
 package com.luna.android.ui.components
 
+import androidx.compose.ui.res.stringResource
 import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
@@ -16,6 +17,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -240,7 +242,7 @@ fun InAppBrowserScreen(
             when {
                 mediaList.isEmpty() -> {
                     lastAutoGrabbedClipboard = null
-                    inspectStatusMessage = "Couldn't get HD media. Open the post, then tap Select media."
+                    inspectStatusMessage = context.getString(R.string.sniffer_hd_failed)
                 }
                 else -> {
                     val deduped = mediaList.distinctBy { canonicalMediaKey(it.url) }
@@ -374,8 +376,8 @@ fun InAppBrowserScreen(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmClear = false },
             containerColor = colors.card,
-            title = { Text("Clear detected media?", color = colors.text) },
-            text = { Text("This clears all detected media from the list.", color = colors.muted) },
+            title = { Text(stringResource(R.string.sniffer_clear_title), color = colors.text) },
+            text = { Text(stringResource(R.string.sniffer_clear_body), color = colors.muted) },
             confirmButton = {
                 androidx.compose.material3.TextButton(
                     onClick = {
@@ -385,11 +387,11 @@ fun InAppBrowserScreen(
                         showMediaSheet = false
                         confirmClear = false
                     },
-                ) { Text("Clear", color = colors.accent) }
+                ) { Text(stringResource(R.string.action_clear), color = colors.accent) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { confirmClear = false }) {
-                    Text("Cancel", color = colors.muted)
+                    Text(stringResource(R.string.action_cancel), color = colors.muted)
                 }
             },
         )
@@ -420,7 +422,7 @@ fun InAppBrowserScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = stringResource(R.string.action_back),
                         tint = if (!showHomePage) colors.text else colors.muted,
                         modifier = Modifier.size(18.dp),
                     )
@@ -436,7 +438,7 @@ fun InAppBrowserScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = "Forward",
+                        contentDescription = stringResource(R.string.action_forward),
                         tint = if (forwardEnabled) colors.text else colors.faint,
                         modifier = Modifier.size(18.dp).semantics {
                             if (!forwardEnabled) disabled()
@@ -450,7 +452,7 @@ fun InAppBrowserScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Home,
-                        contentDescription = "Browser home",
+                        contentDescription = stringResource(R.string.browser_home),
                         tint = if (showHomePage) colors.accent else colors.text,
                         modifier = Modifier.size(18.dp),
                     )
@@ -476,7 +478,7 @@ fun InAppBrowserScreen(
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (urlInput.isEmpty() || showHomePage) {
                             Text(
-                                text = "Search Google or type URL",
+                                text = stringResource(R.string.browser_search_hint),
                                 style = LunaTypography.Meta.copy(color = colors.faint, fontSize = 13.sp),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -512,7 +514,7 @@ fun InAppBrowserScreen(
                 ) {
                     Icon(
                         imageVector = if (!showHomePage && isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                        contentDescription = if (!showHomePage && isLoading) "Stop" else "Reload",
+                        contentDescription = if (!showHomePage && isLoading) stringResource(R.string.action_stop) else stringResource(R.string.action_reload),
                         tint = if (showHomePage) colors.faint else colors.text,
                         modifier = Modifier.size(18.dp),
                     )
@@ -522,7 +524,7 @@ fun InAppBrowserScreen(
                     SnifferIconButton(onClick = onBackOrClose) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close",
+                            contentDescription = stringResource(R.string.action_close),
                             tint = colors.text,
                             modifier = Modifier.size(18.dp),
                         )
@@ -554,7 +556,7 @@ fun InAppBrowserScreen(
                         SnifferIconButton(onClick = { toggleBookmark(currentUrl) }) {
                             Icon(
                                 imageVector = Icons.Rounded.Star,
-                                contentDescription = if (bookmarked) "Remove bookmark" else "Add bookmark",
+                                contentDescription = if (bookmarked) stringResource(R.string.bookmark_remove) else stringResource(R.string.bookmark_add),
                                 tint = if (bookmarked) colors.accent else colors.muted,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -599,13 +601,13 @@ fun InAppBrowserScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Post link detected",
+                                        text = stringResource(R.string.sniffer_post_link),
                                         style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
                                         color = colors.text,
                                     )
                                     Text(
                                         text = link,
-                                        style = LunaTypography.Meta.copy(fontSize = 11.sp),
+                                        style = LunaTypography.Meta,
                                         color = colors.muted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -619,7 +621,7 @@ fun InAppBrowserScreen(
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
                                     Text(
-                                        text = "Select media",
+                                        text = stringResource(R.string.action_select_media),
                                         style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
                                         color = colors.onAccent,
                                     )
@@ -633,7 +635,7 @@ fun InAppBrowserScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Close",
+                                        contentDescription = stringResource(R.string.action_close),
                                         tint = colors.muted,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -665,7 +667,7 @@ fun InAppBrowserScreen(
                                         color = colors.accent,
                                     )
                                     Text(
-                                        text = "Getting HD media...",
+                                        text = stringResource(R.string.sniffer_getting_hd),
                                         style = LunaTypography.Meta,
                                         color = colors.text,
                                         modifier = Modifier.weight(1f),
@@ -679,7 +681,7 @@ fun InAppBrowserScreen(
                                     )
                                     if (inspectStatusMessage?.startsWith("✓") == true) {
                                         Text(
-                                            text = "View Queue",
+                                            text = stringResource(R.string.action_view_queue),
                                             style = LunaTypography.Chip.copy(fontWeight = FontWeight.Bold),
                                             color = colors.accent,
                                             modifier = Modifier.clickable {
@@ -697,7 +699,7 @@ fun InAppBrowserScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Close",
+                                            contentDescription = stringResource(R.string.action_close),
                                             tint = colors.muted,
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -857,7 +859,7 @@ fun InAppBrowserScreen(
                                                 isLoading = false
                                                 pageError = error?.description?.toString()
                                                     ?.takeIf { it.isNotBlank() }
-                                                    ?: "Couldn't load the page"
+                                                    ?: context.getString(R.string.browser_load_failed)
                                             }
                                         }
 
@@ -936,7 +938,7 @@ fun InAppBrowserScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Text(
-                                        text = "Page failed to load",
+                                        text = stringResource(R.string.browser_load_failed),
                                         style = LunaTypography.CardTitle,
                                         color = colors.text,
                                     )
@@ -956,7 +958,7 @@ fun InAppBrowserScreen(
                                             contentColor = colors.onAccent,
                                         ),
                                     ) {
-                                        Text("Retry", fontWeight = FontWeight.SemiBold)
+                                        Text(stringResource(R.string.action_retry), fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -984,7 +986,7 @@ fun InAppBrowserScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = "Grab post",
+                                    text = stringResource(R.string.sniffer_grab_post),
                                     style = LunaTypography.Chip.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
                                     color = colors.onAccent,
                                 )
@@ -1002,7 +1004,7 @@ fun InAppBrowserScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = "↓ Select media ($nonAvatarCount)",
+                                    text = stringResource(R.string.sniffer_select_count, nonAvatarCount),
                                     style = LunaTypography.Chip.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                                     color = colors.text,
                                 )
@@ -1061,7 +1063,7 @@ fun InAppBrowserScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "Detected media (${filteredItems.size})",
+                                    text = stringResource(R.string.sniffer_detected_count, filteredItems.size),
                                     style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
                                     color = colors.text,
                                 )
@@ -1078,7 +1080,7 @@ fun InAppBrowserScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            text = "Clear",
+                                            text = stringResource(R.string.action_clear),
                                             style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
                                             color = colors.muted,
                                         )
@@ -1092,7 +1094,7 @@ fun InAppBrowserScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            text = "Close",
+                                            text = stringResource(R.string.action_close),
                                             style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
                                             color = colors.accent,
                                         )
@@ -1144,7 +1146,7 @@ fun InAppBrowserScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = "Photo format:",
+                                    text = stringResource(R.string.sniffer_photo_format),
                                     style = LunaTypography.Meta,
                                     color = colors.muted,
                                 )
@@ -1171,7 +1173,7 @@ fun InAppBrowserScreen(
                                 }
                                 Spacer(Modifier.weight(1f))
                                 Text(
-                                    text = "Video: MP4",
+                                    text = stringResource(R.string.label_video_mp4),
                                     style = LunaTypography.Meta,
                                     color = colors.muted,
                                 )
@@ -1193,7 +1195,7 @@ fun InAppBrowserScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "No media in this view. Scroll through the post or turn on Avatar.",
+                                        text = stringResource(R.string.sniffer_empty),
                                         style = LunaTypography.Meta,
                                         color = colors.muted,
                                     )
@@ -1241,7 +1243,7 @@ fun InAppBrowserScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "View Queue",
+                                        text = stringResource(R.string.action_view_queue),
                                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.text,
                                     )
@@ -1263,7 +1265,7 @@ fun InAppBrowserScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "Download All (${filteredItems.size})",
+                                        text = stringResource(R.string.action_download_all_count, filteredItems.size),
                                         style = LunaTypography.Meta.copy(fontWeight = FontWeight.Bold),
                                         color = if (filteredItems.isNotEmpty()) colors.onAccent else colors.muted,
                                     )
@@ -1312,7 +1314,7 @@ fun InAppBrowserScreen(
                                 onDownloadDetected(media.url, media.fileName, media.source)
                             }
                             inspectedPostMedia = emptyList()
-                            inspectStatusMessage = "✓ ${chosen.size} media items added to the queue"
+                            inspectStatusMessage = context.getString(R.string.sniffer_added_count, chosen.size)
                         },
                     )
                 }
@@ -1353,17 +1355,18 @@ private data class QuickDialSite(
     val url: String,
     @DrawableRes val iconRes: Int? = null,
     val isBookmark: Boolean = false,
+    @StringRes val subtitleRes: Int? = null,
 )
 
 private val QUICK_DIAL_SITES = listOf(
-    QuickDialSite("Instagram", "Reels & Stories", "https://www.instagram.com/", R.drawable.ic_brand_instagram),
-    QuickDialSite("Threads", "Posts & Clips", "https://www.threads.net/", R.drawable.ic_brand_threads),
-    QuickDialSite("TikTok", "Short Videos", "https://www.tiktok.com/", R.drawable.ic_brand_tiktok),
-    QuickDialSite("X", "Videos & Photos", "https://x.com/", R.drawable.ic_brand_x),
-    QuickDialSite("YouTube", "Videos & Shorts", "https://m.youtube.com/", R.drawable.ic_brand_youtube),
-    QuickDialSite("Pinterest", "Pins & Boards", "https://www.pinterest.com/", R.drawable.ic_brand_pinterest),
-    QuickDialSite("Facebook", "Reels & Watch", "https://m.facebook.com/", R.drawable.ic_brand_facebook),
-    QuickDialSite("Google", "Web Search", "https://www.google.com/", R.drawable.ic_brand_google),
+    QuickDialSite("Instagram", "", "https://www.instagram.com/", R.drawable.ic_brand_instagram, subtitleRes = R.string.quick_instagram),
+    QuickDialSite("Threads", "", "https://www.threads.net/", R.drawable.ic_brand_threads, subtitleRes = R.string.quick_threads),
+    QuickDialSite("TikTok", "", "https://www.tiktok.com/", R.drawable.ic_brand_tiktok, subtitleRes = R.string.quick_tiktok),
+    QuickDialSite("X", "", "https://x.com/", R.drawable.ic_brand_x, subtitleRes = R.string.quick_x),
+    QuickDialSite("YouTube", "", "https://m.youtube.com/", R.drawable.ic_brand_youtube, subtitleRes = R.string.quick_youtube),
+    QuickDialSite("Pinterest", "", "https://www.pinterest.com/", R.drawable.ic_brand_pinterest, subtitleRes = R.string.quick_pinterest),
+    QuickDialSite("Facebook", "", "https://m.facebook.com/", R.drawable.ic_brand_facebook, subtitleRes = R.string.quick_facebook),
+    QuickDialSite("Google", "", "https://www.google.com/", R.drawable.ic_brand_google, subtitleRes = R.string.quick_google),
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1389,18 +1392,18 @@ private fun BrowserQuickDialHome(
         item(span = { GridItemSpan(2) }) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Explore & Download",
+                    text = stringResource(R.string.browser_explore),
                     style = LunaTypography.PageTitle.copy(fontSize = 28.sp),
                     color = colors.text,
                 )
                 Text(
-                    text = "Powered by Chromium · Use the address bar above to search Google or pick a site below.",
-                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    text = stringResource(R.string.browser_explore_body),
+                    style = LunaTypography.Meta,
                     color = colors.muted,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Quick dial",
+                    text = stringResource(R.string.browser_quick_dial),
                     style = LunaTypography.CardTitle.copy(fontSize = 14.sp),
                     color = colors.muted,
                 )
@@ -1416,7 +1419,7 @@ private fun BrowserQuickDialHome(
                     .border(1.dp, colors.line, LunaShapes.Card)
                     .combinedClickable(
                         onClick = { onSelectSite(site.url) },
-                        onLongClickLabel = if (site.isBookmark) "Remove bookmark" else null,
+                        onLongClickLabel = if (site.isBookmark) stringResource(R.string.bookmark_remove) else null,
                         onLongClick = if (site.isBookmark) ({ onRemoveBookmark(site.url) }) else null,
                     )
                     .padding(12.dp),
@@ -1456,8 +1459,8 @@ private fun BrowserQuickDialHome(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = site.subtitle,
-                        style = LunaTypography.Meta.copy(fontSize = 11.sp),
+                        text = site.subtitleRes?.let { stringResource(it) } ?: site.subtitle,
+                        style = LunaTypography.Meta,
                         color = colors.muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

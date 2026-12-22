@@ -1,12 +1,8 @@
 package com.luna.android.ui.screens
 
 import android.app.AppOpsManager
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.os.Process
-import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -78,6 +74,8 @@ import com.luna.android.storage.PhotoDownloadFormat
 import com.luna.android.storage.SocialPlatform
 import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaCard
+import com.luna.android.ui.components.openBatterySettings
+import com.luna.android.ui.components.rememberIgnoringBatteryOptimizations
 import com.luna.android.ui.model.LunaUiState
 import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
@@ -158,12 +156,7 @@ fun SettingsScreen(
         )
     }
 
-    val ignoringBatteryOptimizations = remember(context) {
-        runCatching {
-            context.getSystemService(PowerManager::class.java)
-                ?.isIgnoringBatteryOptimizations(context.packageName) == true
-        }.getOrDefault(true)
-    }
+    val ignoringBatteryOptimizations = rememberIgnoringBatteryOptimizations()
 
     val appOp = "android:read_clipboard_in_background"
     val bgClipboardPermGranted = runCatching {
@@ -222,8 +215,8 @@ fun SettingsScreen(
         // 1. Icon & custom logo
         SettingsDropdownSection(
             title = stringResource(R.string.section_appearance),
-            summary = if (customLogo != null) "Custom gallery photo" else "Preset: ${currentIcon.label}",
-            badge = if (iconNeedsRestart) "Restart" else currentIcon.label,
+            summary = if (customLogo != null) stringResource(R.string.custom_gallery_photo) else stringResource(R.string.icon_preset, currentIcon.label),
+            badge = if (iconNeedsRestart) stringResource(R.string.action_restart) else currentIcon.label,
             badgeTone = if (iconNeedsRestart) BadgeTone.WARN else BadgeTone.NEUTRAL,
             expanded = expandedSection == "appearance",
             onToggle = { toggleSection("appearance") },
@@ -240,7 +233,7 @@ fun SettingsScreen(
 
         // 2. Accounts
         val accountsSummary = if (signedInPlatforms.isEmpty()) {
-            "Optional session cookies for private posts"
+            stringResource(R.string.accounts_summary)
         } else {
             signedInPlatforms.joinToString(", ") { it.label }
         }
@@ -261,18 +254,18 @@ fun SettingsScreen(
 
         // 3. Download engine (yt-dlp)
         val engineSummary = when {
-            !engineSupported -> "Not available on this device"
+            !engineSupported -> stringResource(R.string.engine_na_device)
             engineEnabled -> "${selectedQuality.label} · ${selectedQuality.outputFormat.uppercase(Locale.ROOT)}" +
-                (if (allowPlaylist) " · Playlists" else "")
-            else -> "Disabled (standard extractor only)"
+                (if (allowPlaylist) " · ${stringResource(R.string.engine_playlists)}" else "")
+            else -> stringResource(R.string.engine_disabled)
         }
         SettingsDropdownSection(
             title = stringResource(R.string.section_download_engine),
             summary = engineSummary,
             badge = when {
                 !engineSupported -> "N/A"
-                engineEnabled -> "On"
-                else -> "Off"
+                engineEnabled -> stringResource(R.string.state_on)
+                else -> stringResource(R.string.state_off)
             },
             badgeTone = if (engineSupported && engineEnabled) BadgeTone.OK else BadgeTone.NEUTRAL,
             expanded = expandedSection == "ytdlp",
@@ -298,21 +291,21 @@ fun SettingsScreen(
             val mornyeSummary = buildString {
                 append(
                     when (mornyeState) {
-                        MornyeEngineState.ACTIVE -> "Sidecar active"
-                        MornyeEngineState.IDLE -> "Idle · 0 MB"
-                        MornyeEngineState.UNAVAILABLE -> "Unavailable"
+                        MornyeEngineState.ACTIVE -> stringResource(R.string.music_engine_active)
+                        MornyeEngineState.IDLE -> stringResource(R.string.engine_idle)
+                        MornyeEngineState.UNAVAILABLE -> stringResource(R.string.state_unavailable)
                     },
                 )
                 append(" · ")
-                append(if (mornyeLinkStatus.running) "Link :${mornyeLinkStatus.port}" else "Link off")
+                append(if (mornyeLinkStatus.running) stringResource(R.string.link_port, mornyeLinkStatus.port.toString()) else stringResource(R.string.link_off))
             }
             SettingsDropdownSection(
-                title = "Mornye Engine",
+                title = stringResource(R.string.section_music_engine),
                 summary = mornyeSummary,
                 badge = when (mornyeState) {
-                    MornyeEngineState.ACTIVE -> "Active"
-                    MornyeEngineState.IDLE -> "Idle"
-                    MornyeEngineState.UNAVAILABLE -> "Off"
+                    MornyeEngineState.ACTIVE -> stringResource(R.string.state_active)
+                    MornyeEngineState.IDLE -> stringResource(R.string.state_idle)
+                    MornyeEngineState.UNAVAILABLE -> stringResource(R.string.state_off)
                 },
                 badgeTone = if (mornyeState == MornyeEngineState.ACTIVE) BadgeTone.OK else BadgeTone.NEUTRAL,
                 expanded = expandedSection == "mornye",
@@ -325,22 +318,22 @@ fun SettingsScreen(
                 ) {
                     Text(
                         text = when (mornyeState) {
-                            MornyeEngineState.ACTIVE -> "libluna_mornye.so · Running"
+                            MornyeEngineState.ACTIVE -> stringResource(R.string.mornye_running)
                             MornyeEngineState.IDLE -> "Idle · 0 MB · LGPL-3.0"
-                            MornyeEngineState.UNAVAILABLE -> "Unavailable"
+                            MornyeEngineState.UNAVAILABLE -> stringResource(R.string.state_unavailable)
                         },
                         style = LunaTypography.Meta,
                         color = colors.muted,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onOpenMornyeExtensions) {
-                        Text("Extensions", color = colors.accent)
+                        Text(stringResource(R.string.ext_many), color = colors.accent)
                     }
                 }
                 Spacer(Modifier.height(4.dp))
                 SettingSwitchRow(
                     title = "Mornye Link",
-                    subtitle = if (mornyeLinkStatus.running) "Listening on port ${mornyeLinkStatus.port}" else "Pair with Luna Desktop",
+                    subtitle = if (mornyeLinkStatus.running) stringResource(R.string.link_listening, mornyeLinkStatus.port.toString()) else stringResource(R.string.link_pair),
                     checked = mornyeLinkStatus.running,
                     onCheckedChange = { onToggleMornyeLink() },
                 )
@@ -357,7 +350,7 @@ fun SettingsScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Pairing PIN", style = LunaTypography.Meta, color = colors.muted)
+                                Text(stringResource(R.string.pairing_pin), style = LunaTypography.Meta, color = colors.muted)
                                 Text(
                                     text = mornyePairingInfo.pin,
                                     style = LunaTypography.PageTitle.copy(fontSize = 22.sp, letterSpacing = 4.sp),
@@ -367,7 +360,7 @@ fun SettingsScreen(
                         }
                     } else {
                         TextButton(onClick = onBeginMornyePairing) {
-                            Text("Generate Pairing PIN", color = colors.accent)
+                            Text(stringResource(R.string.pairing_generate), color = colors.accent)
                         }
                     }
                     mornyeLinkDevices.forEach { dev ->
@@ -381,13 +374,13 @@ fun SettingsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(dev.name, style = LunaTypography.CardTitle.copy(fontSize = 13.sp), color = colors.text)
                                 Text(
-                                    if (dev.connected) "Connected" else "Paired",
+                                    if (dev.connected) stringResource(R.string.state_connected) else stringResource(R.string.state_paired),
                                     style = LunaTypography.Meta,
                                     color = if (dev.connected) colors.ok else colors.muted,
                                 )
                             }
                             TextButton(onClick = { onRevokeMornyeDevice(dev.deviceId) }) {
-                                Text("Revoke", color = colors.err)
+                                Text(stringResource(R.string.action_revoke), color = colors.err)
                             }
                         }
                     }
@@ -398,13 +391,13 @@ fun SettingsScreen(
         // 5. Storage & speed
         val storageSummary = buildString {
             append(uiState.photoFormat.label)
-            append(" · ${uiState.maxParallelDownloads} parallel · ${uiState.segmentsPerFile} seg")
+            append(" · " + stringResource(R.string.storage_summary, uiState.maxParallelDownloads, uiState.segmentsPerFile))
             if (uiState.speedLimitEnabled) append(" · ${uiState.speedLimitMbps} MB/s")
         }
         SettingsDropdownSection(
             title = stringResource(R.string.section_engine_storage),
             summary = storageSummary,
-            badge = if (folders.platformSubfolders) "Subfolders" else null,
+            badge = if (folders.platformSubfolders) stringResource(R.string.badge_subfolders) else null,
             badgeTone = BadgeTone.NEUTRAL,
             expanded = expandedSection == "storage",
             onToggle = { toggleSection("storage") },
@@ -414,8 +407,8 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(4.dp))
             SettingSwitchRow(
-                title = "Platform subfolders",
-                subtitle = "e.g. Movies/Luna/Instagram",
+                title = stringResource(R.string.platform_subfolders),
+                subtitle = stringResource(R.string.platform_subfolders_sub),
                 checked = folders.platformSubfolders,
                 onCheckedChange = { onChangeFolders(folders.copy(platformSubfolders = !folders.platformSubfolders)) },
             )
@@ -471,7 +464,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
             SettingSwitchRow(
                 title = stringResource(R.string.label_speed_limit),
-                subtitle = "Set a maximum download speed",
+                subtitle = stringResource(R.string.speed_limit_sub),
                 checked = uiState.speedLimitEnabled,
                 onCheckedChange = onToggleSpeedLimit,
             )
@@ -493,14 +486,14 @@ fun SettingsScreen(
         // 6. Battery & notifications
         val notifNeedsAttention = !hasNotificationPermission || !ignoringBatteryOptimizations
         val notifSummary = buildList {
-            add(if (liveNotificationEnabled) "Live notif on" else "Live notif off")
-            if (dynamicIslandEnabled) add("Island on")
-            if (uiState.wifiOnly) add("Wi-Fi only")
+            add(if (liveNotificationEnabled) stringResource(R.string.sum_live_on) else stringResource(R.string.sum_live_off))
+            if (dynamicIslandEnabled) add(stringResource(R.string.sum_island))
+            if (uiState.wifiOnly) add(stringResource(R.string.label_wifi_only))
         }.joinToString(" · ")
         SettingsDropdownSection(
             title = stringResource(R.string.section_battery_notifications),
             summary = notifSummary,
-            badge = if (notifNeedsAttention) "Check" else "Ready",
+            badge = if (notifNeedsAttention) stringResource(R.string.badge_check) else stringResource(R.string.badge_ready),
             badgeTone = if (notifNeedsAttention) BadgeTone.WARN else BadgeTone.OK,
             expanded = expandedSection == "notifications",
             onToggle = { toggleSection("notifications") },
@@ -520,7 +513,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Needed for real-time progress, speed, ETA and Live Updates on large files",
+                        text = stringResource(R.string.live_permission_sub),
                         style = LunaTypography.Meta,
                         color = colors.muted,
                     )
@@ -548,14 +541,14 @@ fun SettingsScreen(
             Spacer(Modifier.height(10.dp))
             SettingSwitchRow(
                 title = stringResource(R.string.label_dynamic_island),
-                subtitle = "Show live transfer pill while browsing other tabs",
+                subtitle = stringResource(R.string.island_sub),
                 checked = dynamicIslandEnabled,
                 onCheckedChange = onToggleDynamicIsland,
             )
             Spacer(Modifier.height(10.dp))
             SettingSwitchRow(
                 title = stringResource(R.string.label_wifi_only),
-                subtitle = "Pause active downloads on mobile data",
+                subtitle = stringResource(R.string.wifi_only_sub),
                 checked = uiState.wifiOnly,
                 onCheckedChange = onToggleWifiOnly,
             )
@@ -564,16 +557,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(enabled = !ignoringBatteryOptimizations) {
-                        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        runCatching { context.startActivity(intent) }.onFailure {
-                            val appIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                data = Uri.fromParts("package", context.packageName, null)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            runCatching { context.startActivity(appIntent) }
-                        }
+                        openBatterySettings(context)
                     },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -611,10 +595,10 @@ fun SettingsScreen(
         // 7. Quick grab clipboard monitor
         SettingsDropdownSection(
             title = stringResource(R.string.section_quick_grab),
-            summary = if (bgClipboardPermGranted) "Background clipboard ready" else "Silent clipboard requires ADB / Shizuku",
+            summary = if (bgClipboardPermGranted) stringResource(R.string.clip_ready) else stringResource(R.string.clip_needs_adb),
             badge = when {
-                bgClipboardPermGranted && uiState.backgroundClipboardMonitor -> "Active"
-                bgClipboardPermGranted -> "Ready"
+                bgClipboardPermGranted && uiState.backgroundClipboardMonitor -> stringResource(R.string.state_active)
+                bgClipboardPermGranted -> stringResource(R.string.badge_ready)
                 else -> "ADB"
             },
             badgeTone = if (bgClipboardPermGranted) BadgeTone.OK else BadgeTone.WARN,
@@ -640,7 +624,7 @@ fun SettingsScreen(
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = if (bgClipboardPermGranted) "Permission granted" else "Needs ADB / Shizuku",
+                        text = if (bgClipboardPermGranted) stringResource(R.string.permission_granted) else stringResource(R.string.needs_adb),
                         style = LunaTypography.Chip,
                         color = if (bgClipboardPermGranted) colors.ok else colors.warn,
                     )
@@ -718,14 +702,14 @@ private fun SettingsDropdownSection(
                     text = title,
                     style = LunaTypography.CardTitle.copy(fontSize = 15.sp),
                     color = if (expanded) colors.accent else colors.text,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = summary,
-                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    style = LunaTypography.Meta,
                     color = colors.muted,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -758,7 +742,7 @@ private fun SettingsDropdownSection(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        contentDescription = if (expanded) stringResource(R.string.action_collapse) else stringResource(R.string.action_expand),
                         tint = if (expanded) colors.accent else colors.muted,
                         modifier = Modifier.size(18.dp).rotate(chevronRotation),
                     )
@@ -899,7 +883,7 @@ private fun FolderRow(kind: MediaKind, path: String, onChange: () -> Unit) {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(text = kind.label, style = LunaTypography.CardTitle, color = colors.text)
+            Text(text = stringResource(kind.labelRes()), style = LunaTypography.CardTitle, color = colors.text)
             Text(
                 text = path,
                 style = LunaTypography.Meta,
@@ -926,7 +910,7 @@ private fun FolderDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.card,
-        title = { Text("${kind.label} folder", style = LunaTypography.CardTitle, color = colors.text) },
+        title = { Text(stringResource(R.string.folder_title, stringResource(kind.labelRes())), style = LunaTypography.CardTitle, color = colors.text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 @OptIn(ExperimentalLayoutApi::class)
@@ -957,13 +941,20 @@ private fun FolderDialog(
                     value = sub,
                     onValueChange = { sub = it },
                     singleLine = true,
-                    label = { Text("Subfolder") },
+                    label = { Text(stringResource(R.string.label_subfolder)) },
                 )
                 val preview = FolderSettings().with(kind, root, sub).pathFor(kind)
                 Text(text = preview, style = LunaTypography.Meta, color = colors.muted)
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(root, sub) }) { Text("Save", color = colors.accent) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
+        confirmButton = { TextButton(onClick = { onSave(root, sub) }) { Text(stringResource(R.string.action_save), color = colors.accent) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), color = colors.muted) } },
     )
+}
+
+private fun MediaKind.labelRes(): Int = when (this) {
+    MediaKind.VIDEO -> R.string.cat_video
+    MediaKind.PHOTO -> R.string.cat_photos
+    MediaKind.AUDIO -> R.string.sticker_pick_audio
+    MediaKind.FILE -> R.string.cat_files
 }

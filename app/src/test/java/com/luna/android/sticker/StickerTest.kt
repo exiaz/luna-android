@@ -381,6 +381,64 @@ class StickerTest {
     }
 
     @Test
+    fun stickerTransformComputesDestRectClampsAndPreservesZoomPivot() {
+        // Landscape 1600x800 on 512x512 canvas
+        val fitRect = StickerTransform.IDENTITY.destRect(1600, 800, 512f, cropSquare = false)
+        assertEquals(0f, fitRect.left, 0.01f)
+        assertEquals(512f, fitRect.right, 0.01f)
+        assertEquals(128f, fitRect.top, 0.01f)
+        assertEquals(384f, fitRect.bottom, 0.01f)
+
+        val fillRect = StickerTransform.IDENTITY.destRect(1600, 800, 512f, cropSquare = true)
+        assertEquals(-256f, fillRect.left, 0.01f)
+        assertEquals(768f, fillRect.right, 0.01f)
+        assertEquals(0f, fillRect.top, 0.01f)
+        assertEquals(512f, fillRect.bottom, 0.01f)
+
+        // Shrinking to 0.5x and panning right by 0.25 shifts center to 384 px
+        val shrunk = StickerTransform(scale = 0.5f, offsetX = 0.25f, offsetY = -0.1f)
+        val shrunkRect = shrunk.destRect(1000, 1000, 512f, cropSquare = false)
+        assertEquals(256f, shrunkRect.width, 0.01f)
+        assertEquals(384f, shrunkRect.centerX, 0.01f)
+        assertEquals(256f - 51.2f, shrunkRect.centerY, 0.01f)
+        assertFalse(shrunk.isIdentity)
+
+        // Clamping enforces scale bounds and keeps a visible slice inside [0..512]
+        val extreme = StickerTransform(scale = 10f, offsetX = 50f, offsetY = -50f)
+            .clamped(sourceWidth = 1000, sourceHeight = 1000, cropSquare = false)
+        assertEquals(StickerTransform.MAX_SCALE, extreme.scale, 0.001f)
+        val extremeRect = extreme.destRect(1000, 1000, 512f, cropSquare = false)
+        assertTrue(extremeRect.left <= 512f * 0.86f)
+        assertTrue(extremeRect.bottom >= 512f * 0.14f)
+
+        val tiny = StickerTransform(scale = 0.01f, offsetX = 10f, offsetY = 10f)
+            .clamped(sourceWidth = 1000, sourceHeight = 1000, cropSquare = false)
+        assertEquals(StickerTransform.MIN_SCALE, tiny.scale, 0.001f)
+
+        // Zooming around an off-center pivot keeps that canvas point mapped to the same source pixel
+        val initial = StickerTransform(scale = 1.5f, offsetX = 0.12f, offsetY = -0.08f)
+        val pivotX = 0.3f
+        val pivotY = 0.7f
+        val beforeRect = initial.destRect(1000, 1000, 1f, cropSquare = false)
+        val srcNormXBefore = (pivotX - beforeRect.left) / beforeRect.width
+        val srcNormYBefore = (pivotY - beforeRect.top) / beforeRect.height
+
+        val zoomed = initial.zoomAround(
+            zoomFactor = 1.6f,
+            pivotX = pivotX,
+            pivotY = pivotY,
+            sourceWidth = 1000,
+            sourceHeight = 1000,
+            cropSquare = false,
+        )
+        val afterRect = zoomed.destRect(1000, 1000, 1f, cropSquare = false)
+        val srcNormXAfter = (pivotX - afterRect.left) / afterRect.width
+        val srcNormYAfter = (pivotY - afterRect.top) / afterRect.height
+        assertEquals(srcNormXBefore, srcNormXAfter, 0.001f)
+        assertEquals(srcNormYBefore, srcNormYAfter, 0.001f)
+    }
+
+    @Test
     fun stickerSupportedUrlExtractsSocialAndDirectMedia() {
         assertEquals(
             "https://vt.tiktok.com/ZSGdd1gWu/",

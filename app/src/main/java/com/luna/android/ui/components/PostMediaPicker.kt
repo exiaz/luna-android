@@ -57,12 +57,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.luna.android.R
 import com.luna.android.extractor.ExtractedMedia
 import com.luna.android.extractor.VideoVariant
 import com.luna.android.ui.model.formatBytes
@@ -73,6 +75,7 @@ import com.luna.android.ui.theme.LunaTypography
 @Composable
 fun PostMediaPickerDialog(
     items: List<ExtractedMedia>,
+    knownIndices: Set<Int> = emptySet(),
     onDismiss: () -> Unit,
     onConfirm: (List<ExtractedMedia>) -> Unit,
 ) {
@@ -115,6 +118,8 @@ fun PostMediaPickerDialog(
                 ) {
                     PostMediaPickerSheet(
                         items = items,
+                        selectedIndices = knownIndices.associateWith { false },
+                        knownIndices = knownIndices,
                         onDismiss = onDismiss,
                         onConfirm = onConfirm,
                     )
@@ -128,6 +133,7 @@ fun PostMediaPickerDialog(
 internal fun PostMediaPickerSheet(
     items: List<ExtractedMedia>,
     selectedIndices: Map<Int, Boolean> = emptyMap(),
+    knownIndices: Set<Int> = emptySet(),
     onDismiss: () -> Unit,
     onConfirm: (List<ExtractedMedia>) -> Unit,
 ) {
@@ -166,7 +172,7 @@ internal fun PostMediaPickerSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Select Media ($selectedCount/${items.size})",
+                    text = stringResource(R.string.picker_title, selectedCount, items.size),
                     style = LunaTypography.PageTitle.copy(fontSize = 18.sp),
                     color = colors.text,
                 )
@@ -187,10 +193,10 @@ internal fun PostMediaPickerSheet(
                     ) {
                         Text(
                             text = when (activeFilter) {
-                                SnifferMediaFilter.ALL -> if (allVisibleSelected) "Deselect All" else "Select All"
-                                else -> if (allVisibleSelected) "Deselect Visible" else "Select Visible"
+                                SnifferMediaFilter.ALL -> if (allVisibleSelected) stringResource(R.string.picker_deselect_all) else stringResource(R.string.picker_select_all)
+                                else -> if (allVisibleSelected) stringResource(R.string.picker_deselect_visible) else stringResource(R.string.picker_select_visible)
                             },
-                            style = LunaTypography.Chip.copy(fontSize = 12.sp),
+                            style = LunaTypography.Chip,
                             color = colors.accent,
                         )
                     }
@@ -204,7 +210,7 @@ internal fun PostMediaPickerSheet(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close media picker",
+                            contentDescription = stringResource(R.string.action_close),
                             tint = colors.text,
                             modifier = Modifier.size(18.dp),
                         )
@@ -218,7 +224,7 @@ internal fun PostMediaPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     SnifferMediaFilter.entries.forEach { option ->
-                        SnifferFilterChip(option.label, activeFilter == option) { filter = option }
+                        SnifferFilterChip(stringResource(option.labelRes()), activeFilter == option) { filter = option }
                     }
                 }
             }
@@ -280,7 +286,7 @@ internal fun PostMediaPickerSheet(
                             ) {
                                 Text(
                                     text = "#${index + 1} · ${if (item.isVideo) "MP4" else "JPG"}",
-                                    fontSize = 11.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (item.isVideo) colors.accent else colors.photo,
                                 )
@@ -311,7 +317,7 @@ internal fun PostMediaPickerSheet(
                         }
 
                         Text(
-                            text = item.fileName.ifBlank { "${if (item.isVideo) "Video" else "Photo"} ${index + 1}" },
+                            text = item.fileName.ifBlank { "${stringResource(if (item.isVideo) R.string.cat_video else R.string.media_photo)} ${index + 1}" },
                             style = LunaTypography.CardTitle.copy(fontSize = 13.sp),
                             color = colors.text,
                             maxLines = 1,
@@ -321,7 +327,7 @@ internal fun PostMediaPickerSheet(
                             if ((selectedMedia.width ?: 0) > 0 && (selectedMedia.height ?: 0) > 0) {
                                 append("${selectedMedia.width} × ${selectedMedia.height}")
                             } else {
-                                append("Resolution unknown")
+                                append(stringResource(R.string.resolution_unknown))
                             }
                             item.videoVariants.firstOrNull { it.url == selectedMedia.url }?.sizeBytes?.let {
                                 append(" · ${formatBytes(it)}")
@@ -329,11 +335,18 @@ internal fun PostMediaPickerSheet(
                         }
                         Text(
                             text = meta,
-                            style = LunaTypography.Meta.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                            style = LunaTypography.Meta.copy(fontFeatureSettings = "tnum"),
                             color = colors.muted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (index in knownIndices) {
+                            Text(
+                                text = stringResource(R.string.duplicate_badge),
+                                style = LunaTypography.Meta,
+                                color = colors.warn,
+                            )
+                        }
                         if (item.videoVariants.size > 1) {
                             VideoQualityMenu(item.videoVariants, selectedMedia.url) {
                                 selectedVideoUrls[keys[index]] = it
@@ -345,8 +358,8 @@ internal fun PostMediaPickerSheet(
 
             if (selectedCount == 0) {
                 Text(
-                    text = "Select at least 1 media item to queue.",
-                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    text = stringResource(R.string.picker_select_one),
+                    style = LunaTypography.Meta,
                     color = colors.warn,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
@@ -366,7 +379,7 @@ internal fun PostMediaPickerSheet(
                     border = BorderStroke(1.dp, colors.line),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text("Cancel", color = colors.text, maxLines = 1, softWrap = false)
+                    Text(stringResource(R.string.action_cancel), color = colors.text, maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = {
@@ -384,7 +397,7 @@ internal fun PostMediaPickerSheet(
                     modifier = Modifier.weight(1.3f).heightIn(min = 48.dp),
                 ) {
                     Text(
-                        text = "Download ($selectedCount)",
+                        text = stringResource(R.string.action_download_count, selectedCount),
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false,
@@ -399,10 +412,10 @@ internal fun PostMediaPickerSheet(
 private fun VideoQualityMenu(variants: List<VideoVariant>, selectedUrl: String, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val current = variants.firstOrNull { it.url == selectedUrl } ?: variants.first()
-    val selectedLabel = if (current == variants.first()) "Best" else "${current.width} × ${current.height}"
+    val selectedLabel = if (current == variants.first()) stringResource(R.string.quality_best) else "${current.width} × ${current.height}"
     Box {
         TextButton(onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-            Text("Quality · $selectedLabel", color = LunaTheme.colors.accent, fontSize = 12.sp)
+            Text(stringResource(R.string.quality_selected, selectedLabel), color = LunaTheme.colors.accent, fontSize = 13.sp)
         }
         DropdownMenu(
             expanded = expanded,
@@ -411,7 +424,7 @@ private fun VideoQualityMenu(variants: List<VideoVariant>, selectedUrl: String, 
         ) {
             variants.forEachIndexed { index, variant ->
                 val label = buildString {
-                    if (index == 0) append("Best")
+                    if (index == 0) append(stringResource(R.string.quality_best))
                     if (variant.width != null && variant.height != null) {
                         if (index == 0) append(" · ")
                         append("${variant.width} × ${variant.height}")
@@ -421,7 +434,7 @@ private fun VideoQualityMenu(variants: List<VideoVariant>, selectedUrl: String, 
                 DropdownMenuItem(
                     text = { Text(label, color = LunaTheme.colors.text) },
                     trailingIcon = if (variant.url == current.url) {
-                        { Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = LunaTheme.colors.accent) }
+                        { Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.state_selected), tint = LunaTheme.colors.accent) }
                     } else null,
                     onClick = {
                         onSelect(variant.url)

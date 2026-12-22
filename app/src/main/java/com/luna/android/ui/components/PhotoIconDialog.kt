@@ -1,5 +1,7 @@
 package com.luna.android.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.luna.android.R
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.Image
@@ -72,7 +74,7 @@ fun PhotoIconDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.card,
-        title = { Text("Icon from photo", style = LunaTypography.CardTitle, color = colors.text) },
+        title = { Text(stringResource(R.string.photo_icon_title), style = LunaTypography.CardTitle, color = colors.text) },
         text = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -80,13 +82,13 @@ fun PhotoIconDialog(
             ) {
                 val preview = previewBitmap
                 if (decodeFailed) {
-                    Text("Can't read this image. Try a JPG or PNG.", style = LunaTypography.Meta, color = colors.muted)
+                    Text(stringResource(R.string.photo_icon_unreadable), style = LunaTypography.Meta, color = colors.muted)
                 } else if (preview == null) {
-                    Text("Loading…", style = LunaTypography.Meta, color = colors.muted)
+                    Text(stringResource(R.string.status_loading), style = LunaTypography.Meta, color = colors.muted)
                 } else {
                     Image(
                         bitmap = preview.asImageBitmap(),
-                        contentDescription = "Icon preview",
+                        contentDescription = stringResource(R.string.photo_icon_preview),
                         modifier = Modifier.size(160.dp).clip(CircleShape),
                     )
                 }
@@ -98,7 +100,7 @@ fun PhotoIconDialog(
                         colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent),
                     )
                     Text(
-                        "Your photo becomes the logo inside Luna. Android can't swap the launcher icon itself, so Luna also offers a home-screen shortcut with your photo.",
+                        stringResource(R.string.photo_icon_body),
                         style = LunaTypography.Meta,
                         color = colors.muted,
                     )
@@ -123,8 +125,8 @@ fun PhotoIconDialog(
                         result.fold(onSuccess = onDone, onFailure = { onError() })
                     }
                 },
-            ) { Text("Apply", color = colors.accent) }
+            ) { Text(stringResource(R.string.action_apply), color = colors.accent) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.muted) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), color = colors.muted) } },
     )
 }

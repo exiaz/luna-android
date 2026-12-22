@@ -62,6 +62,14 @@ class SnifferModelsTest {
     }
 
     @Test
+    fun mediaDetailsShowDurationAndResolutionWhenKnown() {
+        assertEquals("0:32 · 1080×1920", mediaDetailsLabel(32_100L, 1080, 1920))
+        assertEquals("1:01:05", mediaDetailsLabel(3_665_000L, 0, 0))
+        assertEquals("640×480", mediaDetailsLabel(0L, 640, 480))
+        assertEquals("", mediaDetailsLabel(0L, -1, -1))
+    }
+
+    @Test
     fun filenameFollowsUrlFormatBeforePreference() {
         val webp = DetectedMediaItem(url = "https://cdn.example.com/p/photo.webp?x=1")
         assertTrue(webp.suggestedFileName(PhotoDownloadFormat.PNG).endsWith(".webp"))

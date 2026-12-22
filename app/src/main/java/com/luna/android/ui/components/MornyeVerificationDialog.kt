@@ -1,5 +1,7 @@
 package com.luna.android.ui.components
 
+import androidx.compose.ui.res.stringResource
+import com.luna.android.R
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
@@ -147,7 +149,7 @@ fun MornyeVerificationDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Complete Verification",
+                                text = stringResource(R.string.verify_title),
                                 style = LunaTypography.CardTitle.copy(fontSize = 14.5.sp),
                                 color = colors.text,
                                 maxLines = 1,
@@ -174,7 +176,7 @@ fun MornyeVerificationDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Reload",
+                                contentDescription = stringResource(R.string.action_reload),
                                 tint = colors.text,
                                 modifier = Modifier.size(17.dp),
                             )
@@ -186,26 +188,26 @@ fun MornyeVerificationDialog(
                                         Intent(Intent.ACTION_VIEW, Uri.parse(challenge.authUrl))
                                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                     )
-                                }.onFailure { notice = "Couldn't open external browser." }
+                                }.onFailure { notice = context.getString(R.string.verify_no_browser) }
                             },
                             shape = LunaShapes.Chip,
                             border = BorderStroke(1.dp, colors.line),
                             contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
                         ) {
-                            Text("Browser", fontSize = 11.5.sp, color = colors.text, maxLines = 1)
+                            Text(stringResource(R.string.nav_browser), fontSize = 13.sp, color = colors.text, maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = {
                                 val pasted = clipboard.getText()?.text.orEmpty()
                                 if (!trySubmitCallback(pasted)) {
-                                    notice = "Copy the callback link from the verification page, then tap Paste."
+                                    notice = context.getString(R.string.verify_copy_callback)
                                 }
                             },
                             shape = LunaShapes.Chip,
                             border = BorderStroke(1.dp, colors.line),
                             contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
                         ) {
-                            Text("Paste", fontSize = 11.5.sp, color = colors.accent, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(stringResource(R.string.action_paste), fontSize = 13.sp, color = colors.accent, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                         Box(
                             modifier = Modifier
@@ -217,7 +219,7 @@ fun MornyeVerificationDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close verification",
+                                contentDescription = stringResource(R.string.verify_close),
                                 tint = colors.text,
                                 modifier = Modifier.size(17.dp),
                             )
@@ -289,7 +291,7 @@ fun MornyeVerificationDialog(
                                     private fun interceptMornye(url: String): Boolean {
                                         if (!url.startsWith("mornye://", ignoreCase = true)) return false
                                         if (!trySubmitCallback(url)) {
-                                            notice = "Verification callback state mismatch. Please retry."
+                                            notice = context.getString(R.string.verify_mismatch)
                                         }
                                         return true
                                     }

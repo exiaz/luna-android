@@ -18,6 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.view.Surface
 import android.view.TextureView
@@ -32,6 +33,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -60,6 +66,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
@@ -70,6 +78,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -100,10 +109,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -115,6 +127,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -123,11 +137,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.luna.android.R
 import com.luna.android.extractor.UrlExtractor
+import com.luna.android.sticker.ScrubFrames
+import com.luna.android.sticker.ScrubTimeline
 import com.luna.android.sticker.StickerAnimated
 import com.luna.android.sticker.StickerEntry
 import com.luna.android.sticker.StickerImage
 import com.luna.android.sticker.StickerPackStore
 import com.luna.android.sticker.StickerSound
+import com.luna.android.sticker.StickerTransform
 import com.luna.android.ui.components.LocalMediaThumbnail
 import com.luna.android.ui.components.LocalOverlayInsets
 import com.luna.android.ui.components.LunaCard
@@ -144,6 +161,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -154,6 +172,8 @@ private val STUDIO_MEDIA_CATEGORIES = setOf(MediaCategory.PHOTO, MediaCategory.V
 private val DIRECT_MEDIA_EXTENSIONS = setOf(
     "mp4", "webm", "mov", "mkv", "gif", "jpg", "jpeg", "png", "webp", "mp3", "m4a", "wav", "ogg", "opus",
 )
+
+private const val SCRUB_SETTLE_MS = 120L
 
 private data class StudioStatus(val text: String, val isError: Boolean)
 
@@ -200,13 +220,19 @@ fun StickerStudioScreen(
     var sourceLabel by remember { mutableStateOf<String?>(null) }
     var animatedStickerMode by remember { mutableStateOf(false) }
     var cropSquare by remember { mutableStateOf(false) }
+    var stickerTransform by remember { mutableStateOf(StickerTransform.IDENTITY) }
     var startMs by remember { mutableFloatStateOf(0f) }
     var lengthMs by remember { mutableFloatStateOf(4_000f) }
     var scrubPositionMs by remember { mutableStateOf<Int?>(null) }
     var livePlayheadMs by remember { mutableStateOf<Int?>(null) }
+    // Position of the prepared frame on screen; it stays until the exact frame is ready.
+    var scrubHoldMs by remember { mutableStateOf<Int?>(null) }
+    var dragPrecision by remember { mutableStateOf<Float?>(null) }
+    var frameStepJob by remember { mutableStateOf<Job?>(null) }
     var withSound by remember { mutableStateOf(false) }
     var emoji by remember { mutableStateOf(STUDIO_EMOJIS.first()) }
-    var preview by remember { mutableStateOf<Bitmap?>(null) }
+    var sourceBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var videoFirstFrameReady by remember { mutableStateOf(false) }
     var loadingPreview by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var encodeProgress by remember { mutableFloatStateOf(0f) }
@@ -262,6 +288,7 @@ fun StickerStudioScreen(
         val uri = item.contentUri?.let(Uri::parse) ?: item.localFilePath?.let { Uri.fromFile(File(it)) } ?: return
         stopAudioPreview()
         scrubPositionMs = null
+        scrubHoldMs = null
         rawExistingAnimatedWebp = null
         status = if (fromLink) StudioStatus(msgLinkReady, isError = false) else null
         val isVideo = item.category == MediaCategory.VIDEO
@@ -271,6 +298,8 @@ fun StickerStudioScreen(
         sourceLabel = item.name
         animatedStickerMode = isVideo
         cropSquare = isVideo
+        stickerTransform = StickerTransform.IDENTITY
+        videoFirstFrameReady = false
         startMs = 0f
         lengthMs = if (isVideo) 4_000f else 5_000f
         withSound = (isVideo || isAudio) && StickerSound.isSupported
@@ -361,6 +390,36 @@ fun StickerStudioScreen(
         }
     }
 
+    val scrubTimeline = remember(visualSource?.uri, isVideoVisual, durationMs) {
+        if (isVideoVisual && durationMs > 0L) ScrubTimeline<ImageBitmap>(durationMs) else null
+    }
+    var scrubTimelineReady by remember(scrubTimeline) { mutableStateOf(false) }
+    LaunchedEffect(scrubTimeline, busy, isScreenResumed) {
+        val uri = visualSource?.uri
+        if (scrubTimeline == null || uri == null || busy || !isScreenResumed || scrubTimeline.complete) return@LaunchedEffect
+        delay(300)
+        withContext(Dispatchers.IO) { ScrubFrames.fill(context, uri, scrubTimeline) { isActive } }
+        scrubTimelineReady = scrubTimeline.complete
+    }
+    val scrubFrame = remember(scrubTimeline, scrubHoldMs) { scrubHoldMs?.let { scrubTimeline?.nearest(it.toLong()) } }
+
+    fun scrubTo(posMs: Int) {
+        frameStepJob?.cancel()
+        scrubPositionMs = posMs
+        scrubHoldMs = posMs
+    }
+
+    fun onExactFrameShown(posMs: Int) {
+        if (scrubPositionMs == null || scrubPositionMs == posMs) scrubHoldMs = null
+    }
+    LaunchedEffect(scrubHoldMs, scrubPositionMs) {
+        // Never leave a prepared frame on screen when the player does not answer.
+        if (scrubHoldMs != null && scrubPositionMs == null) {
+            delay(1_000)
+            scrubHoldMs = null
+        }
+    }
+
     // Fast 8-frame video filmstrip for visual trimming context (OPTION_CLOSEST_SYNC ~40 ms total).
     val filmstripFrames by produceState<List<ImageBitmap>>(emptyList(), visualSource?.uri, isVideoVisual, durationMs) {
         val uri = visualSource?.uri
@@ -369,6 +428,11 @@ fun StickerStudioScreen(
         } else {
             emptyList()
         }
+    }
+    // Replaces the quick strip, whose nearest-keyframe pictures repeat on videos with few keyframes.
+    val exactFilmstrip = remember(scrubTimeline, scrubTimelineReady) {
+        if (scrubTimeline == null || !scrubTimelineReady) emptyList()
+        else (0 until 8).mapNotNull { scrubTimeline.nearest((durationMs * (it + 0.5f) / 8f).toLong()) }
     }
 
     // Enforce clear, error-proof max duration caps (6.0 s smooth animated, 9.9 s static + sound).
@@ -442,12 +506,15 @@ fun StickerStudioScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         stopAudioPreview()
         scrubPositionMs = null
+        scrubHoldMs = null
         rawExistingAnimatedWebp = null
         status = null
         val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
         val pickedIsVideo = mime.startsWith("video/")
         val keepingSeparateAudio = !pickedIsVideo && audioSourceUri != null && visualSource?.isAudio == true
         visualSource = StudioVisualSource(uri = uri, isVideo = pickedIsVideo, isAudio = false)
+        stickerTransform = StickerTransform.IDENTITY
+        videoFirstFrameReady = false
         if (pickedIsVideo) {
             audioSourceUri = uri
             animatedStickerMode = true
@@ -555,31 +622,28 @@ fun StickerStudioScreen(
     }
 
     val staticPreviewAtMs = scrubPositionMs?.toLong() ?: clampedStartMs.toLong()
-    LaunchedEffect(visualSource, cropSquare, if (isVideoVisual) staticPreviewAtMs / 100 else 0L) {
+    LaunchedEffect(visualSource, if (isVideoVisual) staticPreviewAtMs else 0L) {
         val currentVisual = visualSource
         if (currentVisual == null) {
-            preview = null
+            sourceBitmap = null
             loadingPreview = false
             return@LaunchedEffect
         }
-        if (preview == null) loadingPreview = true
-        delay(35)
-        preview = withContext(Dispatchers.IO) {
-            val source = StickerImage.loadSource(
+        if (sourceBitmap == null) loadingPreview = true
+        delay(if (scrubFrame != null) SCRUB_SETTLE_MS else 35L)
+        sourceBitmap = withContext(Dispatchers.IO) {
+            StickerImage.loadSource(
                 context = context,
                 uri = currentVisual.uri,
                 isVideo = currentVisual.isVideo,
                 isAudio = currentVisual.isAudio,
                 atMs = if (currentVisual.isVideo) staticPreviewAtMs else 0L,
             )
-            source?.let { src ->
-                val fitted = StickerImage.fit(src, cropSquare = cropSquare)
-                if (fitted !== src) src.recycle()
-                fitted
-            }
         }
         loadingPreview = false
+        if (!isAnimatedOutput) onExactFrameShown(staticPreviewAtMs.toInt())
     }
+    val sourceImageBitmap = remember(sourceBitmap) { sourceBitmap?.asImageBitmap() }
 
     val packThumbs by produceState<Map<String, ImageBitmap>>(emptyMap(), resolvedPackId, pack.version) {
         value = withContext(Dispatchers.IO) {
@@ -633,7 +697,7 @@ fun StickerStudioScreen(
 
     fun save() {
         val currentVisual = visualSource
-        val image = preview ?: return
+        val srcBitmap = sourceBitmap ?: return
         stopAudioPreview()
         busy = true
         encodeProgress = 0.05f
@@ -649,6 +713,7 @@ fun StickerStudioScreen(
         val soundUri = audioSourceUri
         val includeSound = withSound && soundUri != null
         val cropArg = cropSquare
+        val transformArg = stickerTransform
 
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -673,6 +738,7 @@ fun StickerStudioScreen(
                                     startMs = startArg,
                                     clipDurationMs = lengthArg,
                                     cropSquare = cropArg,
+                                    transform = transformArg,
                                     onProgress = { progress, stage ->
                                         scope.launch(Dispatchers.Main.immediate) {
                                             encodeProgress = progress
@@ -682,21 +748,36 @@ fun StickerStudioScreen(
                                 )
                                 encoded.webp to encoded.tray
                             }
-                            existingRawWebp != null -> {
+                            existingRawWebp != null && transformArg.isIdentity && !cropArg -> {
                                 scope.launch(Dispatchers.Main.immediate) {
                                     encodeProgress = 0.75f
                                     encodeStage = StickerAnimated.Stage.COMPRESSING
                                 }
-                                existingRawWebp to StickerImage.encodeTray(image)
+                                val fittedTraySrc = StickerImage.fit(srcBitmap, size = StickerImage.SIZE, cropSquare = false)
+                                try {
+                                    existingRawWebp to StickerImage.encodeTray(fittedTraySrc)
+                                } finally {
+                                    if (fittedTraySrc !== srcBitmap) fittedTraySrc.recycle()
+                                }
                             }
                             else -> {
                                 scope.launch(Dispatchers.Main.immediate) {
                                     encodeProgress = 0.65f
                                     encodeStage = StickerAnimated.Stage.COMPRESSING
                                 }
-                                val webp = StickerImage.encodeAnimatedStaticWebp(image)
-                                val tray = StickerImage.encodeTray(image)
-                                webp to tray
+                                val rendered = StickerImage.fit(
+                                    source = srcBitmap,
+                                    size = StickerImage.SIZE,
+                                    cropSquare = cropArg,
+                                    transform = transformArg,
+                                )
+                                try {
+                                    val webp = StickerImage.encodeAnimatedStaticWebp(rendered)
+                                    val tray = StickerImage.encodeTray(rendered)
+                                    webp to tray
+                                } finally {
+                                    if (rendered !== srcBitmap) rendered.recycle()
+                                }
                             }
                         }
 
@@ -706,7 +787,7 @@ fun StickerStudioScreen(
                             encodeStage = StickerAnimated.Stage.FINALIZING
                         }
                         try {
-                            val isMotion = targetAnimated || existingRawWebp != null
+                            val isMotion = targetAnimated || (existingRawWebp != null && transformArg.isIdentity && !cropArg)
                             when {
                                 replacingTarget != null -> {
                                     resolvedPackId to store.replace(
@@ -899,162 +980,107 @@ fun StickerStudioScreen(
                             color = if (isAnimatedOutput) colors.accent else colors.muted,
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(colors.tile)
-                            .clickable(enabled = !busy, role = Role.Button) {
-                                stopAudioPreview()
-                                scrubPositionMs = null
-                                visualSource = null
-                                audioSourceUri = null
-                                sourceLabel = null
-                                preview = null
-                                status = null
-                            },
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = stringResource(R.string.action_clear),
-                            tint = colors.muted,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        if (!stickerTransform.isIdentity) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 32.dp)
+                                    .clip(LunaShapes.Chip)
+                                    .background(colors.accentSoft)
+                                    .border(1.dp, colors.accent.copy(alpha = 0.7f), LunaShapes.Chip)
+                                    .clickable(enabled = !busy, role = Role.Button) {
+                                        stickerTransform = StickerTransform.IDENTITY
+                                    }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sticker_reset_transform),
+                                    style = LunaTypography.Chip.copy(fontSize = 11.sp),
+                                    color = colors.accent,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.tile)
+                                .clickable(enabled = !busy, role = Role.Button) {
+                                    stopAudioPreview()
+                                    scrubPositionMs = null
+                                    scrubHoldMs = null
+                                    visualSource = null
+                                    audioSourceUri = null
+                                    sourceLabel = null
+                                    sourceBitmap = null
+                                    stickerTransform = StickerTransform.IDENTITY
+                                    videoFirstFrameReady = false
+                                    status = null
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.action_clear),
+                                tint = colors.muted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(126.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .border(
-                                width = if (scrubPositionMs != null) 1.5.dp else 1.dp,
-                                color = if (scrubPositionMs != null) colors.accent else colors.line,
-                                shape = RoundedCornerShape(16.dp),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        StudioCheckerboard(modifier = Modifier.fillMaxSize())
-                        val bitmap = preview
-                        val activeVideoUri = visualSource?.uri
-                        if (bitmap != null) {
-                            Image(
-                                bitmap = bitmap.asImageBitmap(),
-                                contentDescription = stringResource(R.string.sticker_preview),
-                                modifier = Modifier.fillMaxSize().padding(3.dp),
-                                contentScale = ContentScale.Fit,
-                            )
-                        } else if (!loadingPreview) {
-                            Text(
-                                text = stringResource(R.string.sticker_no_image),
-                                style = LunaTypography.Meta,
-                                color = colors.muted,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(10.dp),
-                            )
-                        }
-                        if (isAnimatedOutput && activeVideoUri != null && !busy) {
-                            StudioAnimatedVideoPreview(
-                                uri = activeVideoUri,
-                                startMs = clampedStartMs.toInt(),
-                                lengthMs = effectiveLengthMs.toInt(),
-                                scrubPositionMs = scrubPositionMs,
-                                cropSquare = cropSquare,
-                                soundOn = isPlayingPreview && audioSourceUri == activeVideoUri,
-                                paused = !isScreenResumed,
-                                onPlayheadChanged = { pos -> livePlayheadMs = pos },
-                                modifier = Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(13.dp)),
-                            )
-                        }
-                        if (isAnimatedOutput && !loadingPreview) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(5.dp)
-                                    .clip(LunaShapes.Chip)
-                                    .background(Color(0xCC141C0B))
-                                    .border(1.dp, colors.accent.copy(alpha = 0.6f), LunaShapes.Chip)
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                            ) {
-                                Text(
-                                    text = if (scrubPositionMs != null) "TRIM" else "MOTION",
-                                    style = LunaTypography.Chip.copy(fontSize = 9.sp),
-                                    color = colors.accent,
-                                )
-                            }
-                        }
-                        scrubPositionMs?.let { scrubMs ->
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(5.dp)
-                                    .clip(LunaShapes.Chip)
-                                    .background(Color(0xD90D0E12))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            ) {
-                                Text(
-                                    text = studioFormatClock(scrubMs.toFloat()),
-                                    style = LunaTypography.Chip.copy(fontSize = 10.sp),
-                                    color = colors.accent,
-                                )
-                            }
-                        }
-                        if (loadingPreview) {
-                            Box(
-                                modifier = Modifier.fillMaxSize().background(Color(0x66000000)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    strokeWidth = 2.dp,
-                                    color = colors.accent,
-                                )
-                            }
-                        }
-                    }
+                    val canvasSide = if (isVideoVisual) 196.dp else 212.dp
+                    val activeVideoUri = visualSource?.uri
+                    StudioInteractiveCanvas(
+                        sourceImage = sourceImageBitmap,
+                        sourceWidth = sourceBitmap?.width ?: StickerImage.SIZE,
+                        sourceHeight = sourceBitmap?.height ?: StickerImage.SIZE,
+                        cropSquare = cropSquare,
+                        transform = stickerTransform,
+                        onTransformChange = { stickerTransform = it },
+                        isAnimatedVideo = isAnimatedOutput && activeVideoUri != null && !busy,
+                        videoUri = activeVideoUri,
+                        videoStartMs = clampedStartMs.toInt(),
+                        videoLengthMs = effectiveLengthMs.toInt(),
+                        scrubPositionMs = scrubPositionMs,
+                        scrubFrame = scrubFrame,
+                        onExactFrameShown = ::onExactFrameShown,
+                        soundOn = isPlayingPreview && audioSourceUri == activeVideoUri,
+                        paused = !isScreenResumed,
+                        videoFirstFrameReady = videoFirstFrameReady,
+                        onVideoFirstFrameReady = { videoFirstFrameReady = true },
+                        onPlayheadChanged = { pos -> livePlayheadMs = pos },
+                        loading = loadingPreview,
+                        enabled = !busy && sourceImageBitmap != null,
+                        modifier = Modifier.size(canvasSide),
+                    )
+                    Text(
+                        text = stringResource(R.string.sticker_drag_resize_hint),
+                        style = LunaTypography.Meta.copy(fontSize = 10.5.sp),
+                        color = colors.faint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
 
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        if (isVideoVisual) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(LunaShapes.Control)
-                                    .background(colors.panel)
-                                    .border(1.dp, colors.line, LunaShapes.Control)
-                                    .padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                StudioSegmentedOption(
-                                    label = stringResource(R.string.sticker_mode_animated),
-                                    selected = animatedStickerMode,
-                                    enabled = !busy,
-                                    onClick = {
-                                        animatedStickerMode = true
-                                        lengthMs = lengthMs.coerceAtMost(StickerAnimated.MAX_DURATION_MS.toFloat())
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                StudioSegmentedOption(
-                                    label = stringResource(R.string.sticker_mode_static),
-                                    selected = !animatedStickerMode,
-                                    enabled = !busy,
-                                    onClick = { animatedStickerMode = false },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
+                Spacer(Modifier.height(8.dp))
 
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isVideoVisual) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1065,66 +1091,102 @@ fun StickerStudioScreen(
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             StudioSegmentedOption(
+                                label = stringResource(R.string.sticker_mode_animated),
+                                selected = animatedStickerMode,
+                                enabled = !busy,
+                                onClick = {
+                                    animatedStickerMode = true
+                                    videoFirstFrameReady = false
+                                    lengthMs = lengthMs.coerceAtMost(StickerAnimated.MAX_DURATION_MS.toFloat())
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            StudioSegmentedOption(
+                                label = stringResource(R.string.sticker_mode_static),
+                                selected = !animatedStickerMode,
+                                enabled = !busy,
+                                onClick = { animatedStickerMode = false },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .clip(LunaShapes.Control)
+                                .background(colors.panel)
+                                .border(1.dp, colors.line, LunaShapes.Control)
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            StudioSegmentedOption(
                                 label = stringResource(R.string.sticker_fit),
                                 selected = !cropSquare,
                                 enabled = !busy,
-                                onClick = { cropSquare = false },
+                                onClick = {
+                                    cropSquare = false
+                                    stickerTransform = StickerTransform.IDENTITY
+                                },
                                 modifier = Modifier.weight(1f),
                             )
                             StudioSegmentedOption(
                                 label = stringResource(R.string.sticker_fill),
                                 selected = cropSquare,
                                 enabled = !busy,
-                                onClick = { cropSquare = true },
+                                onClick = {
+                                    cropSquare = true
+                                    stickerTransform = StickerTransform.IDENTITY
+                                },
                                 modifier = Modifier.weight(1f),
                             )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    mediaPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                                    )
-                                },
-                                enabled = !busy,
-                                shape = LunaShapes.Control,
-                                border = BorderStroke(1.dp, colors.line),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 38.dp),
-                            ) {
-                                Icon(LunaIcons.Image, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = stringResource(if (preview == null) R.string.sticker_choose_image else R.string.sticker_pick_image),
-                                    color = colors.text,
-                                    style = LunaTypography.Chip.copy(fontSize = 11.sp),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                        OutlinedButton(
+                            onClick = {
+                                mediaPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
                                 )
-                            }
-                            if (StickerSound.isSupported && !isVideoVisual) {
-                                OutlinedButton(
-                                    onClick = { audioPicker.launch(arrayOf("audio/*")) },
-                                    enabled = !busy,
-                                    shape = LunaShapes.Control,
-                                    border = BorderStroke(1.dp, colors.line),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                    modifier = Modifier.weight(1f).heightIn(min = 38.dp),
-                                ) {
-                                    Icon(LunaIcons.MusicNote, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = stringResource(R.string.sticker_add_audio_file),
-                                        color = colors.text,
-                                        style = LunaTypography.Chip.copy(fontSize = 11.sp),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                            },
+                            enabled = !busy,
+                            shape = LunaShapes.Control,
+                            border = BorderStroke(1.dp, colors.line),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(0.9f).heightIn(min = 40.dp),
+                        ) {
+                            Icon(LunaIcons.Image, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(if (sourceBitmap == null) R.string.sticker_choose_image else R.string.sticker_pick_image),
+                                color = colors.text,
+                                style = LunaTypography.Chip.copy(fontSize = 11.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (StickerSound.isSupported && !isVideoVisual) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(LunaShapes.Control)
+                                    .background(if (audioSourceUri != null) colors.accentSoft else Color.Transparent)
+                                    .border(
+                                        1.dp,
+                                        if (audioSourceUri != null) colors.accent.copy(alpha = 0.6f) else colors.line,
+                                        LunaShapes.Control,
                                     )
-                                }
+                                    .clickable(enabled = !busy, role = Role.Button) {
+                                        audioPicker.launch(arrayOf("audio/*"))
+                                    }
+                                    .semantics { contentDescription = "Add audio" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(LunaIcons.MusicNote, contentDescription = null, tint = colors.accent, modifier = Modifier.size(17.dp))
                             }
                         }
                     }
@@ -1583,7 +1645,7 @@ fun StickerStudioScreen(
                         Spacer(Modifier.height(10.dp))
                         val endTrimMs = if (showLengthSlider) clampedStartMs + effectiveLengthMs else clampedStartMs
                         StudioTrimFilmstrip(
-                            frames = filmstripFrames,
+                            frames = exactFilmstrip.ifEmpty { filmstripFrames },
                             durationMs = durationMs.toFloat(),
                             startMs = clampedStartMs,
                             endMs = endTrimMs,
@@ -1601,40 +1663,81 @@ fun StickerStudioScreen(
                                 stopAudioPreview()
                                 lengthMs = newLen.coerceIn(minClipMs, maxClipCap.toFloat())
                             },
-                            onScrub = { posMs -> scrubPositionMs = posMs },
-                            onScrubEnd = { scrubPositionMs = null },
+                            onScrub = ::scrubTo,
+                            onScrubEnd = {
+                                scrubPositionMs = null
+                                dragPrecision = null
+                            },
+                            onPrecision = { dragPrecision = it },
                             modifier = Modifier.fillMaxWidth().height(56.dp),
                         )
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            text = stringResource(R.string.sticker_start, studioFormatClock(clampedStartMs)),
+                            text = stringResource(R.string.sticker_start, studioFormatClock(clampedStartMs, hundredths = true)),
                             style = LunaTypography.Meta.copy(fontSize = 12.sp),
                             color = colors.muted,
                         )
+                        val precision = dragPrecision
                         Text(
-                            text = studioFormatClock(durationMs.toFloat()),
+                            text = when {
+                                precision == null -> studioFormatClock(durationMs.toFloat())
+                                precision == 1f -> stringResource(R.string.sticker_trim_precise_hint)
+                                else -> stringResource(R.string.sticker_trim_precise, (1f / precision).roundToInt())
+                            },
                             style = LunaTypography.Meta.copy(fontSize = 12.sp),
-                            color = colors.faint,
+                            color = if (precision == null) colors.faint else colors.accent,
                         )
                     }
-                    Slider(
-                        value = clampedStartMs,
-                        onValueChange = {
-                            stopAudioPreview()
-                            startMs = it
-                            scrubPositionMs = it.toInt()
-                        },
-                        onValueChangeFinished = { scrubPositionMs = null },
-                        valueRange = 0f..maxOf(maxStartMs, 1f),
-                        enabled = !busy && maxStartMs > 0f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.accent,
-                            activeTrackColor = colors.accent,
-                            inactiveTrackColor = colors.tile,
-                        ),
-                    )
+                    val stepFrame = { direction: Int ->
+                        stopAudioPreview()
+                        val target = (clampedStartMs + direction * (scrubTimeline?.frameMs ?: 33f)).coerceIn(0f, maxStartMs)
+                        startMs = target
+                        // No prepared frame here: neighbours are too close together for it to be right.
+                        scrubHoldMs = null
+                        scrubPositionMs = target.toInt()
+                        frameStepJob?.cancel()
+                        frameStepJob = scope.launch {
+                            delay(1_200)
+                            scrubPositionMs = null
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isVideoVisual) {
+                            StudioFrameStepButton(
+                                icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                label = stringResource(R.string.sticker_frame_previous),
+                                enabled = !busy && clampedStartMs > 0f,
+                                onClick = { stepFrame(-1) },
+                            )
+                        }
+                        Slider(
+                            modifier = Modifier.weight(1f),
+                            value = clampedStartMs,
+                            onValueChange = {
+                                stopAudioPreview()
+                                startMs = it
+                                scrubTo(it.toInt())
+                            },
+                            onValueChangeFinished = { scrubPositionMs = null },
+                            valueRange = 0f..maxOf(maxStartMs, 1f),
+                            enabled = !busy && maxStartMs > 0f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = colors.accent,
+                                activeTrackColor = colors.accent,
+                                inactiveTrackColor = colors.tile,
+                            ),
+                        )
+                        if (isVideoVisual) {
+                            StudioFrameStepButton(
+                                icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                label = stringResource(R.string.sticker_frame_next),
+                                enabled = !busy && clampedStartMs < maxStartMs,
+                                onClick = { stepFrame(1) },
+                            )
+                        }
+                    }
                 }
 
                 if (showLengthSlider) {
@@ -1673,7 +1776,7 @@ fun StickerStudioScreen(
                         onValueChange = {
                             stopAudioPreview()
                             lengthMs = it
-                            scrubPositionMs = (clampedStartMs + it).toInt().coerceAtMost(durationMs.toInt().coerceAtLeast(1))
+                            scrubTo((clampedStartMs + it).toInt().coerceAtMost(durationMs.toInt().coerceAtLeast(1)))
                         },
                         onValueChangeFinished = { scrubPositionMs = null },
                         valueRange = minClipMs..maxOf(maxClipLengthMs, minClipMs + 100f),
@@ -1800,7 +1903,7 @@ fun StickerStudioScreen(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(
                     onClick = ::save,
-                    enabled = !busy && preview != null,
+                    enabled = !busy && sourceBitmap != null,
                     shape = LunaShapes.Control,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.accent,
@@ -2296,7 +2399,35 @@ private fun StudioSegmentedOption(
     }
 }
 
-private enum class TrimDragMode { MOVE, RESIZE_LEFT, RESIZE_RIGHT }
+internal enum class TrimDragMode { MOVE, RESIZE_LEFT, RESIZE_RIGHT }
+
+/** Handles reach outside the clip; on a narrow clip only its outer quarters count, so the middle still moves it. */
+internal fun trimDragModeAt(x: Float, left: Float, right: Float, slop: Float): TrimDragMode {
+    val inside = minOf(slop, (right - left) / 4f)
+    return when (x) {
+        in right - inside..right + slop -> TrimDragMode.RESIZE_RIGHT
+        in left - slop..left + inside -> TrimDragMode.RESIZE_LEFT
+        else -> TrimDragMode.MOVE
+    }
+}
+
+/** Drag speed by how far the finger is above or below the strip. */
+internal fun trimPrecision(y: Float, height: Float, stepPx: Float): Float {
+    val away = maxOf(-y, y - height)
+    return when {
+        away < stepPx -> 1f
+        away < stepPx * 2.5f -> 0.25f
+        else -> 0.1f
+    }
+}
+
+@Composable
+private fun StudioFrameStepButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    val colors = LunaTheme.colors
+    IconButton(onClick = onClick, enabled = enabled) {
+        Icon(imageVector = icon, contentDescription = label, tint = if (enabled) colors.text else colors.faint)
+    }
+}
 
 @Composable
 private fun StudioTrimFilmstrip(
@@ -2314,6 +2445,7 @@ private fun StudioTrimFilmstrip(
     onChangeLength: (Float) -> Unit,
     onScrub: (Int) -> Unit,
     onScrubEnd: () -> Unit,
+    onPrecision: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
@@ -2331,6 +2463,9 @@ private fun StudioTrimFilmstrip(
     val latestOnLength by rememberUpdatedState(onChangeLength)
     val latestOnScrub by rememberUpdatedState(onScrub)
     val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
+    val latestOnPrecision by rememberUpdatedState(onPrecision)
+    // onDragStart reports the position after touch slop, which is already off the middle of a narrow clip.
+    val downX = remember { floatArrayOf(0f) }
 
     Box(
         modifier = modifier
@@ -2341,6 +2476,9 @@ private fun StudioTrimFilmstrip(
                 color = if (isScrubbing) colors.accent else colors.line,
                 shape = RoundedCornerShape(12.dp),
             )
+            .pointerInput(Unit) {
+                awaitEachGesture { downX[0] = awaitFirstDown(requireUnconsumed = false).position.x }
+            }
             .pointerInput(enabled, safeDuration) {
                 if (!enabled) return@pointerInput
                 detectTapGestures { offset ->
@@ -2372,17 +2510,14 @@ private fun StudioTrimFilmstrip(
 
                         val leftPx = w * (dragStart / safeDuration)
                         val rightPx = w * (anchorEnd / safeDuration)
-                        val windowPx = rightPx - leftPx
                         val handleSlop = 18.dp.toPx()
 
-                        mode = when {
-                            latestShowRange && windowPx >= 42.dp.toPx() && kotlin.math.abs(offset.x - rightPx) <= handleSlop ->
-                                TrimDragMode.RESIZE_RIGHT
-                            latestShowRange && windowPx >= 42.dp.toPx() && kotlin.math.abs(offset.x - leftPx) <= handleSlop ->
-                                TrimDragMode.RESIZE_LEFT
-                            else -> {
+                        val grabbed = if (latestShowRange) trimDragModeAt(downX[0], leftPx, rightPx, handleSlop) else TrimDragMode.MOVE
+                        mode = when (grabbed) {
+                            TrimDragMode.RESIZE_LEFT, TrimDragMode.RESIZE_RIGHT -> grabbed
+                            TrimDragMode.MOVE -> {
                                 // If dragging outside the active trim box, immediately jump the box to the finger.
-                                if (offset.x < leftPx - handleSlop || offset.x > rightPx + handleSlop) {
+                                if (downX[0] < leftPx - handleSlop || downX[0] > rightPx + handleSlop) {
                                     val tappedMs = ((offset.x / w).coerceIn(0f, 1f)) * safeDuration
                                     dragStart = if (latestShowRange) {
                                         (tappedMs - dragLen / 2f).coerceIn(0f, (safeDuration - dragLen).coerceAtLeast(0f))
@@ -2399,7 +2534,9 @@ private fun StudioTrimFilmstrip(
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         val w = size.width.toFloat().coerceAtLeast(1f)
-                        val deltaMs = (dragAmount / w) * safeDuration
+                        val precision = trimPrecision(change.position.y, size.height.toFloat(), 48.dp.toPx())
+                        latestOnPrecision(precision)
+                        val deltaMs = (dragAmount / w) * safeDuration * precision
                         when (mode) {
                             TrimDragMode.MOVE -> {
                                 val maxStart = if (latestShowRange) {
@@ -2523,15 +2660,475 @@ private fun extractFilmstripFrames(context: Context, uri: Uri, durationMs: Long,
     return out
 }
 
+private enum class CanvasDragMode { NONE, PAN, RESIZE_CORNER, PINCH }
+private enum class ResizeCorner { TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
+
+@Composable
+private fun StudioInteractiveCanvas(
+    sourceImage: ImageBitmap?,
+    sourceWidth: Int,
+    sourceHeight: Int,
+    cropSquare: Boolean,
+    transform: StickerTransform,
+    onTransformChange: (StickerTransform) -> Unit,
+    isAnimatedVideo: Boolean,
+    videoUri: Uri?,
+    videoStartMs: Int,
+    videoLengthMs: Int,
+    scrubPositionMs: Int?,
+    scrubFrame: ImageBitmap?,
+    onExactFrameShown: (Int) -> Unit,
+    soundOn: Boolean,
+    paused: Boolean,
+    videoFirstFrameReady: Boolean,
+    onVideoFirstFrameReady: () -> Unit,
+    onPlayheadChanged: (Int) -> Unit,
+    loading: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LunaTheme.colors
+    var isInteracting by remember { mutableStateOf(false) }
+    var activeCorner by remember { mutableStateOf<ResizeCorner?>(null) }
+    var snappedCenterX by remember { mutableStateOf(false) }
+    var snappedCenterY by remember { mutableStateOf(false) }
+
+    val latestTransform by rememberUpdatedState(transform)
+    val latestOnTransformChange by rememberUpdatedState(onTransformChange)
+
+    val safeSrcW = sourceWidth.coerceAtLeast(1)
+    val safeSrcH = sourceHeight.coerceAtLeast(1)
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .border(
+                width = if (isInteracting || scrubPositionMs != null) 1.5.dp else 1.dp,
+                color = if (isInteracting || scrubPositionMs != null) colors.accent else colors.line,
+                shape = RoundedCornerShape(16.dp),
+            )
+            .pointerInput(enabled, safeSrcW, safeSrcH, cropSquare) {
+                if (!enabled) return@pointerInput
+                var lastTapTimeMs = 0L
+                var lastTapPos = Offset.Zero
+                val touchSlop = viewConfiguration.touchSlop
+                val handleInsetPx = 7.dp.toPx()
+                val cornerHitRadiusPx = 28.dp.toPx()
+                val minCoreInsetPx = 18.dp.toPx()
+
+                awaitEachGesture {
+                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                    val canvasPx = size.width.toFloat().coerceAtLeast(1f)
+                    val downTimeMs = SystemClock.uptimeMillis()
+                    val downPos = firstDown.position
+
+                    var workingTransform = latestTransform
+                    var mode = CanvasDragMode.NONE
+                    var grabbedCorner: ResizeCorner? = null
+                    var maxPointers = 1
+                    var totalMoved = 0f
+
+                    var resizeStartTransform = workingTransform
+                    var resizePivotPx = Offset(canvasPx * 0.5f, canvasPx * 0.5f)
+                    var resizeUnitDir = Offset(0.7071f, 0.7071f)
+                    var resizeStartDist = 1f
+
+                    var rawOffsetX = workingTransform.offsetX
+                    var rawOffsetY = workingTransform.offsetY
+
+                    val startDest = workingTransform.destRect(safeSrcW, safeSrcH, canvasPx, cropSquare)
+                    val visL = startDest.left.coerceIn(handleInsetPx, canvasPx - handleInsetPx)
+                    val visT = startDest.top.coerceIn(handleInsetPx, canvasPx - handleInsetPx)
+                    val visR = startDest.right.coerceIn(handleInsetPx, canvasPx - handleInsetPx)
+                    val visB = startDest.bottom.coerceIn(handleInsetPx, canvasPx - handleInsetPx)
+                    val boxL = minOf(visL, visR)
+                    val boxR = maxOf(visL, visR)
+                    val boxT = minOf(visT, visB)
+                    val boxB = maxOf(visT, visB)
+                    val boxW = boxR - boxL
+                    val boxH = boxB - boxT
+
+                    val corePadX = minOf(minCoreInsetPx, boxW * 0.25f)
+                    val corePadY = minOf(minCoreInsetPx, boxH * 0.25f)
+                    val inInnerCore = boxW > 4f && boxH > 4f &&
+                        downPos.x in (boxL + corePadX)..(boxR - corePadX) &&
+                        downPos.y in (boxT + corePadY)..(boxB - corePadY)
+
+                    if (!inInnerCore) {
+                        val corners = listOf(
+                            ResizeCorner.TOP_LEFT to Offset(boxL, boxT),
+                            ResizeCorner.TOP_RIGHT to Offset(boxR, boxT),
+                            ResizeCorner.BOTTOM_LEFT to Offset(boxL, boxB),
+                            ResizeCorner.BOTTOM_RIGHT to Offset(boxR, boxB),
+                        )
+                        val nearest = corners.minByOrNull { (_, pt) -> (downPos - pt).getDistance() }
+                        if (nearest != null && (downPos - nearest.second).getDistance() <= cornerHitRadiusPx) {
+                            mode = CanvasDragMode.RESIZE_CORNER
+                            grabbedCorner = nearest.first
+                            resizeStartTransform = workingTransform
+                            resizePivotPx = Offset((boxL + boxR) * 0.5f, (boxT + boxB) * 0.5f)
+                            val cornerVec = nearest.second - resizePivotPx
+                            val cornerLen = cornerVec.getDistance()
+                            resizeUnitDir = if (cornerLen > 1f) {
+                                Offset(cornerVec.x / cornerLen, cornerVec.y / cornerLen)
+                            } else {
+                                when (nearest.first) {
+                                    ResizeCorner.TOP_LEFT -> Offset(-0.7071f, -0.7071f)
+                                    ResizeCorner.TOP_RIGHT -> Offset(0.7071f, -0.7071f)
+                                    ResizeCorner.BOTTOM_LEFT -> Offset(-0.7071f, 0.7071f)
+                                    ResizeCorner.BOTTOM_RIGHT -> Offset(0.7071f, 0.7071f)
+                                }
+                            }
+                            val touchVec = downPos - resizePivotPx
+                            val projStart = touchVec.x * resizeUnitDir.x + touchVec.y * resizeUnitDir.y
+                            resizeStartDist = projStart
+                                .coerceAtLeast(cornerLen * 0.5f)
+                                .coerceAtLeast(16.dp.toPx())
+                            isInteracting = true
+                            activeCorner = grabbedCorner
+                            snappedCenterX = false
+                            snappedCenterY = false
+                        }
+                    }
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size > maxPointers) maxPointers = pressed.size
+
+                        if (pressed.size >= 2) {
+                            if (mode != CanvasDragMode.PINCH) {
+                                mode = CanvasDragMode.PINCH
+                                grabbedCorner = null
+                                isInteracting = true
+                                activeCorner = null
+                                snappedCenterX = false
+                                snappedCenterY = false
+                            }
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            if (zoomChange != 1f || panChange != Offset.Zero) {
+                                totalMoved += panChange.getDistance() + kotlin.math.abs(zoomChange - 1f) * canvasPx
+                                workingTransform = workingTransform.zoomAround(
+                                    zoomFactor = zoomChange,
+                                    pivotX = (centroid.x / canvasPx).coerceIn(0f, 1f),
+                                    pivotY = (centroid.y / canvasPx).coerceIn(0f, 1f),
+                                    panX = panChange.x / canvasPx,
+                                    panY = panChange.y / canvasPx,
+                                    sourceWidth = safeSrcW,
+                                    sourceHeight = safeSrcH,
+                                    cropSquare = cropSquare,
+                                )
+                                rawOffsetX = workingTransform.offsetX
+                                rawOffsetY = workingTransform.offsetY
+                                latestOnTransformChange(workingTransform)
+                                pressed.forEach { it.consume() }
+                            }
+                        } else {
+                            val change = pressed.first()
+                            val delta = change.positionChange()
+                            totalMoved += delta.getDistance()
+
+                            if (mode == CanvasDragMode.PINCH) {
+                                mode = CanvasDragMode.PAN
+                                rawOffsetX = workingTransform.offsetX
+                                rawOffsetY = workingTransform.offsetY
+                            } else if (mode == CanvasDragMode.NONE && totalMoved > touchSlop * 0.5f) {
+                                mode = CanvasDragMode.PAN
+                                rawOffsetX = workingTransform.offsetX
+                                rawOffsetY = workingTransform.offsetY
+                                isInteracting = true
+                                activeCorner = null
+                            }
+
+                            when (mode) {
+                                CanvasDragMode.RESIZE_CORNER -> {
+                                    if (delta != Offset.Zero) {
+                                        val curVec = change.position - resizePivotPx
+                                        val proj = curVec.x * resizeUnitDir.x + curVec.y * resizeUnitDir.y
+                                        val factor = (proj / resizeStartDist).coerceAtLeast(0.05f)
+                                        workingTransform = resizeStartTransform.zoomAround(
+                                            zoomFactor = factor,
+                                            pivotX = (resizePivotPx.x / canvasPx).coerceIn(0f, 1f),
+                                            pivotY = (resizePivotPx.y / canvasPx).coerceIn(0f, 1f),
+                                            sourceWidth = safeSrcW,
+                                            sourceHeight = safeSrcH,
+                                            cropSquare = cropSquare,
+                                        )
+                                        latestOnTransformChange(workingTransform)
+                                        change.consume()
+                                    }
+                                }
+                                CanvasDragMode.PAN -> {
+                                    if (delta != Offset.Zero) {
+                                        rawOffsetX += delta.x / canvasPx
+                                        rawOffsetY += delta.y / canvasPx
+                                        val snappedX = if (kotlin.math.abs(rawOffsetX) <= StickerTransform.CENTER_SNAP_THRESHOLD) 0f else rawOffsetX
+                                        val snappedY = if (kotlin.math.abs(rawOffsetY) <= StickerTransform.CENTER_SNAP_THRESHOLD) 0f else rawOffsetY
+                                        workingTransform = workingTransform.copy(
+                                            offsetX = snappedX,
+                                            offsetY = snappedY,
+                                        ).clamped(safeSrcW, safeSrcH, cropSquare)
+                                        if (snappedX != 0f) rawOffsetX = workingTransform.offsetX
+                                        if (snappedY != 0f) rawOffsetY = workingTransform.offsetY
+                                        snappedCenterX = snappedX == 0f
+                                        snappedCenterY = snappedY == 0f
+                                        latestOnTransformChange(workingTransform)
+                                        change.consume()
+                                    }
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+
+                    isInteracting = false
+                    activeCorner = null
+                    snappedCenterX = false
+                    snappedCenterY = false
+
+                    val elapsedMs = SystemClock.uptimeMillis() - downTimeMs
+                    if (maxPointers == 1 && totalMoved < touchSlop && elapsedMs < 260L) {
+                        val now = SystemClock.uptimeMillis()
+                        if (now - lastTapTimeMs <= 300L && (downPos - lastTapPos).getDistance() <= 44.dp.toPx()) {
+                            latestOnTransformChange(StickerTransform.IDENTITY)
+                            lastTapTimeMs = 0L
+                        } else {
+                            lastTapTimeMs = now
+                            lastTapPos = downPos
+                        }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        StudioCheckerboard(modifier = Modifier.fillMaxSize())
+
+        if (sourceImage != null && (!isAnimatedVideo || !videoFirstFrameReady)) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val rect = transform.destRect(sourceImage.width, sourceImage.height, size.width, cropSquare)
+                drawImage(
+                    image = sourceImage,
+                    dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
+                    dstSize = IntSize(
+                        rect.width.roundToInt().coerceAtLeast(1),
+                        rect.height.roundToInt().coerceAtLeast(1),
+                    ),
+                    filterQuality = FilterQuality.Medium,
+                )
+            }
+        } else if (sourceImage == null && !loading) {
+            Text(
+                text = stringResource(R.string.sticker_no_image),
+                style = LunaTypography.Meta,
+                color = colors.muted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(10.dp),
+            )
+        }
+
+        if (isAnimatedVideo && videoUri != null) {
+            StudioAnimatedVideoPreview(
+                uri = videoUri,
+                startMs = videoStartMs,
+                lengthMs = videoLengthMs,
+                scrubPositionMs = scrubPositionMs,
+                hasScrubFrame = scrubFrame != null,
+                onExactFrameShown = onExactFrameShown,
+                cropSquare = cropSquare,
+                transform = transform,
+                soundOn = soundOn,
+                paused = paused,
+                onFirstFrameReady = onVideoFirstFrameReady,
+                onPlayheadChanged = onPlayheadChanged,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        if (scrubFrame != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val rect = transform.destRect(safeSrcW, safeSrcH, size.width, cropSquare)
+                drawImage(
+                    image = scrubFrame,
+                    dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
+                    dstSize = IntSize(
+                        rect.width.roundToInt().coerceAtLeast(1),
+                        rect.height.roundToInt().coerceAtLeast(1),
+                    ),
+                    filterQuality = FilterQuality.Medium,
+                )
+            }
+        }
+
+        // Bounding box, center snap guides, and 4 corner drag handles
+        if (sourceImage != null && !loading) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val canvasPx = size.width
+                val handleInset = 7.dp.toPx()
+                val rect = transform.destRect(safeSrcW, safeSrcH, canvasPx, cropSquare)
+                val visL = rect.left.coerceIn(handleInset, canvasPx - handleInset)
+                val visT = rect.top.coerceIn(handleInset, canvasPx - handleInset)
+                val visR = rect.right.coerceIn(handleInset, canvasPx - handleInset)
+                val visB = rect.bottom.coerceIn(handleInset, canvasPx - handleInset)
+                val boxL = minOf(visL, visR)
+                val boxR = maxOf(visL, visR)
+                val boxT = minOf(visT, visB)
+                val boxB = maxOf(visT, visB)
+                val boxW = (boxR - boxL).coerceAtLeast(1f)
+                val boxH = (boxB - boxT).coerceAtLeast(1f)
+
+                if (isInteracting && snappedCenterX) {
+                    drawLine(
+                        color = colors.accent.copy(alpha = 0.7f),
+                        start = Offset(canvasPx * 0.5f, 0f),
+                        end = Offset(canvasPx * 0.5f, canvasPx),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                }
+                if (isInteracting && snappedCenterY) {
+                    drawLine(
+                        color = colors.accent.copy(alpha = 0.7f),
+                        start = Offset(0f, canvasPx * 0.5f),
+                        end = Offset(canvasPx, canvasPx * 0.5f),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                }
+
+                drawRect(
+                    color = colors.accent.copy(alpha = if (isInteracting) 0.9f else 0.45f),
+                    topLeft = Offset(boxL, boxT),
+                    size = Size(boxW, boxH),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = if (isInteracting) 1.5.dp.toPx() else 1.dp.toPx(),
+                    ),
+                )
+
+                val bracketLen = minOf(10.dp.toPx(), minOf(boxW, boxH) * 0.28f)
+                val bracketStroke = 2.2.dp.toPx()
+                val corners = listOf(
+                    Triple(ResizeCorner.TOP_LEFT, Offset(boxL, boxT), Offset(1f, 1f)),
+                    Triple(ResizeCorner.TOP_RIGHT, Offset(boxR, boxT), Offset(-1f, 1f)),
+                    Triple(ResizeCorner.BOTTOM_LEFT, Offset(boxL, boxB), Offset(1f, -1f)),
+                    Triple(ResizeCorner.BOTTOM_RIGHT, Offset(boxR, boxB), Offset(-1f, -1f)),
+                )
+                corners.forEach { (corner, pt, dir) ->
+                    val isActive = activeCorner == corner
+                    if (bracketLen >= 5.dp.toPx()) {
+                        drawLine(
+                            color = colors.accent,
+                            start = pt,
+                            end = Offset(pt.x + dir.x * bracketLen, pt.y),
+                            strokeWidth = bracketStroke,
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = colors.accent,
+                            start = pt,
+                            end = Offset(pt.x, pt.y + dir.y * bracketLen),
+                            strokeWidth = bracketStroke,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                    val outerR = if (isActive) 8.dp.toPx() else 5.5.dp.toPx()
+                    val innerR = if (isActive) 6.dp.toPx() else 4.dp.toPx()
+                    drawCircle(color = Color(0xD90D0E12), radius = outerR, center = pt)
+                    drawCircle(color = colors.accent, radius = innerR, center = pt)
+                    if (isActive) {
+                        drawCircle(color = colors.onAccent, radius = 2.dp.toPx(), center = pt)
+                    }
+                }
+            }
+        }
+
+        if (!loading && ((isAnimatedVideo && !isInteracting) || isInteracting || !transform.isIdentity)) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isAnimatedVideo && !isInteracting) {
+                    Box(
+                        modifier = Modifier
+                            .clip(LunaShapes.Chip)
+                            .background(Color(0xCC141C0B))
+                            .border(1.dp, colors.accent.copy(alpha = 0.6f), LunaShapes.Chip)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = if (scrubPositionMs != null) "TRIM" else "MOTION",
+                            style = LunaTypography.Chip.copy(fontSize = 9.sp),
+                            color = colors.accent,
+                        )
+                    }
+                }
+                if (isInteracting || !transform.isIdentity) {
+                    val scalePct = (transform.scale * 100f).roundToInt()
+                    Box(
+                        modifier = Modifier
+                            .clip(LunaShapes.Chip)
+                            .background(Color(0xD90D0E12))
+                            .border(1.dp, colors.accent.copy(alpha = 0.6f), LunaShapes.Chip)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = "$scalePct%",
+                            style = LunaTypography.Chip.copy(fontSize = 10.sp),
+                            color = colors.accent,
+                        )
+                    }
+                }
+            }
+        }
+
+        scrubPositionMs?.let { scrubMs ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
+                    .clip(LunaShapes.Chip)
+                    .background(Color(0xD90D0E12))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = studioFormatClock(scrubMs.toFloat()),
+                    style = LunaTypography.Chip.copy(fontSize = 10.sp),
+                    color = colors.accent,
+                )
+            }
+        }
+
+        if (loading) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color(0x66000000)),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.accent,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun StudioAnimatedVideoPreview(
     uri: Uri,
     startMs: Int,
     lengthMs: Int,
     scrubPositionMs: Int?,
+    hasScrubFrame: Boolean,
+    onExactFrameShown: (Int) -> Unit,
     cropSquare: Boolean,
+    transform: StickerTransform,
     soundOn: Boolean,
     paused: Boolean,
+    onFirstFrameReady: () -> Unit = {},
     onPlayheadChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -2540,17 +3137,22 @@ private fun StudioAnimatedVideoPreview(
     val latestLengthMs by rememberUpdatedState(lengthMs)
     val latestScrubMs by rememberUpdatedState(scrubPositionMs)
     val latestCropSquare by rememberUpdatedState(cropSquare)
+    val latestTransform by rememberUpdatedState(transform)
     val latestSoundOn by rememberUpdatedState(soundOn)
     val latestPaused by rememberUpdatedState(paused)
+    val latestOnFirstFrame by rememberUpdatedState(onFirstFrameReady)
     val latestOnPlayhead by rememberUpdatedState(onPlayheadChanged)
+    val latestOnExact by rememberUpdatedState(onExactFrameShown)
 
     val playerHolder = remember(uri) { arrayOfNulls<MediaPlayer>(1) }
     val surfaceHolder = remember(uri) { arrayOfNulls<Surface>(1) }
     val textureHolder = remember(uri) { arrayOfNulls<TextureView>(1) }
     val videoSize = remember(uri) { intArrayOf(0, 0) }
     val preparedFlag = remember(uri) { booleanArrayOf(false) }
+    val lastSeekMs = remember(uri) { intArrayOf(0) }
 
     fun seekExact(mp: MediaPlayer, targetMs: Int) {
+        lastSeekMs[0] = targetMs
         runCatching {
             if (Build.VERSION.SDK_INT >= 26) {
                 mp.seekTo(targetMs.toLong(), MediaPlayer.SEEK_CLOSEST)
@@ -2567,27 +3169,16 @@ private fun StudioAnimatedVideoPreview(
         val viewW = tv.width
         val viewH = tv.height
         if (vw <= 0 || vh <= 0 || viewW <= 0 || viewH <= 0) return
-        val sx: Float
-        val sy: Float
-        if (latestCropSquare) {
-            if (vw >= vh) {
-                sx = vw.toFloat() / vh.toFloat()
-                sy = 1f
-            } else {
-                sx = 1f
-                sy = vh.toFloat() / vw.toFloat()
-            }
-        } else {
-            if (vw >= vh) {
-                sx = 1f
-                sy = vh.toFloat() / vw.toFloat()
-            } else {
-                sx = vw.toFloat() / vh.toFloat()
-                sy = 1f
-            }
+        val canvasSize = minOf(viewW, viewH).toFloat()
+        val rect = latestTransform.destRect(vw, vh, canvasSize, latestCropSquare)
+        val sx = rect.width / viewW.toFloat()
+        val sy = rect.height / viewH.toFloat()
+        val matrix = Matrix().apply {
+            setScale(sx, sy, viewW / 2f, viewH / 2f)
+            postTranslate(latestTransform.offsetX * viewW, latestTransform.offsetY * viewH)
         }
-        val matrix = Matrix().apply { setScale(sx, sy, viewW / 2f, viewH / 2f) }
         tv.setTransform(matrix)
+        tv.invalidate()
     }
 
     fun releasePlayer() {
@@ -2628,6 +3219,11 @@ private fun StudioAnimatedVideoPreview(
                     if (!latestPaused) runCatching { ready.start() }
                 }
             }
+            mp.setOnSeekCompleteListener {
+                val shownMs = lastSeekMs[0]
+                // The event can arrive just before the picture reaches the TextureView.
+                textureHolder[0]?.postDelayed({ latestOnExact(shownMs) }, 50L)
+            }
             mp.setOnCompletionListener { done ->
                 if (!latestPaused && latestScrubMs == null && preparedFlag[0]) {
                     seekExact(done, latestStartMs)
@@ -2640,7 +3236,7 @@ private fun StudioAnimatedVideoPreview(
         }
     }
 
-    LaunchedEffect(uri, cropSquare) {
+    LaunchedEffect(uri, cropSquare, transform) {
         applyTransform()
     }
 
@@ -2679,6 +3275,8 @@ private fun StudioAnimatedVideoPreview(
         if (!preparedFlag[0]) return@LaunchedEffect
         if (scrubPositionMs != null) {
             runCatching { if (mp.isPlaying) mp.pause() }
+            // The prepared frame already follows the finger, so decode the exact one only when it rests.
+            if (hasScrubFrame) delay(SCRUB_SETTLE_MS)
             seekExact(mp, scrubPositionMs)
         } else {
             seekExact(mp, latestStartMs)
@@ -2732,7 +3330,9 @@ private fun StudioAnimatedVideoPreview(
                             return true
                         }
 
-                        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                            latestOnFirstFrame()
+                        }
                     }
                 }
             },
@@ -3261,7 +3861,11 @@ private fun studioDisplayName(context: Context, uri: Uri): String? = runCatching
 
 private fun studioFormatSeconds(ms: Float): String = String.format(Locale.ROOT, "%.1f s", ms / 1000f)
 
-private fun studioFormatClock(ms: Float): String {
+private fun studioFormatClock(ms: Float, hundredths: Boolean = false): String {
+    if (hundredths) {
+        val total = (ms / 10f).toInt().coerceAtLeast(0)
+        return String.format(Locale.ROOT, "%d:%02d.%02d", total / 6_000, total % 6_000 / 100, total % 100)
+    }
     val totalTenths = (ms / 100f).toInt().coerceAtLeast(0)
     val mins = totalTenths / 600
     val secs = (totalTenths % 600) / 10

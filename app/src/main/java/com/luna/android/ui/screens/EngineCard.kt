@@ -90,9 +90,9 @@ fun EngineContent(
 ) {
     val colors = LunaTheme.colors
     if (!supported) {
-        Text(text = "Unavailable in this build", style = LunaTypography.CardTitle, color = colors.text)
+        Text(text = stringResource(R.string.engine_unavailable), style = LunaTypography.CardTitle, color = colors.text)
         Text(
-            text = "Advanced yt-dlp engine is not included in this build.",
+            text = stringResource(R.string.engine_not_included),
             style = LunaTypography.Meta,
             color = colors.muted,
         )
@@ -106,7 +106,7 @@ fun EngineContent(
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(text = stringResource(R.string.label_ytdlp_engine), style = LunaTypography.CardTitle, color = colors.text)
                 Text(
-                    text = "Downloads from YouTube, TikTok, X, Instagram and more",
+                    text = stringResource(R.string.engine_sources),
                     style = LunaTypography.Meta,
                     color = colors.muted,
                 )
@@ -132,9 +132,9 @@ fun EngineContent(
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(text = "yt-dlp", style = LunaTypography.CardTitle, color = colors.text)
                 Text(
-                    text = listOfNotNull(version?.let { "Version ${it.removePrefix("yt-dlp").trim()}" }, updateStatus)
+                    text = listOfNotNull(version?.let { stringResource(R.string.engine_version, it.removePrefix("yt-dlp").trim()) }, updateStatus)
                         .joinToString(" · ")
-                        .ifEmpty { "Loads on first use" },
+                        .ifEmpty { stringResource(R.string.engine_first_use) },
                     style = LunaTypography.Meta,
                     color = colors.muted,
                 )
@@ -158,13 +158,13 @@ fun EngineContent(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Adds about 35–45 MB. Loaded on demand; nothing runs while idle.",
+            text = stringResource(R.string.engine_size_note),
             style = LunaTypography.Meta,
             color = colors.muted,
         )
         if (enabled) {
             Spacer(Modifier.height(10.dp))
-            Text(text = "Quality", style = LunaTypography.Body, color = colors.muted)
+            Text(text = stringResource(R.string.label_quality), style = LunaTypography.Body, color = colors.muted)
             Spacer(Modifier.height(6.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -193,7 +193,7 @@ fun EngineContent(
             Spacer(Modifier.height(6.dp))
             val mediaType = if (selectedQuality.audioOnly) "audio" else "video"
             val format = selectedQuality.outputFormat.uppercase(Locale.ROOT)
-            Text(text = "Format: $format $mediaType", style = LunaTypography.Meta, color = colors.faint)
+            Text(text = "Format: $format · $mediaType", style = LunaTypography.Meta, color = colors.faint)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

@@ -585,6 +585,25 @@ class UrlExtractorAndTier1Test {
     }
 
     @Test
+    fun socialFileNamesUseAuthorAndCaptionAndStayStable() {
+        val extractor = Tier1SocialExtractor(OkHttpClient())
+        fun name(url: String, caption: String) = extractor.parseInstagramMediaInfoJson(
+            """{"items":[{"user":{"username":"dapur.ibu"},"caption":{"text":"$caption"},
+              "video_versions":[{"url":"$url","width":720,"height":1280}]}]}""",
+        ).single().fileName
+
+        val first = name("https://a.cdninstagram.com/v/AQMsBUN.mp4?sig=1", "Ayam geprek: resep #1 / pedas")
+        assertTrue(first, first.matches(Regex("ig_dapur\\.ibu - Ayam geprek resep 1 pedas_[a-z0-9]+\\.mp4")))
+        // A refreshed signature is the same asset; another asset with the same caption is not.
+        assertEquals(first, name("https://b.cdninstagram.com/v/AQMsBUN.mp4?sig=2", "Ayam geprek: resep #1 / pedas"))
+        assertTrue(first != name("https://a.cdninstagram.com/v/AQNIwgy.mp4?sig=1", "Ayam geprek: resep #1 / pedas"))
+
+        assertEquals("tiktok_a", captionedPrefix("tiktok_a", null))
+        assertEquals("tiktok_a", captionedPrefix("tiktok_a", " \u2764\uFE0F/.. "))
+        assertTrue(captionedPrefix("x", "kata ".repeat(40)).length <= 52)
+    }
+
+    @Test
     fun refreshMatchesTheSameCarouselAssetAndVideoResolution() {
         val extractor = Tier1SocialExtractor(OkHttpClient())
         val source = DownloadSource("https://www.instagram.com/p/ABC/", 360, 640, true)

@@ -30,6 +30,15 @@ data class ExtractedMedia(
     val source: DownloadSource? = null,
 )
 
+private val CAPTION_JUNK_REGEX = Regex("""(?:[^\p{L}\p{M}\p{N}_-]|[\x{FE00}-\x{FE0F}])+""")
+
+/** Appends a short, filesystem-safe caption so files from one account can be told apart. */
+internal fun captionedPrefix(prefix: String, caption: String?): String {
+    val clean = caption.orEmpty().replace(CAPTION_JUNK_REGEX, " ").trim()
+    val short = if (clean.length <= 48) clean else clean.take(48).substringBeforeLast(' ').trimEnd()
+    return if (short.isEmpty()) prefix else "$prefix - $short"
+}
+
 data class VideoVariant(
     val url: String,
     val fileName: String,
@@ -588,7 +597,10 @@ class Tier1SocialExtractor(
         val ownerUser = (item.optJSONObject("user") ?: item.optJSONObject("owner"))
             ?.optString("username")?.takeIf { it.isNotBlank() }
         val author = ownerUser ?: authorHint
-        val prefix = author?.takeIf { it.isNotBlank() }?.let { "ig_$it" } ?: "instagram"
+        val caption = item.optJSONObject("caption")?.optString("text")
+            ?: item.optJSONObject("edge_media_to_caption")?.optJSONArray("edges")
+                ?.optJSONObject(0)?.optJSONObject("node")?.optString("text")
+        val prefix = captionedPrefix(author?.takeIf { it.isNotBlank() }?.let { "ig_$it" } ?: "instagram", caption)
         val results = linkedMapOf<String, ExtractedMedia>()
 
         fun appendSingle(obj: JSONObject, isCarouselSlide: Boolean = false) {
@@ -1143,8 +1155,7 @@ class Tier1SocialExtractor(
         }
 
         val author = data.optJSONObject("author")?.optString("unique_id")?.takeIf { it.isNotBlank() }
-        val id = data.optString("id").takeIf { it.isNotBlank() }
-        val prefix = listOfNotNull("tiktok", author, id).joinToString("_")
+        val prefix = captionedPrefix(listOfNotNull("tiktok", author).joinToString("_"), data.optString("title"))
 
         // Photo slideshow posts return an images array.
         val images = data.optJSONArray("images")
@@ -1200,7 +1211,7 @@ class Tier1SocialExtractor(
             ?: return emptyList()
 
         val author = itemStruct.optJSONObject("author")?.optString("uniqueId")?.takeIf { it.isNotBlank() }
-        val prefix = author?.let { "tiktok_$it" } ?: "tiktok"
+        val prefix = captionedPrefix(author?.let { "tiktok_$it" } ?: "tiktok", itemStruct.optString("desc"))
         val results = linkedMapOf<String, ExtractedMedia>()
 
         val imageList = itemStruct.optJSONObject("imagePost")?.optJSONArray("images")
@@ -1837,10 +1848,17 @@ class Tier1SocialExtractor(
         .replace("&amp;", "&")
         .trim()
 
-    private fun guessFileName(url: String, isVideo: Boolean, prefix: String = "luna"): String {
+    /** Social CDN names are opaque ids, so [prefix] (author + caption) names the file; direct links keep their own name. */
+    private fun guessFileName(url: String, isVideo: Boolean, prefix: String? = null): String {
         val segment = runCatching { URI(url).path.trimEnd('/').substringAfterLast('/') }
             .getOrNull()
             ?.takeIf { it.isNotBlank() && '.' in it }
+        if (prefix != null) {
+            val ext = segment?.substringAfterLast('.')?.lowercase(Locale.ROOT)
+                ?.takeIf { !isVideo && it in PHOTO_EXTENSIONS } ?: if (isVideo) "mp4" else "jpg"
+            val id = (canonicalMediaKey(url).hashCode() and 0x7FFFFFFF).toString(36)
+            return "${prefix}_$id.$ext"
+        }
         if (segment != null) {
             if (isVideo && !segment.endsWith(".mp4", ignoreCase = true)) {
                 val base = segment.substringBeforeLast('.')
@@ -1849,10 +1867,11 @@ class Tier1SocialExtractor(
             return segment
         }
         val ext = if (isVideo) "mp4" else "jpg"
-        return "${prefix}_media_${System.currentTimeMillis()}.$ext"
+        return "luna_media_${System.currentTimeMillis()}.$ext"
     }
 
     private companion object {
+        val PHOTO_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "heif")
         const val MAX_PROFILE_MEDIA = 12
         const val MAX_TEXT_BYTES = 2L * 1024L * 1024L
         const val MAX_SJS_CHUNK_BYTES = 4L * 1024L * 1024L

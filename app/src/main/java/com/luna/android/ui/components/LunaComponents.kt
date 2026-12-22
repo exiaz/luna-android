@@ -206,13 +206,15 @@ fun ViewModeToggle(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val gridLabel = stringResource(R.string.view_grid)
+        val listLabel = stringResource(R.string.view_list)
         Box(
             modifier = Modifier
                 .size(42.dp)
                 .clip(CircleShape)
                 .background(if (isGrid) colors.accent else Color.Transparent)
                 .clickable(role = Role.Tab) { onChange(true) }
-                .semantics { contentDescription = "Grid view" },
+                .semantics { contentDescription = gridLabel },
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.size(16.dp)) {
@@ -231,7 +233,7 @@ fun ViewModeToggle(
                 .clip(CircleShape)
                 .background(if (!isGrid) colors.accent else Color.Transparent)
                 .clickable(role = Role.Tab) { onChange(false) }
-                .semantics { contentDescription = "List view" },
+                .semantics { contentDescription = listLabel },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -308,7 +310,7 @@ fun SelectionActionBar(
                     Text(
                         text = stringResource(if (allSelected) R.string.action_none else R.string.action_all),
                         color = colors.text,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -324,7 +326,7 @@ fun SelectionActionBar(
                     Text(
                         text = stringResource(R.string.action_share),
                         color = colors.text,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -342,7 +344,7 @@ fun SelectionActionBar(
                 ) {
                     Text(
                         text = stringResource(R.string.action_delete),
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false,
@@ -494,7 +496,7 @@ private fun NavTabItem(
             ) {
                 Text(
                     text = badgeCount.toString(),
-                    style = LunaTypography.Chip.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                    style = LunaTypography.Chip.copy(fontSize = 11.sp, lineHeight = 13.sp),
                     color = colors.onAccent,
                 )
             }
@@ -585,7 +587,7 @@ fun AddUrlDialog(
                     }
                 }
                 Text(
-                    text = "Paste a direct file URL or social link (YouTube, Instagram, TikTok, X, Threads, Facebook, Pinterest).",
+                    text = stringResource(R.string.add_link_hint),
                     style = LunaTypography.Body,
                     color = colors.muted,
                 )
@@ -623,7 +625,7 @@ fun AddUrlDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(text = "Photo:", style = LunaTypography.Meta, color = colors.muted)
+                        Text(text = stringResource(R.string.label_photo_colon), style = LunaTypography.Meta, color = colors.muted)
                         PhotoDownloadFormat.entries.forEach { format ->
                             val selected = photoFormat == format
                             Box(
@@ -644,7 +646,7 @@ fun AddUrlDialog(
                             }
                         }
                     }
-                    Text(text = "Video: MP4", style = LunaTypography.Meta, color = colors.muted)
+                    Text(text = stringResource(R.string.label_video_mp4), style = LunaTypography.Meta, color = colors.muted)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),

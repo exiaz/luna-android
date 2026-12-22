@@ -67,7 +67,12 @@ import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.ExtractedMedia
 import com.luna.android.engine.DownloadSource
 import com.luna.android.extractor.SocialPlatform
+import com.luna.android.R
+import com.luna.android.ui.components.MediaPreviewDialog
+import com.luna.android.ui.components.canPreview
+import androidx.compose.ui.res.stringResource
 import com.luna.android.extractor.UrlExtractor
+import com.luna.android.extractor.findDuplicate
 import com.luna.android.storage.FolderSettings
 import android.net.Uri
 import androidx.compose.ui.graphics.asImageBitmap
@@ -251,12 +256,17 @@ fun LunaApp(
         )
     }
 
+    val batteryHintDismissed = appContainer == null ||
+        appContainer.batteryHintDismissed.collectAsStateWithLifecycle().value
+
     val folderSettings = if (appContainer == null) FolderSettings() else {
         val current by appContainer.folderSettings.collectAsStateWithLifecycle()
         current
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(LunaTab.DOWNLOADS) }
+    var previewStartId by rememberSaveable { mutableStateOf<String?>(null) }
+    var previewIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var selectedDetailId by rememberSaveable { mutableStateOf<String?>(null) }
     var browserMounted by rememberSaveable { mutableStateOf(false) }
     val dynamicIslandEnabled = if (appContainer == null) true else {
@@ -311,6 +321,8 @@ fun LunaApp(
         signedIn
     }
     var pendingPickerMedia by remember { mutableStateOf<List<ExtractedMedia>>(emptyList()) }
+    var pickerKnownIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var pendingDuplicates by remember { mutableStateOf<List<DuplicateRequest>>(emptyList()) }
     var openMornyeExtensions by rememberSaveable { mutableStateOf(false) }
     var pendingMusicQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var extensionsRefreshKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -344,9 +356,9 @@ fun LunaApp(
             }
             result.onSuccess { ext ->
                 extensionsRefreshKey++
-                snackbarHostState.showSnackbar("Installed ${ext.label}. Turn it on to use.")
+                snackbarHostState.showSnackbar(context.getString(R.string.ext_installed, ext.label))
             }.onFailure { err ->
-                snackbarHostState.showSnackbar(err.message ?: "Failed to install extension")
+                snackbarHostState.showSnackbar(err.message ?: context.getString(R.string.ext_install_failed))
             }
         }
     }
@@ -354,7 +366,7 @@ fun LunaApp(
     // Stays visible for the whole extraction, which can take 20 s; a short snackbar looked like a hang.
     suspend fun <T> withFetchingNote(block: suspend () -> T): T = coroutineScope {
         snackbarHostState.currentSnackbarData?.dismiss()
-        val note = launch { snackbarHostState.showSnackbar("Fetching HD media...", duration = SnackbarDuration.Indefinite) }
+        val note = launch { snackbarHostState.showSnackbar(context.getString(R.string.sniffer_getting_hd), duration = SnackbarDuration.Indefinite) }
         try {
             block()
         } finally {
@@ -374,12 +386,12 @@ fun LunaApp(
         val file = if (contentUri == null) {
             val path = item.localFilePath
             if (path.isNullOrBlank()) {
-                showInfo("${item.name} saved to ${item.savedFolder}")
+                showInfo(context.getString(R.string.info_saved_to, item.name, item.savedFolder))
                 return
             }
             File(path).also {
                 if (!it.exists()) {
-                    showInfo("File not found: ${item.name}")
+                    showInfo(context.getString(R.string.info_not_found, item.name))
                     return
                 }
             }
@@ -412,19 +424,35 @@ fun LunaApp(
         }.onFailure { failure ->
             showInfo(
                 when {
-                    contentUri != null && failure is FileNotFoundException -> "File not found: ${item.name}"
-                    contentUri != null && failure is SecurityException -> "${item.name} saved to ${item.savedFolder}"
-                    else -> "No app can open ${item.name}"
+                    contentUri != null && failure is FileNotFoundException -> context.getString(R.string.info_not_found, item.name)
+                    contentUri != null && failure is SecurityException -> context.getString(R.string.info_saved_to, item.name, item.savedFolder)
+                    else -> context.getString(R.string.info_no_app, item.name)
                 },
             )
         }
+    }
+
+    fun previewItem(item: DownloadItem, shown: List<DownloadItem>) {
+        val readable = item.canPreview && if (item.contentUri != null) {
+            runCatching { context.contentResolver.openFileDescriptor(Uri.parse(item.contentUri), "r")?.use { true } }
+                .getOrNull() == true
+        } else {
+            File(item.localFilePath.orEmpty()).exists()
+        }
+        // Missing files and other file types keep the old path, which also explains what went wrong.
+        if (!readable) {
+            openDownloadedItem(item)
+            return
+        }
+        previewIds = ArrayList(shown.filter { it.canPreview }.map { it.id })
+        previewStartId = item.id
     }
 
     fun shareDownloadedItem(item: DownloadItem) {
         val contentUri = item.contentUri
         val file = if (contentUri == null) item.localFilePath?.let(::File)?.takeIf { it.exists() } else null
         if (contentUri == null && file == null) {
-            showInfo("${item.name} is not available on disk yet")
+            showInfo(context.getString(R.string.info_not_on_disk, item.name))
             return
         }
         runCatching {
@@ -439,9 +467,9 @@ fun LunaApp(
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, "Share ${item.name}"))
+            context.startActivity(Intent.createChooser(intent, context.getString(R.string.share_one, item.name)))
         }.onFailure {
-            showInfo("Couldn't share ${item.name}")
+            showInfo(context.getString(R.string.share_failed_one, item.name))
         }
     }
 
@@ -469,7 +497,7 @@ fun LunaApp(
             if (u != null) uris.add(u)
         }
         if (uris.isEmpty()) {
-            showInfo("Selected files are not available on disk")
+            showInfo(context.getString(R.string.share_none))
             return
         }
         runCatching {
@@ -478,8 +506,8 @@ fun LunaApp(
                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, "Share ${uris.size} files"))
-        }.onFailure { showInfo("Couldn't share selected files") }
+            context.startActivity(Intent.createChooser(intent, context.getString(R.string.share_many, uris.size)))
+        }.onFailure { showInfo(context.getString(R.string.share_failed_many)) }
     }
 
     fun deleteLibraryItems(items: List<DownloadItem>, deleteFromStorage: Boolean) {
@@ -497,9 +525,9 @@ fun LunaApp(
         val count = items.size
         showInfo(
             if (deleteFromStorage) {
-                if (count == 1) "Deleted 1 file" else "Deleted $count files"
+                if (count == 1) context.getString(R.string.deleted_one) else context.getString(R.string.deleted_many, count)
             } else {
-                if (count == 1) "Removed 1 item from history" else "Removed $count items from history"
+                if (count == 1) context.getString(R.string.removed_one) else context.getString(R.string.removed_many, count)
             },
         )
     }
@@ -526,7 +554,33 @@ fun LunaApp(
         }
     }
 
-    fun startUrlDownload(rawInput: String, forSticker: Boolean = false) {
+    /** Queues the download, or asks first when Luna already has it. Returns true when it was queued. */
+    fun enqueueOrAsk(
+        url: String,
+        fileName: String? = null,
+        source: DownloadSource? = null,
+        allowDuplicate: Boolean = false,
+    ): Boolean {
+        val existing = if (allowDuplicate) null else appContainer?.controller?.state?.value?.items?.findDuplicate(url)
+        if (existing != null) {
+            pendingDuplicates = pendingDuplicates + DuplicateRequest(url, fileName, source, existing.fileName)
+            return false
+        }
+        DownloadForegroundService.enqueue(context, url, fileName, source)
+        return true
+    }
+
+    fun showMediaPicker(media: List<ExtractedMedia>, postUrl: String, allowDuplicate: Boolean) {
+        val known = if (allowDuplicate) emptyList() else appContainer?.controller?.state?.value?.items.orEmpty()
+        pickerKnownIndices = media.indices.filter { index ->
+            known.findDuplicate(media[index].url, postUrl.takeIf { media.size == 1 }) != null
+        }.toSet()
+        pendingPickerMedia = media
+    }
+
+    fun startUrlDownload(rawInput: String, forSticker: Boolean = false, redownload: Boolean = false) {
+        // A sticker import waits for a new file, and a re-download is an explicit choice.
+        val allowDuplicate = forSticker || redownload
         val url = UrlExtractor.extractFirstHttpUrl(rawInput) ?: rawInput.trim()
         if (url.isBlank()) return
         if (forSticker) {
@@ -554,21 +608,20 @@ fun LunaApp(
                             DownloadForegroundService.enqueue(context, media.url, media.fileName, media.source)
                         }
                         extracted.isNotEmpty() -> {
-                            pendingPickerMedia = extracted
+                            showMediaPicker(extracted, url, allowDuplicate)
                         }
                         useAdvanced -> {
-                            DownloadForegroundService.enqueue(context, url)
+                            if (enqueueOrAsk(url, allowDuplicate = allowDuplicate)) showInfo(context.getString(R.string.info_ytdlp))
                             if (!forSticker) selectedTab = LunaTab.DOWNLOADS
-                            showInfo("Downloading with yt-dlp...")
                         }
                         else -> {
                             if (forSticker) pendingStickerImport = false
-                            showInfo("Couldn't fetch public media. Try the Browser tab.")
+                            showInfo(context.getString(R.string.info_fetch_failed))
                         }
                     }
                 }
             } else if (useAdvanced) {
-                DownloadForegroundService.enqueue(context, url)
+                enqueueOrAsk(url, allowDuplicate = allowDuplicate)
                 if (!forSticker) selectedTab = LunaTab.DOWNLOADS
             } else if (UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT) {
                 scope.launch {
@@ -581,21 +634,21 @@ fun LunaApp(
                             DownloadForegroundService.enqueue(context, media.url, media.fileName, media.source)
                         }
                         extracted.isNotEmpty() -> {
-                            pendingPickerMedia = extracted
+                            showMediaPicker(extracted, url, allowDuplicate)
                         }
                         else -> {
                             if (forSticker) pendingStickerImport = false
-                            showInfo("Couldn't fetch public media. Try the Browser tab.")
+                            showInfo(context.getString(R.string.info_fetch_failed))
                         }
                     }
                 }
             } else {
-                DownloadForegroundService.enqueue(context, url)
+                enqueueOrAsk(url, allowDuplicate = allowDuplicate)
                 if (!forSticker) selectedTab = LunaTab.DOWNLOADS
             }
         } else if (stateHolder.addUrl(url)) {
             if (!forSticker) selectedTab = LunaTab.DOWNLOADS
-            showInfo("Added to queue")
+            showInfo(context.getString(R.string.info_added))
         }
     }
 
@@ -607,7 +660,7 @@ fun LunaApp(
             ) {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            DownloadForegroundService.enqueue(context, url, fileName, source)
+            enqueueOrAsk(url, fileName, source)
         } else {
             stateHolder.addUrl(url)
         }
@@ -751,7 +804,9 @@ fun LunaApp(
                                         onShareItems = ::shareMultipleItems,
                                         onDeleteItems = ::deleteLibraryItems,
                                         onOpenAddUrl = { showAddUrlDialog = true },
-                                        onOpenCompletedItem = ::openDownloadedItem,
+                                        showBatteryHint = appContainer != null && !batteryHintDismissed,
+                                        onDismissBatteryHint = { appContainer?.dismissBatteryHint() },
+                                        onOpenCompletedItem = { previewItem(it, listOf(it)) },
                                         onSelectionModeChanged = { active -> selectionModeActive = active },
                                     )
 
@@ -766,8 +821,8 @@ fun LunaApp(
                                                 queuedMusicKeys = queuedMusicKeys + tracks.map { "${it.id}:${it.name}" }
                                                 appContainer.enqueueMornyeTracks(tracks, opts)
                                                 showInfo(
-                                                    if (tracks.size == 1) "Queued ${tracks.first().name}"
-                                                    else "Queued ${tracks.size} tracks",
+                                                    if (tracks.size == 1) context.getString(R.string.queued_one, tracks.first().name)
+                                                    else context.getString(R.string.queued_many, tracks.size),
                                                 )
                                             },
                                             onPickExtensionFile = {
@@ -784,14 +839,14 @@ fun LunaApp(
 
                                     LunaTab.LIBRARY -> FilesScreen(
                                         uiState = uiState,
-                                        onOpenItem = ::openDownloadedItem,
+                                        onOpenItem = ::previewItem,
                                         onShareItem = ::shareDownloadedItem,
                                         onShareItems = ::shareMultipleItems,
                                         onRemoveItem = ::removeDownloadItem,
                                         onDeleteItems = ::deleteLibraryItems,
                                         onClearHistory = ::clearLibraryHistory,
                                         onOpenAddUrl = { showAddUrlDialog = true },
-                                        onRedownloadItem = { item -> item.sourceUrl?.let { startUrlDownload(it) } },
+                                        onRedownloadItem = { item -> item.sourceUrl?.let { startUrlDownload(it, redownload = true) } },
                                         onImportUrlForSticker = { url ->
                                             clipboardPromptUrl = null
                                             lastPromptedClipboardUrl = url
@@ -822,7 +877,7 @@ fun LunaApp(
                                                 currentIcon = icon
                                                 iconNeedsRestart = true
                                             } else {
-                                                showInfo("Couldn't change the icon")
+                                                showInfo(context.getString(R.string.icon_change_failed))
                                             }
                                         },
                                         onPickPhoto = {
@@ -836,14 +891,14 @@ fun LunaApp(
                                                 context.startActivity(launch)
                                                 (context as? Activity)?.finishAffinity()
                                             } else {
-                                                showInfo("Couldn't resolve launch intent")
+                                                showInfo(context.getString(R.string.restart_failed))
                                             }
                                         },
                                         signedInPlatforms = signedInPlatforms,
                                         onSignIn = { loginPlatformId = it.id },
                                         onSignOut = {
                                             appContainer?.signOut(it)
-                                            showInfo("Signed out of ${it.label}")
+                                            showInfo(context.getString(R.string.signed_out_of, it.label))
                                         },
                                         engineSupported = appContainer?.advancedEngine?.isSupported == true,
                                         engineEnabled = engineEnabled,
@@ -864,7 +919,7 @@ fun LunaApp(
                                             if (engine != null && !engineUpdating) {
                                                 engineUpdating = true
                                                 scope.launch {
-                                                    engineUpdateStatus = engine.updateEngine().fold({ it }, { "Update failed" })
+                                                    engineUpdateStatus = engine.updateEngine().fold({ it }, { context.getString(R.string.update_failed) })
                                                     engineVersion = engine.versionLabel()
                                                     engineUpdating = false
                                                 }
@@ -888,14 +943,14 @@ fun LunaApp(
                                                             mornyeLinkStatus = MornyeLinkStatus(running = false)
                                                             mornyePairingInfo = null
                                                         }
-                                                        .onFailure { showInfo(it.message ?: "Failed to stop Mornye Link") }
+                                                        .onFailure { showInfo(it.message ?: context.getString(R.string.link_stop_failed)) }
                                                 } else {
                                                     engine.startLink(Build.MODEL ?: "Luna Android")
                                                         .onSuccess { status ->
                                                             mornyeLinkStatus = status
                                                             mornyeLinkDevices = engine.getLinkDevices().getOrDefault(emptyList())
                                                         }
-                                                        .onFailure { showInfo(it.message ?: "Failed to start Mornye Link") }
+                                                        .onFailure { showInfo(it.message ?: context.getString(R.string.link_start_failed)) }
                                                 }
                                             }
                                         },
@@ -904,7 +959,7 @@ fun LunaApp(
                                             scope.launch {
                                                 engine.beginPairing()
                                                     .onSuccess { mornyePairingInfo = it }
-                                                    .onFailure { showInfo(it.message ?: "Failed to start pairing") }
+                                                    .onFailure { showInfo(it.message ?: context.getString(R.string.pairing_failed)) }
                                             }
                                         },
                                         onRevokeMornyeDevice = { deviceId ->
@@ -990,7 +1045,7 @@ fun LunaApp(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = if (isMusicLink) "Music link copied" else "Supported link copied",
+                                            text = if (isMusicLink) stringResource(R.string.music_link_copied) else stringResource(R.string.link_copied),
                                             style = com.luna.android.ui.theme.LunaTypography.CardTitle,
                                             color = colors.text,
                                         )
@@ -1020,7 +1075,7 @@ fun LunaApp(
                                             contentColor = colors.onAccent,
                                         ),
                                     ) {
-                                        Text(if (isMusicLink) "Open in Music" else "Select media", maxLines = 1)
+                                        Text(if (isMusicLink) stringResource(R.string.open_in_music) else stringResource(R.string.action_select_media), maxLines = 1)
                                     }
                                     Box(
                                         modifier = Modifier
@@ -1035,7 +1090,7 @@ fun LunaApp(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Close",
+                                            contentDescription = stringResource(R.string.action_close),
                                             tint = colors.muted,
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -1055,13 +1110,33 @@ fun LunaApp(
         }
     }
 
+    previewStartId?.let { startId ->
+        val previewItems = remember(uiState.items, previewIds) {
+            val byId = uiState.items.associateBy { it.id }
+            previewIds.mapNotNull { byId[it] }
+        }
+        if (previewItems.isNotEmpty()) {
+            MediaPreviewDialog(
+                items = previewItems,
+                startId = startId,
+                onOpenExternally = {
+                    // Close first: a failure message shows in the snackbar behind this dialog.
+                    previewStartId = null
+                    openDownloadedItem(it)
+                },
+                onShare = ::shareDownloadedItem,
+                onDismiss = { previewStartId = null },
+            )
+        }
+    }
+
     SocialLogin.entries.firstOrNull { it.id == loginPlatformId }?.let { platform ->
         SocialLoginDialog(
             platform = platform,
             onSignedIn = { cookies ->
                 val stored = appContainer?.onSocialLoginFinished(platform, cookies) == true
                 loginPlatformId = null
-                showInfo(if (stored) "Signed in to ${platform.label}" else "Couldn't save the ${platform.label} session")
+                showInfo(if (stored) context.getString(R.string.signed_in_to, platform.label) else context.getString(R.string.session_save_failed, platform.label))
             },
             onDismiss = { loginPlatformId = null },
         )
@@ -1071,14 +1146,10 @@ fun LunaApp(
         AlertDialog(
             onDismissRequest = { showHideOriginal = false },
             containerColor = colors.card,
-            title = { Text("Use only your photo?", color = colors.text) },
+            title = { Text(stringResource(R.string.hide_icon_title), color = colors.text) },
             text = {
                 Text(
-                    "Android can't repaint Luna's own icon, so your photo is a shortcut. Tap Add, then hide the " +
-                        "original icon so only the photo remains. Don't delete the shortcut afterwards. " +
-                        "If the shortcut shows a small badge (Xiaomi does this), long-press the home screen > Widgets > " +
-                        "Luna photo icon and place that instead; it usually has no badge. " +
-                        "Remove photo brings the original icon back.",
+                    stringResource(R.string.hide_icon_body),
                     color = colors.muted,
                 )
             },
@@ -1093,14 +1164,14 @@ fun LunaApp(
                     if (pinned) showHideOriginal = false
                     showInfo(
                         when {
-                            !pinned -> "Add the photo shortcut to your home screen first, then tap Hide original again."
-                            AppIconSwitcher.hideAllLauncherIcons(context) -> "Original icon hidden"
-                            else -> "Couldn't hide the original icon"
+                            !pinned -> context.getString(R.string.hide_icon_pin_first)
+                            AppIconSwitcher.hideAllLauncherIcons(context) -> context.getString(R.string.hide_icon_done)
+                            else -> context.getString(R.string.hide_icon_failed)
                         },
                     )
-                }) { Text("Hide original", color = colors.accent) }
+                }) { Text(stringResource(R.string.hide_icon_confirm), color = colors.accent) }
             },
-            dismissButton = { TextButton(onClick = { showHideOriginal = false }) { Text("Keep both", color = colors.muted) } },
+            dismissButton = { TextButton(onClick = { showHideOriginal = false }) { Text(stringResource(R.string.hide_icon_keep), color = colors.muted) } },
         )
     }
 
@@ -1108,12 +1179,12 @@ fun LunaApp(
         AlertDialog(
             onDismissRequest = { showPhotoOptions = false },
             containerColor = colors.card,
-            title = { Text("Custom photo", color = colors.text) },
+            title = { Text(stringResource(R.string.custom_photo), color = colors.text) },
             confirmButton = {
                 TextButton(onClick = {
                     showPhotoOptions = false
                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Text("Change photo", color = colors.accent) }
+                }) { Text(stringResource(R.string.custom_photo_change), color = colors.accent) }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -1123,8 +1194,8 @@ fun LunaApp(
                     // Bring the stock launcher icon back in case it was hidden for the photo shortcut.
                     AppIconSwitcher.apply(context, AppIcon.LILAC)
                     currentIcon = AppIcon.LILAC
-                    showInfo("Custom photo removed")
-                }) { Text("Remove photo", color = colors.muted) }
+                    showInfo(context.getString(R.string.custom_photo_removed))
+                }) { Text(stringResource(R.string.custom_photo_remove), color = colors.muted) }
             },
         )
     }
@@ -1147,15 +1218,15 @@ fun LunaApp(
                 if (shortcutRequested) showHideOriginal = true
                 showInfo(
                     if (shortcutRequested) {
-                        "Logo saved. Confirm the home-screen shortcut. If none appears, allow Home screen shortcuts in App info > Permissions (Xiaomi)."
+                        context.getString(R.string.logo_saved_shortcut)
                     } else {
-                        "Logo saved in the app. Your launcher can't use a photo as the app icon or add a shortcut; pick Lilac, Mono or Glow instead. On Xiaomi, check App info > Permissions > Home screen shortcuts."
+                        context.getString(R.string.logo_saved_app_only)
                     },
                 )
             },
             onError = {
                 photoUri = null
-                showInfo("Couldn't save the logo")
+                showInfo(context.getString(R.string.logo_save_failed))
             },
         )
     }
@@ -1172,9 +1243,37 @@ fun LunaApp(
         )
     }
 
+    if (pendingDuplicates.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { pendingDuplicates = emptyList() },
+            containerColor = colors.card,
+            title = { Text(stringResource(R.string.duplicate_title), color = colors.text) },
+            text = {
+                Text(
+                    pendingDuplicates.singleOrNull()?.existingName?.takeIf { it.isNotBlank() }
+                        ?.let { stringResource(R.string.duplicate_body_one, it) }
+                        ?: stringResource(R.string.duplicate_body_many, pendingDuplicates.size),
+                    color = colors.muted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDuplicates.forEach { DownloadForegroundService.enqueue(context, it.url, it.fileName, it.source) }
+                    pendingDuplicates = emptyList()
+                }) { Text(stringResource(R.string.duplicate_confirm), color = colors.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDuplicates = emptyList() }) {
+                    Text(stringResource(R.string.action_cancel), color = colors.muted)
+                }
+            },
+        )
+    }
+
     if (pendingPickerMedia.isNotEmpty()) {
         PostMediaPickerDialog(
             items = pendingPickerMedia,
+            knownIndices = pickerKnownIndices,
             onDismiss = {
                 pendingPickerMedia = emptyList()
                 pendingStickerImport = false
@@ -1191,6 +1290,13 @@ fun LunaApp(
         )
     }
 }
+
+private data class DuplicateRequest(
+    val url: String,
+    val fileName: String?,
+    val source: DownloadSource?,
+    val existingName: String,
+)
 
 private fun checkNotificationPermission(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true

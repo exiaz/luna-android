@@ -108,6 +108,7 @@ object StickerAnimated {
         startMs: Long,
         clipDurationMs: Long,
         cropSquare: Boolean,
+        transform: StickerTransform = StickerTransform.IDENTITY,
         onProgress: (Float, Stage) -> Unit = { _, _ -> },
     ): EncodedAnimatedSticker {
         val safeDuration = clampDurationMs(clipDurationMs)
@@ -123,7 +124,7 @@ object StickerAnimated {
 
         var tray: ByteArray? = null
         for ((tier, stepUs) in steps.withIndex()) {
-            val frames = extractFrames(context, uri, safeStartMs, safeDuration, stepUs, cropSquare) { frac ->
+            val frames = extractFrames(context, uri, safeStartMs, safeDuration, stepUs, cropSquare, transform) { frac ->
                 report(0.04f + frac * 0.56f, Stage.EXTRACTING)
             }
             try {
@@ -150,11 +151,12 @@ object StickerAnimated {
         durationMs: Long,
         stepUs: Long,
         cropSquare: Boolean,
+        transform: StickerTransform,
         onProgress: (Float) -> Unit,
     ): List<TimedFrame> {
         val targetCount = ((durationMs * 1_000L) / stepUs).toInt().coerceIn(4, MAX_FRAMES)
-        val frames = extractFramesFast(context, uri, startMs, durationMs, stepUs, targetCount, cropSquare, onProgress)
-            .ifEmpty { extractFramesFallback(context, uri, startMs, durationMs, targetCount, cropSquare, onProgress) }
+        val frames = extractFramesFast(context, uri, startMs, durationMs, stepUs, targetCount, cropSquare, transform, onProgress)
+            .ifEmpty { extractFramesFallback(context, uri, startMs, durationMs, targetCount, cropSquare, transform, onProgress) }
         check(frames.isNotEmpty()) { "Could not read frames from this video" }
         if (frames.size > 1) return frames
         val single = frames.first()
@@ -198,6 +200,7 @@ object StickerAnimated {
         stepUs: Long,
         targetCount: Int,
         cropSquare: Boolean,
+        transform: StickerTransform,
         onProgress: (Float) -> Unit,
     ): List<TimedFrame> {
         val extractor = MediaExtractor()
@@ -260,7 +263,7 @@ object StickerAnimated {
                             val image = runCatching { decoder.getOutputImage(outIdx) }.getOrNull()
                             if (image != null) {
                                 try {
-                                    val bmp = yuvImageToStickerBitmap(image, rotation, cropSquare, scratch)
+                                    val bmp = yuvImageToStickerBitmap(image, rotation, cropSquare, transform, scratch)
                                     if (bmp != null) {
                                         captured += bmp to ptsUs
                                         if (anchorUs < 0) anchorUs = ptsUs
@@ -312,6 +315,7 @@ object StickerAnimated {
         durationMs: Long,
         targetCount: Int,
         cropSquare: Boolean,
+        transform: StickerTransform,
         onProgress: (Float) -> Unit,
     ): List<TimedFrame> {
         val count = targetCount.coerceAtMost(48)
@@ -327,7 +331,7 @@ object StickerAnimated {
                 } else {
                     retriever.getFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST)
                 } ?: continue
-                val fitted = StickerImage.fit(raw, size = StickerImage.SIZE, cropSquare = cropSquare)
+                val fitted = StickerImage.fit(raw, size = StickerImage.SIZE, cropSquare = cropSquare, transform = transform)
                 if (fitted !== raw) raw.recycle()
                 out += TimedFrame(fitted, stepMs.toInt().coerceIn(33, 500))
                 onProgress((i + 1).toFloat() / count.toFloat())
@@ -419,6 +423,8 @@ object StickerAnimated {
         var cachedW = -1
         var cachedH = -1
         var cachedCrop = false
+        var cachedTransform: StickerTransform? = null
+        var hasTransparentPixels = true
 
         fun readPlane(buffer: ByteBuffer, current: ByteArray): ByteArray {
             val dup = buffer.duplicate()
@@ -429,21 +435,28 @@ object StickerAnimated {
             return arr
         }
 
-        fun ensureMapping(dispW: Int, dispH: Int, cropSquare: Boolean) {
-            if (cachedW == dispW && cachedH == dispH && cachedCrop == cropSquare) return
+        fun ensureMapping(dispW: Int, dispH: Int, cropSquare: Boolean, transform: StickerTransform) {
+            if (cachedW == dispW && cachedH == dispH && cachedCrop == cropSquare && cachedTransform == transform) return
             cachedW = dispW
             cachedH = dispH
             cachedCrop = cropSquare
+            cachedTransform = transform
             val size = StickerImage.SIZE.toFloat()
-            val scale = if (cropSquare) maxOf(size / dispW, size / dispH) else minOf(size / dispW, size / dispH)
-            val offsetX = (size - dispW * scale) / 2f
-            val offsetY = (size - dispH * scale) / 2f
+            val rect = transform.destRect(dispW, dispH, size, cropSquare)
+            val scaleX = rect.width / dispW
+            val scaleY = rect.height / dispH
+            var anyTransparent = false
             for (d in 0 until StickerImage.SIZE) {
-                val fx = (d - offsetX) / scale
-                mapX[d] = if (!cropSquare && (fx < 0f || fx >= dispW)) -1 else fx.toInt().coerceIn(0, dispW - 1)
-                val fy = (d - offsetY) / scale
-                mapY[d] = if (!cropSquare && (fy < 0f || fy >= dispH)) -1 else fy.toInt().coerceIn(0, dispH - 1)
+                val fx = (d + 0.5f - rect.left) / scaleX
+                val mx = if (fx < 0f || fx >= dispW) -1 else fx.toInt().coerceIn(0, dispW - 1)
+                mapX[d] = mx
+                if (mx < 0) anyTransparent = true
+                val fy = (d + 0.5f - rect.top) / scaleY
+                val my = if (fy < 0f || fy >= dispH) -1 else fy.toInt().coerceIn(0, dispH - 1)
+                mapY[d] = my
+                if (my < 0) anyTransparent = true
             }
+            hasTransparentPixels = anyTransparent
         }
     }
 
@@ -455,6 +468,7 @@ object StickerAnimated {
         image: Image,
         rotation: Int,
         cropSquare: Boolean,
+        transform: StickerTransform,
         scratch: YuvScratch,
     ): Bitmap? {
         if (image.format != ImageFormat.YUV_420_888) return null
@@ -469,7 +483,7 @@ object StickerAnimated {
 
         val dispW = if (rotation == 90 || rotation == 270) cropH else cropW
         val dispH = if (rotation == 90 || rotation == 270) cropW else cropH
-        scratch.ensureMapping(dispW, dispH, cropSquare)
+        scratch.ensureMapping(dispW, dispH, cropSquare, transform)
 
         val yPlane = planes[0]
         val uPlane = planes[1]
@@ -553,7 +567,7 @@ object StickerAnimated {
 
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
-        if (cropSquare) bitmap.setHasAlpha(false)
+        if (!scratch.hasTransparentPixels) bitmap.setHasAlpha(false)
         return bitmap
     }
 

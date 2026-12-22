@@ -98,7 +98,7 @@ fun AppearanceContent(
                 if (customLogo != null) {
                     Image(
                         bitmap = customLogo,
-                        contentDescription = "Launcher preview",
+                        contentDescription = stringResource(R.string.launcher_preview),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -117,10 +117,10 @@ fun AppearanceContent(
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = "Launcher preview", style = LunaTypography.CardTitle, color = colors.text)
+                Text(text = stringResource(R.string.launcher_preview), style = LunaTypography.CardTitle, color = colors.text)
                 Text(
-                    text = if (customLogo != null) "Custom gallery photo" else "APK preset: ${currentIcon.label}",
-                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    text = if (customLogo != null) stringResource(R.string.custom_gallery_photo) else stringResource(R.string.icon_preset, currentIcon.label),
+                    style = LunaTypography.Meta,
                     color = colors.muted,
                 )
             }
@@ -158,7 +158,7 @@ fun AppearanceContent(
                     if (customLogo != null) {
                         Image(
                             bitmap = customLogo,
-                            contentDescription = "Your photo",
+                            contentDescription = stringResource(R.string.your_photo),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -176,8 +176,8 @@ fun AppearanceContent(
 
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Tap Photo to pick or change your custom in-app logo and home-screen shortcut. App drawer icons use built-in APK presets.",
-            style = LunaTypography.Meta.copy(fontSize = 12.sp),
+            text = stringResource(R.string.launcher_hint),
+            style = LunaTypography.Meta,
             color = colors.muted,
         )
 
@@ -188,8 +188,8 @@ fun AppearanceContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(text = "Reopen app to refresh launcher.", style = LunaTypography.Meta.copy(fontSize = 12.sp), color = colors.muted)
-                PillButton(text = "Apply & reopen", filled = true, onClick = onRestart)
+                Text(text = stringResource(R.string.launcher_reopen), style = LunaTypography.Meta, color = colors.muted)
+                PillButton(text = stringResource(R.string.launcher_apply), filled = true, onClick = onRestart)
             }
         }
 }
@@ -230,22 +230,22 @@ fun AccountsContent(
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(text = platform.label, style = LunaTypography.CardTitle, color = colors.text)
                 Text(
-                    text = if (isSignedIn) "Signed in" else "Not signed in",
-                    style = LunaTypography.Meta.copy(fontSize = 12.sp),
+                    text = if (isSignedIn) stringResource(R.string.signed_in) else stringResource(R.string.signed_out),
+                    style = LunaTypography.Meta,
                     color = if (isSignedIn) colors.ok else colors.muted,
                 )
             }
             if (isSignedIn) {
-                PillButton(text = "Sign out", filled = false, onClick = { onSignOut(platform) })
+                PillButton(text = stringResource(R.string.action_sign_out), filled = false, onClick = { onSignOut(platform) })
             } else {
-                PillButton(text = "Sign in", filled = true, onClick = { onSignIn(platform) })
+                PillButton(text = stringResource(R.string.action_sign_in), filled = true, onClick = { onSignIn(platform) })
             }
         }
     }
     Spacer(Modifier.height(6.dp))
     Text(
-        text = "Optional. Only the session cookie is kept, encrypted on this device. Never your password.",
-        style = LunaTypography.Meta.copy(fontSize = 12.sp),
+        text = stringResource(R.string.accounts_note),
+        style = LunaTypography.Meta,
         color = colors.muted,
     )
 }
@@ -274,7 +274,7 @@ private fun IconTile(
         Box(modifier = Modifier.size(40.dp).aspectRatio(1f), contentAlignment = Alignment.Center) { swatch() }
         Text(
             text = label,
-            style = LunaTypography.Chip.copy(fontSize = 12.sp),
+            style = LunaTypography.Chip,
             color = if (selected) colors.accent else colors.text,
             maxLines = 1,
         )
