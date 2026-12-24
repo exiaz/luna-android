@@ -21,13 +21,17 @@ object StickerImage {
 
     /** A video frame at [atMs], the embedded cover of an audio file, or the decoded image. */
     fun loadSource(context: Context, uri: Uri, isVideo: Boolean, isAudio: Boolean, atMs: Long): Bitmap? = when {
-        isVideo -> withRetriever(context, uri) { r ->
-            // A scaled frame avoids a full-resolution bitmap (4K is ~33 MB) for a 512 px sticker.
-            if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST, 1024, 1024)
-            else r.getFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
-        }
+        // Some phones return no exact frame for a playable video; the nearest keyframe is better than nothing.
+        isVideo -> videoFrame(context, uri, atMs, MediaMetadataRetriever.OPTION_CLOSEST)
+            ?: videoFrame(context, uri, atMs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
         isAudio -> withRetriever(context, uri) { r -> r.embeddedPicture?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } }
         else -> decodeGalleryImage(context, uri) ?: CustomLogo.decodeFromUri(context, uri, maxSide = 1024)
+    }
+
+    private fun videoFrame(context: Context, uri: Uri, atMs: Long, option: Int): Bitmap? = withRetriever(context, uri) { r ->
+        // A scaled frame avoids a full-resolution bitmap (4K is ~33 MB) for a 512 px sticker.
+        if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(atMs * 1000, option, 1024, 1024)
+        else r.getFrameAtTime(atMs * 1000, option)
     }
 
     /** Uses ImageDecoder on API 28+ so portrait camera/gallery photos keep their EXIF orientation. */

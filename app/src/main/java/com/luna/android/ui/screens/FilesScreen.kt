@@ -144,6 +144,7 @@ fun FilesScreen(
     var showClearSheet by remember { mutableStateOf(false) }
     var stickerItem by remember { mutableStateOf<DownloadItem?>(null) }
     var stickerStudioMode by rememberSaveable { mutableStateOf(false) }
+    var stickerEditorOpen by remember { mutableStateOf(false) }
     var stickerPackCount by remember { mutableIntStateOf(StickerPackStore.totalStickerCount(context)) }
 
     LaunchedEffect(stickerStudioMode) {
@@ -229,7 +230,8 @@ fun FilesScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
+            // The sticker editor needs the height, and the tab below already names the screen.
+            if (!(stickerStudioMode && stickerEditorOpen)) Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -347,6 +349,7 @@ fun FilesScreen(
                     onImportUrl = onImportUrlForSticker,
                     onConsumeInitialItem = { stickerItem = null },
                     onPackChanged = { stickerPackCount = it },
+                    onEditorOpenChanged = { stickerEditorOpen = it },
                     modifier = Modifier.weight(1f),
                 )
             } else {

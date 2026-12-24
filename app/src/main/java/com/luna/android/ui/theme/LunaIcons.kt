@@ -285,6 +285,17 @@ object LunaIcons {
         }
     }
 
+    val Remove: ImageVector by lazy {
+        icon("Remove") {
+            moveTo(18.0f, 13.0f)
+            horizontalLineTo(6.0f)
+            verticalLineTo(11.0f)
+            horizontalLineTo(18.0f)
+            verticalLineTo(13.0f)
+            close()
+        }
+    }
+
     val Pause: ImageVector by lazy {
         icon("Pause") {
             moveTo(6.0f, 19.0f)

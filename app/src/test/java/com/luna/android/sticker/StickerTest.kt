@@ -439,6 +439,17 @@ class StickerTest {
     }
 
     @Test
+    fun zoomButtonsStepToTheNextQuarterAndStopAtTheLimits() {
+        fun next(scale: Float, zoomIn: Boolean) = StickerTransform(scale = scale).nextScaleStep(zoomIn)
+        assertEquals(1.25f, next(1f, zoomIn = true), 0.001f)
+        assertEquals(0.75f, next(1f, zoomIn = false), 0.001f)
+        assertEquals(1.5f, next(1.37f, zoomIn = true), 0.001f)
+        assertEquals(1.25f, next(1.37f, zoomIn = false), 0.001f)
+        assertEquals(StickerTransform.MAX_SCALE, next(StickerTransform.MAX_SCALE, zoomIn = true), 0.001f)
+        assertEquals(StickerTransform.MIN_SCALE, next(StickerTransform.MIN_SCALE, zoomIn = false), 0.001f)
+    }
+
+    @Test
     fun stickerSupportedUrlExtractsSocialAndDirectMedia() {
         assertEquals(
             "https://vt.tiktok.com/ZSGdd1gWu/",

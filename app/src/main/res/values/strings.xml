@@ -123,7 +123,7 @@
     <string name="sticker_pack_title">Luna sticker pack</string>
     <string name="sticker_preview">Sticker preview</string>
     <string name="sticker_no_image">No image yet</string>
-    <string name="sticker_pick_image">Change image</string>
+    <string name="sticker_pick_image">Change photo or video</string>
     <string name="sticker_choose_image">Pick image</string>
     <string name="sticker_pick_gallery">Photo / Video</string>
     <string name="sticker_pick_audio">Audio</string>
@@ -141,9 +141,11 @@
     <string name="sticker_link_ready">Media loaded from link.</string>
     <string name="sticker_pick_from_luna">Pick from Luna downloads</string>
     <string name="sticker_fit">Fit</string>
-    <string name="sticker_fill">Fill square</string>
+    <string name="sticker_fill">Fill</string>
     <string name="sticker_reset_transform">Reset</string>
-    <string name="sticker_drag_resize_hint">Drag to move · Corners or pinch to resize</string>
+    <string name="sticker_drag_resize_hint">Drag to move · Pinch to zoom</string>
+    <string name="sticker_zoom_in">Zoom in</string>
+    <string name="sticker_zoom_out">Zoom out</string>
     <string name="sticker_mode_animated">Animated</string>
     <string name="sticker_mode_static">Static</string>
     <string name="sticker_clip_length">Clip length: %1$s</string>

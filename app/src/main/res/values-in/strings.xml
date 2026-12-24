@@ -121,7 +121,7 @@
     <string name="sticker_pack_title">Pack stiker Luna</string>
     <string name="sticker_preview">Pratinjau stiker</string>
     <string name="sticker_no_image">Belum ada gambar</string>
-    <string name="sticker_pick_image">Ganti gambar</string>
+    <string name="sticker_pick_image">Ganti foto atau video</string>
     <string name="sticker_choose_image">Pilih gambar</string>
     <string name="sticker_pick_gallery">Foto / Video</string>
     <string name="sticker_pick_audio">Audio</string>
@@ -141,7 +141,9 @@
     <string name="sticker_fit">Pas</string>
     <string name="sticker_fill">Penuh</string>
     <string name="sticker_reset_transform">Reset</string>
-    <string name="sticker_drag_resize_hint">Geser untuk pindah · Tarik sudut / cubit untuk ubah ukuran</string>
+    <string name="sticker_drag_resize_hint">Geser · Cubit untuk zoom</string>
+    <string name="sticker_zoom_in">Perbesar</string>
+    <string name="sticker_zoom_out">Perkecil</string>
     <string name="sticker_mode_animated">Bergerak</string>
     <string name="sticker_mode_static">Statis</string>
     <string name="sticker_clip_length">Durasi klip: %1$s</string>

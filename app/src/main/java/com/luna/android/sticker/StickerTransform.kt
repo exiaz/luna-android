@@ -2,6 +2,8 @@ package com.luna.android.sticker
 
 import android.graphics.RectF
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
 data class StickerRect(
     val left: Float,
@@ -109,10 +111,18 @@ data class StickerTransform(
         ).clamped(sourceWidth, sourceHeight, cropSquare)
     }
 
+    /** The next 25% mark above or below the current scale, for the zoom buttons. */
+    fun nextScaleStep(zoomIn: Boolean): Float {
+        val steps = scale / SCALE_STEP
+        val next = if (zoomIn) floor(steps + EPSILON) + 1f else ceil(steps - EPSILON) - 1f
+        return (next * SCALE_STEP).coerceIn(MIN_SCALE, MAX_SCALE)
+    }
+
     companion object {
         const val MIN_SCALE = 0.25f
         const val MAX_SCALE = 4.0f
         const val CENTER_SNAP_THRESHOLD = 0.025f
+        private const val SCALE_STEP = 0.25f
         private const val MIN_VISIBLE_FRACTION = 0.15f
         private const val EPSILON = 0.001f
 
