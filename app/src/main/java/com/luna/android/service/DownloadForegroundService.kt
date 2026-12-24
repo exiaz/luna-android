@@ -245,6 +245,8 @@ class DownloadForegroundService : Service() {
         }
         checkStopIfIdle()
         val hasWork = !controller.state.value.isIdle || pendingExtractions.get() > 0 || shouldKeepAliveIdle()
+        // Android posts startForeground() after a direct notify(), so the card from before this action would win.
+        if (hasWork) startDownloadForeground()
         return if (hasWork) START_STICKY else START_NOT_STICKY
     }
 
