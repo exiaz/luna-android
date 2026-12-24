@@ -30,7 +30,7 @@ import com.luna.android.MainActivity
 import com.luna.android.R
 import com.luna.android.advanced.AdvancedOptions
 import com.luna.android.advanced.shouldUseAdvanced
-import com.luna.android.capture.SilentCaptureActivity
+import com.luna.android.capture.ClipboardCaptureActivity
 import com.luna.android.engine.DownloadSource
 import com.luna.android.engine.EngineStatus
 import com.luna.android.extractor.SocialPlatform
@@ -76,14 +76,14 @@ class DownloadForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             notifications.deleteNotificationChannel(LEGACY_CHANNEL_ID)
             notifications.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Live downloads", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                NotificationChannel(CHANNEL_ID, getString(R.string.notif_channel_live), NotificationManager.IMPORTANCE_DEFAULT).apply {
                     setSound(null, null)
                     enableVibration(false)
                     setShowBadge(false)
                 },
             )
             notifications.createNotificationChannel(
-                NotificationChannel(DONE_CHANNEL_ID, "Download alerts", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(DONE_CHANNEL_ID, getString(R.string.notif_channel_alerts), NotificationManager.IMPORTANCE_DEFAULT),
             )
         }
         scope.launch {
@@ -187,8 +187,8 @@ class DownloadForegroundService : Service() {
                 } else {
                     postAlertNotification(
                         id = NOTIFICATION_ID + 10,
-                        title = "Invalid link",
-                        message = "Paste a full http:// or https:// URL.",
+                        title = getString(R.string.notif_invalid_link_title),
+                        message = getString(R.string.notif_invalid_link_body),
                     )
                 }
                 throttler.reset()
@@ -223,7 +223,11 @@ class DownloadForegroundService : Service() {
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            postAlertNotification(id.hashCode(), "Couldn't retry download", "Open Luna and try again.")
+                            postAlertNotification(
+                                id.hashCode(),
+                                getString(R.string.notif_retry_failed_title),
+                                getString(R.string.notif_retry_failed_body),
+                            )
                         } finally {
                             pendingExtractions.decrementAndGet()
                             checkStopIfIdle()
@@ -337,16 +341,16 @@ class DownloadForegroundService : Service() {
                         postAlertNotification(
                             id = rawUrl.hashCode(),
                             title = when {
-                                advancedError != null -> "Download failed"
-                                isGrabbable -> "Couldn't get public media"
-                                else -> "Open the post first"
+                                advancedError != null -> getString(R.string.notif_download_failed)
+                                isGrabbable -> getString(R.string.notif_no_media_title)
+                                else -> getString(R.string.notif_open_post_title)
                             },
                             message = if (advancedError != null) {
                                 "yt-dlp: $advancedError"
                             } else if (isGrabbable) {
-                                "Make sure the link or account is public, or use the media detector in WebView."
+                                getString(R.string.notif_no_media_body)
                             } else {
-                                "Home page links have no media. Open a post, Reel, or profile and try again."
+                                getString(R.string.notif_open_post_body)
                             },
                         )
                     } else {
@@ -576,11 +580,7 @@ class DownloadForegroundService : Service() {
             .setOngoing(true)
 
         if (hasTransfer && canPromote()) {
-            val canPause = snapshot.items.any {
-                it.externalProgress == null && (it.status == EngineStatus.DOWNLOADING ||
-                    it.status == EngineStatus.PROBING || it.status == EngineStatus.QUEUED)
-            }
-            if (canPause) {
+            if (snapshot.canPauseAny()) {
                 builder.addAction(0, getString(R.string.notif_action_pause_all), notificationAction(ACTION_PAUSE_ALL, 1))
             }
             if (snapshot.pausedCount > 0) {
@@ -634,6 +634,7 @@ class DownloadForegroundService : Service() {
         val resumeAll = notificationAction(ACTION_RESUME_ALL, 3)
         val cancelAll = notificationAction(ACTION_CANCEL_ALL, 2)
         val percentLabel = percent?.let { "$it%" }
+        val canPause = snapshot.canPauseAny()
 
         fun badge(id: Int, label: String?, bgRes: Int, color: Long) {
             expanded.setViewVisibility(id, if (label == null) View.GONE else View.VISIBLE)
@@ -663,7 +664,8 @@ class DownloadForegroundService : Service() {
             when {
                 isIdle -> addLink
                 isPausedOnly -> resumeAll
-                else -> pauseAll
+                canPause -> pauseAll
+                else -> null
             },
         )
 
@@ -698,16 +700,14 @@ class DownloadForegroundService : Service() {
                 button(R.id.notif_btn_tertiary, cancelLabel, R.drawable.bg_notif_pill_danger, 0xFFEF8197, cancelAll)
             }
             else -> {
-                val canPause = snapshot.items.any {
-                    it.externalProgress == null && (it.status == EngineStatus.DOWNLOADING ||
-                        it.status == EngineStatus.PROBING || it.status == EngineStatus.QUEUED)
-                }
+                // Mornye and yt-dlp transfers cannot pause, so paused downloads behind them still need a way to resume.
+                val primaryLabel = if (canPause) R.string.notif_action_pause_all else R.string.notif_action_resume_all
                 badge(R.id.notif_status_badge, null, 0, 0)
                 badge(R.id.notif_right_badge, percentLabel, R.drawable.bg_notif_pill_lime, 0xFF141C0B)
                 button(
                     R.id.notif_btn_primary,
-                    getString(R.string.notif_action_pause_all).takeIf { canPause },
-                    R.drawable.bg_notif_pill_lime, 0xFF141C0B, pauseAll,
+                    getString(primaryLabel).takeIf { canPause || snapshot.pausedCount > 0 },
+                    R.drawable.bg_notif_pill_lime, 0xFF141C0B, if (canPause) pauseAll else resumeAll,
                 )
                 button(R.id.notif_btn_secondary, addLinkLabel, R.drawable.bg_notif_pill_dark, 0xFFFAF9F5, addLink)
                 button(R.id.notif_btn_tertiary, cancelLabel, R.drawable.bg_notif_pill_danger, 0xFFEF8197, cancelAll)
@@ -716,14 +716,19 @@ class DownloadForegroundService : Service() {
         return collapsed to expanded
     }
 
+    private fun QueueSnapshot.canPauseAny(): Boolean = items.any {
+        it.externalProgress == null && (it.status == EngineStatus.DOWNLOADING ||
+            it.status == EngineStatus.PROBING || it.status == EngineStatus.QUEUED)
+    }
+
     private fun postTerminalNotification(item: TrackedDownload) {
         val isDone = item.status == EngineStatus.COMPLETED
         val folder = appContainer.folderSettings.value.resolve(item.fileName, item.url)
-        val title = if (isDone) "Download complete" else "Download failed"
+        val title = getString(if (isDone) R.string.notif_download_complete else R.string.notif_download_failed)
         val message = if (isDone) {
-            "${item.fileName.ifBlank { "File" }} · $folder"
+            "${item.fileName.ifBlank { getString(R.string.notif_unnamed_file) }} · $folder"
         } else {
-            item.errorMessage ?: item.fileName.ifBlank { "Something went wrong" }
+            item.errorMessage ?: item.fileName.ifBlank { getString(R.string.notif_unknown_error) }
         }
         val icon = if (isDone) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error
         val builder = NotificationCompat.Builder(this, DONE_CHANNEL_ID)
@@ -747,7 +752,7 @@ class DownloadForegroundService : Service() {
                 retryIntent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            builder.addAction(android.R.drawable.ic_menu_rotate, "Retry", retryPending)
+            builder.addAction(android.R.drawable.ic_menu_rotate, getString(R.string.action_retry), retryPending)
         }
         val now = System.currentTimeMillis()
         if (now - lastTerminalPostMs > 60_000L) {
@@ -763,13 +768,10 @@ class DownloadForegroundService : Service() {
         // Shade cap: one summary plus at most three child notifications.
         while (terminalChildIds.size > 3) runCatching { notifications.cancel(terminalChildIds.removeFirst()) }
         safeNotify(childId, builder.build())
-        val summaryText = buildString {
-            if (completedTotal > 0) append("$completedTotal download${if (completedTotal == 1) "" else "s"} complete")
-            if (failedTotal > 0) {
-                if (isNotEmpty()) append(" · ")
-                append("$failedTotal failed")
-            }
-        }
+        val summaryText = listOfNotNull(
+            completedTotal.takeIf { it > 0 }?.let { resources.getQuantityString(R.plurals.notif_summary_complete, it, it) },
+            failedTotal.takeIf { it > 0 }?.let { getString(R.string.notif_summary_failed, it) },
+        ).joinToString(" · ")
         val summary = NotificationCompat.Builder(this, DONE_CHANNEL_ID)
             .setSmallIcon(if (failedTotal > 0) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done)
             .setContentTitle(summaryText)
@@ -848,9 +850,8 @@ class DownloadForegroundService : Service() {
     private fun pasteClipboardPendingIntent(): PendingIntent = PendingIntent.getActivity(
         this,
         6,
-        Intent(this, SilentCaptureActivity::class.java).apply {
+        Intent(this, ClipboardCaptureActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(SilentCaptureActivity.EXTRA_READ_CLIPBOARD, true)
         },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )

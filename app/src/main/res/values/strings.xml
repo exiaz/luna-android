@@ -111,6 +111,26 @@
     <string name="notif_speed">%1$s/s</string>
     <string name="notif_eta">%1$s left</string>
     <string name="notif_unlock">Unlock to view details</string>
+    <string name="tile_download_label">Download with Luna</string>
+    <string name="notif_channel_live">Live downloads</string>
+    <string name="notif_channel_alerts">Download alerts</string>
+    <string name="notif_invalid_link_title">Invalid link</string>
+    <string name="notif_invalid_link_body">Paste a full http:// or https:// URL.</string>
+    <string name="notif_retry_failed_title">Couldn\'t retry download</string>
+    <string name="notif_retry_failed_body">Open Luna and try again.</string>
+    <string name="notif_download_complete">Download complete</string>
+    <string name="notif_download_failed">Download failed</string>
+    <string name="notif_no_media_title">Couldn\'t get public media</string>
+    <string name="notif_no_media_body">Make sure the link or account is public, or open it in the Luna browser.</string>
+    <string name="notif_open_post_title">Open the post first</string>
+    <string name="notif_open_post_body">Home page links have no media. Open a post, Reel, or profile and try again.</string>
+    <string name="notif_unnamed_file">File</string>
+    <string name="notif_unknown_error">Something went wrong</string>
+    <string name="notif_summary_failed">%1$d failed</string>
+    <plurals name="notif_summary_complete">
+        <item quantity="one">%1$d download complete</item>
+        <item quantity="other">%1$d downloads complete</item>
+    </plurals>
     <plurals name="notif_downloads_active">
         <item quantity="one">%1$d download in progress</item>
         <item quantity="other">%1$d downloads in progress</item>

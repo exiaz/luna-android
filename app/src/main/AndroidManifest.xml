@@ -112,11 +112,18 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".capture.ClipboardCaptureActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Luna.Transparent" />
+
         <service
             android:name=".capture.LunaGrabTileService"
             android:exported="true"
             android:icon="@drawable/ic_launcher_foreground"
-            android:label="Download with Luna"
+            android:label="@string/tile_download_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

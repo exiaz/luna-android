@@ -13,19 +13,21 @@ import com.luna.android.extractor.UrlExtractor
 import com.luna.android.mornye.matchingVerificationGrant
 import com.luna.android.service.DownloadForegroundService
 
-class SilentCaptureActivity : Activity() {
+open class SilentCaptureActivity : Activity() {
+    protected open val readsClipboard = false
+
     private var handled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!intent.getBooleanExtra(EXTRA_READ_CLIPBOARD, false)) {
+        if (!readsClipboard) {
             handleDirectIntent(intent)
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && !handled && intent.getBooleanExtra(EXTRA_READ_CLIPBOARD, false)) {
+        if (hasFocus && !handled && readsClipboard) {
             handled = true
             val clipboard = getSystemService(ClipboardManager::class.java)
             val text = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
@@ -91,8 +93,9 @@ class SilentCaptureActivity : Activity() {
             Toast.makeText(this, directToast, Toast.LENGTH_SHORT).show()
         }
     }
+}
 
-    companion object {
-        const val EXTRA_READ_CLIPBOARD = "com.luna.android.extra.READ_CLIPBOARD"
-    }
+/** Not exported: SilentCaptureActivity is, and other apps must not be able to make Luna read the clipboard. */
+class ClipboardCaptureActivity : SilentCaptureActivity() {
+    override val readsClipboard = true
 }

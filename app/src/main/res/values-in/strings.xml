@@ -111,6 +111,25 @@
     <string name="notif_speed">%1$s/dtk</string>
     <string name="notif_eta">Sisa %1$s</string>
     <string name="notif_unlock">Buka kunci untuk melihat detail</string>
+    <string name="tile_download_label">Unduh dengan Luna</string>
+    <string name="notif_channel_live">Unduhan berjalan</string>
+    <string name="notif_channel_alerts">Pemberitahuan unduhan</string>
+    <string name="notif_invalid_link_title">Tautan tidak valid</string>
+    <string name="notif_invalid_link_body">Tempel URL lengkap yang diawali http:// atau https://.</string>
+    <string name="notif_retry_failed_title">Unduhan gagal diulang</string>
+    <string name="notif_retry_failed_body">Buka Luna, lalu coba lagi.</string>
+    <string name="notif_download_complete">Unduhan selesai</string>
+    <string name="notif_download_failed">Unduhan gagal</string>
+    <string name="notif_no_media_title">Media publik tidak ditemukan</string>
+    <string name="notif_no_media_body">Pastikan tautan atau akunnya publik, atau buka lewat browser Luna.</string>
+    <string name="notif_open_post_title">Buka postingannya dulu</string>
+    <string name="notif_open_post_body">Tautan beranda tidak berisi media. Buka postingan, Reel, atau profil, lalu coba lagi.</string>
+    <string name="notif_unnamed_file">File</string>
+    <string name="notif_unknown_error">Terjadi kesalahan</string>
+    <string name="notif_summary_failed">%1$d gagal</string>
+    <plurals name="notif_summary_complete">
+        <item quantity="other">%1$d unduhan selesai</item>
+    </plurals>
     <plurals name="notif_downloads_active">
         <item quantity="other">%1$d unduhan aktif</item>
     </plurals>
