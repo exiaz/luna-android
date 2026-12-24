@@ -228,14 +228,14 @@ class StickerTest {
 
     @Test
     fun frameStepsAreWholeSourceIntervalsAndStayUnderFrameCap() {
-        // 30 fps source at max length: 15 fps first, 10 fps as the fallback.
-        assertEquals(listOf(66_666L, 99_999L), StickerAnimated.frameStepsUs(9_900L, 30f))
-        // 24 fps source: 15 and 10 fps both map to every 2nd frame (12 fps), so only one tier remains.
-        assertEquals(listOf(83_334L), StickerAnimated.frameStepsUs(9_900L, 24f))
+        // 30 fps source at max length: 15 fps first, then 10, 7.5 and 6 fps, never straight to 5.
+        assertEquals(listOf(66_666L, 99_999L, 133_332L, 166_665L), StickerAnimated.frameStepsUs(9_900L, 30f))
+        // 24 fps source: 15 and 10 fps both map to every 2nd frame (12 fps), so they share one tier.
+        assertEquals(listOf(83_334L, 125_001L, 166_668L), StickerAnimated.frameStepsUs(9_900L, 24f))
         // 30 fps source, short clip: 20 fps is not a whole stride, so 15 fps.
-        assertEquals(listOf(66_666L), StickerAnimated.frameStepsUs(3_000L, 30f))
+        assertEquals(listOf(66_666L, 99_999L), StickerAnimated.frameStepsUs(3_000L, 30f))
         // Unknown source rate: plain targets.
-        assertEquals(listOf(66_666L, 100_000L), StickerAnimated.frameStepsUs(9_900L, null))
+        assertEquals(listOf(66_666L, 100_000L, 142_857L, 166_666L), StickerAnimated.frameStepsUs(9_900L, null))
         for (fps in listOf(null, 23.976f, 25f, 30f, 60f, 120f)) {
             StickerAnimated.frameStepsUs(9_900L, fps).forEach { assertTrue(9_900_000L / it <= 150) }
         }

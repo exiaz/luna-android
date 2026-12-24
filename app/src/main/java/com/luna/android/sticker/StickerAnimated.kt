@@ -27,7 +27,7 @@ import kotlin.math.roundToLong
  *   same time (no 83/42 ms judder from 24 fps sources).
  * - Sub-frame (delta) encoding: each frame carries only the rectangle that changed and identical
  *   frames are merged, so 15 fps fits 500 KB even for 9.9 s clips.
- * - A lower fps is used only when the higher one cannot fit 500 KB at a decent quality.
+ * - Busy scenes lose fine detail first; a lower fps is used only when even that cannot fit 500 KB.
  */
 object StickerAnimated {
     const val MIN_DURATION_MS = 500L
@@ -36,6 +36,9 @@ object StickerAnimated {
     private const val TARGET_BYTES = 488 * 1024
     private const val CODEC_TIMEOUT_US = 15_000L
     private const val MAX_FRAMES = 150
+
+    /** Up to this rate, smooth motion is worth the softest pass. Faster tiers drop to it instead. */
+    private const val SOFTEST_MIN_STEP_US = 60_000L
 
     /** Per-channel change (0..255) below which a pixel counts as unchanged; also bounds drift in static areas. */
     private const val DIFF_THRESHOLD = 8
@@ -71,9 +74,9 @@ object StickerAnimated {
 
     private class Pass(val softSize: Int, val qualities: IntArray)
 
-    /** FPS candidates, best first. The next one is used only if the previous one cannot fit at a decent quality. */
+    /** FPS candidates, best first. The next one is used only if the previous one cannot fit even when softened. */
     internal fun fpsTiersFor(durationMs: Long): List<Int> =
-        if (durationMs <= 3_500L) listOf(20, 15) else listOf(15, 10)
+        if (durationMs <= 3_500L) listOf(20, 15, 10) else listOf(15, 10, 7, 6)
 
     /** Nominal fps shown in the UI. */
     fun targetFpsFor(durationMs: Long): Int = fpsTiersFor(durationMs).first()
@@ -130,7 +133,7 @@ object StickerAnimated {
             try {
                 report(0.62f, Stage.COMPRESSING)
                 val trayBytes = tray ?: StickerImage.encodeTray(frames.first().bitmap).also { tray = it }
-                val webp = encodeWithinBudget(frames, strict = tier < steps.lastIndex) { frac ->
+                val webp = encodeWithinBudget(frames, strict = tier < steps.lastIndex, softest = stepUs >= SOFTEST_MIN_STEP_US) { frac ->
                     report(0.62f + frac * 0.34f, Stage.COMPRESSING)
                 }
                 if (webp != null) {
@@ -579,15 +582,19 @@ object StickerAnimated {
     private suspend fun encodeWithinBudget(
         frames: List<TimedFrame>,
         strict: Boolean,
+        softest: Boolean,
         onProgress: (Float) -> Unit,
     ): ByteArray? {
         @Suppress("DEPRECATION")
         val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-        val passes = listOf(
+        val passes = listOfNotNull(
             Pass(0, intArrayOf(85, 76, 66, 56, 46, 38, 30)),
             Pass(384, intArrayOf(36, 28, 20, 14)),
             Pass(320, intArrayOf(24, 16, 10)),
+            Pass(256, intArrayOf(12, 8, 4)).takeIf { softest },
         )
+        // When even the softest pass is clearly over, skip the others and let the caller lower the fps.
+        if (strict && predictQualityIndex(planDeltas(frames, passes.last().softSize), format, passes.last(), mustTry = false) < 0) return null
         for ((i, pass) in passes.withIndex()) {
             // Deltas are planned on the pixels that get encoded: blur hides sensor noise, so rectangles shrink.
             val deltas = planDeltas(frames, pass.softSize)

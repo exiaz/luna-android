@@ -98,7 +98,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -138,6 +140,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -2936,22 +2939,41 @@ private fun StudioInteractiveCanvas(
             }
 
             if (isAnimatedVideo && videoUri != null) {
-                StudioAnimatedVideoPreview(
-                    uri = videoUri,
-                    startMs = videoStartMs,
-                    lengthMs = videoLengthMs,
-                    scrubPositionMs = scrubPositionMs,
-                    hasScrubFrame = scrubFrame != null,
-                    onExactFrameShown = onExactFrameShown,
-                    cropSquare = cropSquare,
-                    transform = transform,
-                    soundOn = soundOn,
-                    paused = paused,
-                    onFirstFrameReady = onVideoFirstFrameReady,
-                    onVideoSize = onVideoSize,
-                    onPlayheadChanged = onPlayheadChanged,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                // Two players take turns. An exact seek back to the clip start can take over half a second, so the
+                // idle player already waits on that frame when the clip loops.
+                var front by remember(videoUri) { mutableIntStateOf(0) }
+                val idleReady = remember(videoUri) { BooleanArray(2) }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    for (i in 0..1) {
+                        val isFront = i == front
+                        // It joins after the first picture, and leaves the decoder alone while a finger scrubs.
+                        if (!isFront && (sourceImage == null || !videoFirstFrameReady || scrubPositionMs != null)) continue
+                        key(i) {
+                            StudioAnimatedVideoPreview(
+                                uri = videoUri,
+                                startMs = videoStartMs,
+                                lengthMs = videoLengthMs,
+                                scrubPositionMs = scrubPositionMs,
+                                hasScrubFrame = scrubFrame != null,
+                                onExactFrameShown = { if (isFront) onExactFrameShown(it) },
+                                cropSquare = cropSquare,
+                                transform = transform,
+                                soundOn = soundOn,
+                                paused = paused || !isFront,
+                                onFirstFrameReady = { if (isFront) onVideoFirstFrameReady() },
+                                onVideoSize = onVideoSize,
+                                onPlayheadChanged = { if (isFront) onPlayheadChanged(it) },
+                                onSeekSettled = { idleReady[i] = it },
+                                onLoop = {
+                                    val swap = idleReady[1 - i]
+                                    if (swap) front = 1 - i
+                                    swap
+                                },
+                                modifier = Modifier.fillMaxSize().zIndex(if (isFront) 1f else 0f),
+                            )
+                        }
+                    }
+                }
             }
 
             if (scrubFrame != null) {
@@ -3155,6 +3177,9 @@ private fun StudioAnimatedVideoPreview(
     onFirstFrameReady: () -> Unit = {},
     onVideoSize: (IntSize) -> Unit = {},
     onPlayheadChanged: (Int) -> Unit = {},
+    onSeekSettled: (Boolean) -> Unit,
+    /** Called at the clip end; true when another player takes over, so this one only has to rewind. */
+    onLoop: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -3169,6 +3194,8 @@ private fun StudioAnimatedVideoPreview(
     val latestOnVideoSize by rememberUpdatedState(onVideoSize)
     val latestOnPlayhead by rememberUpdatedState(onPlayheadChanged)
     val latestOnExact by rememberUpdatedState(onExactFrameShown)
+    val latestOnSettled by rememberUpdatedState(onSeekSettled)
+    val latestOnLoop by rememberUpdatedState(onLoop)
 
     val playerHolder = remember(uri) { arrayOfNulls<MediaPlayer>(1) }
     val surfaceHolder = remember(uri) { arrayOfNulls<Surface>(1) }
@@ -3179,6 +3206,7 @@ private fun StudioAnimatedVideoPreview(
 
     fun seekExact(mp: MediaPlayer, targetMs: Int) {
         lastSeekMs[0] = targetMs
+        latestOnSettled(false)
         runCatching {
             if (Build.VERSION.SDK_INT >= 26) {
                 mp.seekTo(targetMs.toLong(), MediaPlayer.SEEK_CLOSEST)
@@ -3207,8 +3235,19 @@ private fun StudioAnimatedVideoPreview(
         tv.invalidate()
     }
 
+    fun rewind(mp: MediaPlayer) {
+        if (latestOnLoop()) {
+            runCatching { if (mp.isPlaying) mp.pause() }
+            seekExact(mp, latestStartMs)
+        } else {
+            seekExact(mp, latestStartMs)
+            runCatching { if (!mp.isPlaying) mp.start() }
+        }
+    }
+
     fun releasePlayer() {
         preparedFlag[0] = false
+        latestOnSettled(false)
         playerHolder[0]?.let { mp ->
             runCatching { if (mp.isPlaying) mp.stop() }
             runCatching { mp.release() }
@@ -3242,20 +3281,20 @@ private fun StudioAnimatedVideoPreview(
                 if (scrub != null) {
                     seekExact(ready, scrub)
                 } else {
+                    // A player that never started does not decode the frame it was sent to.
+                    if (latestPaused) runCatching { ready.start(); ready.pause() }
                     seekExact(ready, latestStartMs)
                     if (!latestPaused) runCatching { ready.start() }
                 }
             }
             mp.setOnSeekCompleteListener {
                 val shownMs = lastSeekMs[0]
+                latestOnSettled(true)
                 // The event can arrive just before the picture reaches the TextureView.
                 textureHolder[0]?.postDelayed({ latestOnExact(shownMs) }, 50L)
             }
             mp.setOnCompletionListener { done ->
-                if (!latestPaused && latestScrubMs == null && preparedFlag[0]) {
-                    seekExact(done, latestStartMs)
-                    runCatching { done.start() }
-                }
+                if (!latestPaused && latestScrubMs == null && preparedFlag[0]) rewind(done)
             }
             mp.prepareAsync()
         }.onFailure {
@@ -3322,7 +3361,7 @@ private fun StudioAnimatedVideoPreview(
                     val pos = mp.currentPosition
                     val endAt = latestStartMs + latestLengthMs
                     if (pos >= endAt || pos < latestStartMs - 250) {
-                        seekExact(mp, latestStartMs)
+                        rewind(mp)
                         latestOnPlayhead(latestStartMs)
                     } else {
                         latestOnPlayhead(pos)
@@ -3336,7 +3375,7 @@ private fun StudioAnimatedVideoPreview(
         onDispose { releasePlayer() }
     }
 
-    androidx.compose.runtime.key(uri) {
+    key(uri) {
         AndroidView(
             modifier = modifier,
             factory = { ctx ->
