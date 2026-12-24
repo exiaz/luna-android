@@ -166,7 +166,8 @@ fun DownloadsScreen(
         if (activeFilter == QueueFilter.ALL) uiState.items else uiState.filteredItems
     }
     val selectedItems = filteredItems.filter { selectedMap[it.id] == true }
-    val canPauseAll = uiState.activeCount + uiState.queuedCount > 0
+    val hasRunning = uiState.activeCount + uiState.queuedCount > 0
+    val canPauseAll = uiState.canPauseAny
     val ignoringBatteryOptimizations = rememberIgnoringBatteryOptimizations()
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -244,7 +245,7 @@ fun DownloadsScreen(
                     selectedIndex = activeFilterIndex,
                     onSelect = { idx -> onSelectFilter(displayFilters[idx]) },
                 )
-                if (showBatteryHint && canPauseAll && !ignoringBatteryOptimizations) {
+                if (showBatteryHint && hasRunning && !ignoringBatteryOptimizations) {
                     BatteryHintBanner(onDismiss = onDismissBatteryHint)
                 }
                 if (!selectMode && (canPauseAll || uiState.pausedCount > 0 || uiState.failedCount > 0)) {

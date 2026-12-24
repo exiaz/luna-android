@@ -96,6 +96,12 @@ data class LunaUiState(
 
     val queuedCount: Int get() = items.count { it.status == DownloadStatus.QUEUED }
 
+    // Mornye and yt-dlp transfers cannot pause, so they must not hide "Resume all".
+    val canPauseAny: Boolean
+        get() = items.any {
+            !it.isExternal && (it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED)
+        }
+
     val failedCount: Int get() = items.count { it.status == DownloadStatus.FAILED }
 
     val completedItems: List<DownloadItem>

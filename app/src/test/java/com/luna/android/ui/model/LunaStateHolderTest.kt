@@ -81,4 +81,14 @@ class LunaStateHolderTest {
         holder.setPhotoFormat(PhotoDownloadFormat.PNG)
         assertEquals(PhotoDownloadFormat.PNG, holder.uiState.photoFormat)
     }
+
+    @Test
+    fun externalTransferDoesNotCountAsPausable() {
+        val base = LunaUiState().items.first()
+        val external = base.copy(id = "ext", status = DownloadStatus.DOWNLOADING, isExternal = true)
+        val paused = base.copy(id = "paused", status = DownloadStatus.PAUSED, isExternal = false)
+
+        assertFalse(LunaUiState(items = listOf(external, paused)).canPauseAny)
+        assertTrue(LunaUiState(items = listOf(external, paused.copy(status = DownloadStatus.QUEUED))).canPauseAny)
+    }
 }
