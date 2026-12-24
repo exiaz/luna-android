@@ -3,6 +3,8 @@ package com.luna.android.ui.components
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -19,6 +21,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.luna.android.storage.AudioDetails
+import com.luna.android.storage.audioQualityLabel
+import com.luna.android.storage.readFlacStreamInfo
 import com.luna.android.ui.model.DownloadItem
 import com.luna.android.ui.model.DownloadStatus
 import com.luna.android.ui.model.MediaCategory
@@ -32,7 +37,7 @@ private object LocalThumbCache {
     val details = LruCache<String, String>(256)
 }
 
-/** "0:32 · 1080×1920" for a saved file; null while loading or when the file has neither. */
+/** "0:32 · 1080×1920" or "3:42 · MP3 · 320 kbps" for a saved file; null while loading or unreadable. */
 @Composable
 fun rememberMediaDetails(item: DownloadItem): String? {
     val key = item.contentUri ?: item.localFilePath
@@ -58,18 +63,45 @@ private fun readMediaDetails(context: Context, item: DownloadItem): String {
     }
     val retriever = MediaMetadataRetriever()
     try {
-        retriever.setDataSource(context, uri)
+        val opened = runCatching { retriever.setDataSource(context, uri) }
+        // The FLAC header is still readable when the retriever rejects an audio file.
+        if (item.category != MediaCategory.AUDIO) opened.getOrThrow()
         fun number(key: Int) = retriever.extractMetadata(key)?.toLongOrNull() ?: 0L
         val width = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt()
         val height = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt()
         val sideways = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180L != 0L
-        return mediaDetailsLabel(
+        val label = mediaDetailsLabel(
             number(MediaMetadataRetriever.METADATA_KEY_DURATION),
             if (sideways) height else width,
             if (sideways) width else height,
         )
+        if (item.category != MediaCategory.AUDIO) return label
+        val quality = runCatching { audioQualityLabel(readAudioDetails(context, uri, retriever)) }.getOrDefault("")
+        return listOf(label, quality).filter { it.isNotEmpty() }.joinToString(" · ")
     } finally {
         runCatching { retriever.release() }
+    }
+}
+
+private fun readAudioDetails(context: Context, uri: Uri, retriever: MediaMetadataRetriever): AudioDetails {
+    runCatching { context.contentResolver.openInputStream(uri)?.use(::readFlacStreamInfo) }.getOrNull()
+        ?.let { return it }
+    val extractor = MediaExtractor()
+    try {
+        extractor.setDataSource(context, uri, null)
+        val track = (0 until extractor.trackCount).map(extractor::getTrackFormat)
+            .firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+        fun number(key: String) = track?.takeIf { it.containsKey(key) }?.getInteger(key)?.takeIf { it > 0 }
+        val container = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+        return AudioDetails(
+            // Some Android versions decode FLAC inside the extractor and report the track as raw PCM.
+            mime = if (container == "audio/flac") container else track?.getString(MediaFormat.KEY_MIME),
+            sampleRate = number(MediaFormat.KEY_SAMPLE_RATE),
+            bitRate = number(MediaFormat.KEY_BIT_RATE)
+                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull(),
+        )
+    } finally {
+        extractor.release()
     }
 }
 

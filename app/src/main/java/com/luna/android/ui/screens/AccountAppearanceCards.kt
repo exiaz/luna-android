@@ -141,7 +141,7 @@ fun AppearanceContent(
                 ) { IconOrbSwatch(icon) }
             }
             IconTile(
-                label = "Photo",
+                label = stringResource(R.string.media_photo),
                 selected = customLogo != null,
                 onClick = onPickPhoto,
                 modifier = Modifier.weight(1f),

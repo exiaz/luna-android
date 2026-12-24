@@ -33,8 +33,10 @@ import com.luna.android.advanced.shouldUseAdvanced
 import com.luna.android.capture.ClipboardCaptureActivity
 import com.luna.android.engine.DownloadSource
 import com.luna.android.engine.EngineStatus
+import com.luna.android.extractor.ExtractResult
 import com.luna.android.extractor.SocialPlatform
 import com.luna.android.extractor.UrlExtractor
+import com.luna.android.extractor.messageRes
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
@@ -329,24 +331,27 @@ class DownloadForegroundService : Service() {
             safeNotify(NOTIFICATION_ID, buildNotification())
             scope.launch(Dispatchers.IO) {
                 try {
-                    val extracted = try {
-                        appContainer.socialExtractor.extract(rawUrl)
+                    val result = try {
+                        appContainer.socialExtractor.extractResult(rawUrl)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        emptyList()
+                        ExtractResult(emptyList())
                     }
+                    val extracted = result.media
                     if (extracted.isEmpty()) {
                         val isGrabbable = UrlExtractor.isGrabbableSocialUrl(rawUrl)
                         postAlertNotification(
                             id = rawUrl.hashCode(),
                             title = when {
                                 advancedError != null -> getString(R.string.notif_download_failed)
-                                isGrabbable -> getString(R.string.notif_no_media_title)
+                                isGrabbable || result.failure != null -> getString(R.string.notif_no_media_title)
                                 else -> getString(R.string.notif_open_post_title)
                             },
                             message = if (advancedError != null) {
                                 "yt-dlp: $advancedError"
+                            } else if (result.failure != null) {
+                                getString(result.failure.messageRes())
                             } else if (isGrabbable) {
                                 getString(R.string.notif_no_media_body)
                             } else {

@@ -1,5 +1,6 @@
 package com.luna.android.storage
 
+import com.luna.android.R
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -77,7 +78,7 @@ class MediaStoragePublisher(private val context: Context) {
             created?.let { runCatching { DocumentsContract.deleteDocument(context.contentResolver, it) } }
         }
 
-        val appStorage = PublishedMedia(Uri.fromFile(sourceFile), "App storage", mime)
+        val appStorage = PublishedMedia(Uri.fromFile(sourceFile), context.getString(R.string.app_storage), mime)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return appStorage
 
         val collection = when (kind) {

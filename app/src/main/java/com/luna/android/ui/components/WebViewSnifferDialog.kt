@@ -1112,23 +1112,23 @@ fun InAppBrowserScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 SnifferFilterChip(
-                                    label = "All (${photoCount + videoCount})",
+                                    label = "${stringResource(R.string.cat_all)} (${photoCount + videoCount})",
                                     selected = selectedFilter == SnifferMediaFilter.ALL,
                                     onClick = { selectedFilter = SnifferMediaFilter.ALL },
                                 )
                                 SnifferFilterChip(
-                                    label = "Photos ($photoCount)",
+                                    label = "${stringResource(R.string.cat_photos)} ($photoCount)",
                                     selected = selectedFilter == SnifferMediaFilter.PHOTO,
                                     onClick = { selectedFilter = SnifferMediaFilter.PHOTO },
                                 )
                                 SnifferFilterChip(
-                                    label = "Video ($videoCount)",
+                                    label = "${stringResource(R.string.cat_video)} ($videoCount)",
                                     selected = selectedFilter == SnifferMediaFilter.VIDEO,
                                     onClick = { selectedFilter = SnifferMediaFilter.VIDEO },
                                 )
                                 if (avatarCount > 0) {
                                     SnifferFilterChip(
-                                        label = "Avatar ($avatarCount)",
+                                        label = stringResource(R.string.sniffer_filter_avatar, avatarCount),
                                         selected = showAvatars,
                                         onClick = { showAvatars = !showAvatars },
                                     )

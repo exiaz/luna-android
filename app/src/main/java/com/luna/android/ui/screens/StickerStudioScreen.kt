@@ -1040,12 +1040,12 @@ fun StickerStudioScreen(
                                 val estimatedFps = StickerAnimated.targetFpsFor(effectiveLengthMs.toLong())
                                 Text(
                                     text = when {
-                                        isAnimatedOutput && withSound -> "Animated WebP + Opus · ~$estimatedFps fps"
-                                        isAnimatedOutput -> "Animated WebP · ~$estimatedFps fps · 512×512"
-                                        isVideoVisual && withSound -> "Static frame + Opus · 512×512"
-                                        isVideoVisual -> "Static video frame · 512×512"
-                                        audioSourceUri != null && withSound -> "Photo + Opus sound · 512×512"
-                                        else -> "Static sticker · 512×512"
+                                        isAnimatedOutput && withSound -> stringResource(R.string.sticker_output_animated_sound, estimatedFps)
+                                        isAnimatedOutput -> stringResource(R.string.sticker_output_animated, estimatedFps)
+                                        isVideoVisual && withSound -> stringResource(R.string.sticker_output_frame_sound)
+                                        isVideoVisual -> stringResource(R.string.sticker_output_frame)
+                                        audioSourceUri != null && withSound -> stringResource(R.string.sticker_output_photo_sound)
+                                        else -> stringResource(R.string.sticker_output_static)
                                     },
                                     style = LunaTypography.Meta.copy(fontSize = 11.sp),
                                     color = if (isAnimatedOutput) colors.accent else colors.muted,
@@ -1937,13 +1937,14 @@ fun StickerStudioScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
+                        val renameLabel = stringResource(R.string.sticker_rename_pack)
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(CircleShape)
                                 .background(colors.tile)
                                 .border(1.dp, colors.line, CircleShape)
-                                .semantics { contentDescription = "Rename pack" },
+                                .semantics { contentDescription = renameLabel },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -3535,10 +3536,14 @@ private fun StudioEditStickerSheetContent(
                     style = LunaTypography.CardTitle.copy(fontSize = 17.sp),
                     color = colors.text,
                 )
+                val typeLabel = stringResource(
+                    if (entry.isAnimated) R.string.sticker_type_animated else R.string.sticker_type_static,
+                )
+                val soundLabel = stringResource(R.string.sticker_type_sound)
                 Text(
                     text = buildString {
-                        append(if (entry.isAnimated) "Animated WebP" else "Static sticker")
-                        if (entry.sound != null) append(" · Opus sound")
+                        append(typeLabel)
+                        if (entry.sound != null) append(" · $soundLabel")
                         if (imageFile.isFile) append(" · ${imageFile.length() / 1024} KB")
                     },
                     style = LunaTypography.Meta,

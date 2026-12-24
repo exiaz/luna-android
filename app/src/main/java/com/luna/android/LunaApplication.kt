@@ -230,11 +230,11 @@ class AppContainer(private val context: Context) {
             null
         }
         val latest = processed?.takeIf { it.exists() } ?: file
-        if (!latest.exists()) return FinalizedFile(latest, "App storage", null)
+        if (!latest.exists()) return FinalizedFile(latest, context.getString(R.string.app_storage), null)
         val published = runCatching { mediaPublisher.publish(latest, folderSettings.value, sourceUrl) }.getOrNull()
         return FinalizedFile(
             latest,
-            published?.relativeFolder ?: "App storage",
+            published?.relativeFolder ?: context.getString(R.string.app_storage),
             sharedContentUriOrNull(published?.uri?.toString()),
         )
     }
@@ -383,7 +383,7 @@ class AppContainer(private val context: Context) {
         val stagingRoot = mornyeStagingRoot.apply { mkdirs() }
         for (track in tracks) {
             val url = "mornye://track/${track.id.ifBlank { java.util.UUID.randomUUID().toString() }}"
-            val label = track.displayLabel.ifBlank { "Track" }
+            val label = track.displayLabel.ifBlank { context.getString(R.string.track) }
             val itemId = controller.startExternal(url, label)
             val job = appScope.launch(start = CoroutineStart.LAZY) {
                 val trackStage = File(stagingRoot, itemId).apply { mkdirs() }
@@ -436,7 +436,7 @@ class AppContainer(private val context: Context) {
                                             break
                                         }
                                     }
-                                    checkNotNull(unique) { "Could not reserve unique save file." }
+                                    checkNotNull(unique) { context.getString(R.string.audio_save_failed) }
                                 }
                             }
                         }
@@ -446,16 +446,16 @@ class AppContainer(private val context: Context) {
                             true
                         }.getOrDefault(false)
                         if (moved && target.isFile) {
-                            controller.completeExternal(itemId, target, "App storage", null, target.length())
+                            controller.completeExternal(itemId, target, context.getString(R.string.app_storage), null, target.length())
                         } else {
                             runCatching { target.delete() }
-                            controller.failExternal(itemId, "Failed to save audio file")
+                            controller.failExternal(itemId, context.getString(R.string.audio_save_failed))
                         }
                     }
                 } catch (cancelled: CancellationException) {
-                    controller.failExternal(itemId, "Cancelled")
+                    controller.failExternal(itemId, context.getString(R.string.download_cancelled))
                 } catch (error: Exception) {
-                    controller.failExternal(itemId, error.message ?: "Music download failed")
+                    controller.failExternal(itemId, error.message ?: context.getString(R.string.music_download_failed))
                 } finally {
                     mornyeJobs.remove(itemId)
                     runCatching { trackStage.deleteRecursively() }

@@ -80,7 +80,9 @@ import com.luna.android.ui.model.LunaUiState
 import com.luna.android.ui.theme.LunaShapes
 import com.luna.android.ui.theme.LunaTheme
 import com.luna.android.ui.theme.LunaTypography
+import com.luna.android.update.AppUpdateRow
 import java.util.Locale
+import okhttp3.OkHttpClient
 
 private enum class BadgeTone { NEUTRAL, OK, WARN, ACCENT }
 
@@ -132,6 +134,7 @@ fun SettingsScreen(
     allowPlaylist: Boolean = false,
     onSelectQuality: (AdvancedQuality) -> Unit = {},
     onToggleAllowPlaylist: () -> Unit = {},
+    updateClient: OkHttpClient? = null,
 ) {
     val colors = LunaTheme.colors
     val context = LocalContext.current
@@ -211,6 +214,8 @@ fun SettingsScreen(
                 )
             }
         }
+
+        if (updateClient != null) AppUpdateRow(updateClient)
 
         // 1. Icon & custom logo
         SettingsDropdownSection(
@@ -319,7 +324,7 @@ fun SettingsScreen(
                     Text(
                         text = when (mornyeState) {
                             MornyeEngineState.ACTIVE -> stringResource(R.string.mornye_running)
-                            MornyeEngineState.IDLE -> "Idle · 0 MB · LGPL-3.0"
+                            MornyeEngineState.IDLE -> "${stringResource(R.string.engine_idle)} · LGPL-3.0"
                             MornyeEngineState.UNAVAILABLE -> stringResource(R.string.state_unavailable)
                         },
                         style = LunaTypography.Meta,
@@ -471,7 +476,7 @@ fun SettingsScreen(
             if (uiState.speedLimitEnabled) {
                 Spacer(Modifier.height(8.dp))
                 SettingNumberOptions(
-                    label = "Download speed (MB/s)",
+                    label = stringResource(R.string.label_download_speed),
                     options = listOf(2, 5, 10, 20),
                     selected = uiState.speedLimitMbps,
                     onSelect = onSelectSpeedLimitMbps,
@@ -480,7 +485,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(10.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(colors.rule))
             Spacer(Modifier.height(10.dp))
-            SettingInfoRow(label = "Video format", value = "MP4")
+            SettingInfoRow(label = stringResource(R.string.label_video_format), value = "MP4")
         }
 
         // 6. Battery & notifications
@@ -644,7 +649,7 @@ fun SettingsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (copiedAdb) "Copied" else stringResource(R.string.action_copy),
+                            text = stringResource(if (copiedAdb) R.string.action_copied else R.string.action_copy),
                             style = LunaTypography.Chip,
                             color = colors.accent,
                         )

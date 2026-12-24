@@ -374,7 +374,7 @@ private fun LunaHeaderOrb(
         if (customLogo != null) {
             Image(
                 bitmap = customLogo,
-                contentDescription = "Luna custom logo",
+                contentDescription = stringResource(R.string.custom_logo_desc),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -566,8 +566,12 @@ private fun DownloadListRow(
         DownloadStatus.QUEUED -> "$extLabel · ${stringResource(R.string.status_queued)}"
         DownloadStatus.DOWNLOADING -> "$extLabel · $pct% · ${formatSpeedMb(item.speedBytesPerSec)} MB/s"
         DownloadStatus.PAUSED -> "$extLabel · ${stringResource(R.string.status_paused)} · $pct%"
-        DownloadStatus.COMPLETED ->
-            listOfNotNull(extLabel, rememberMediaDetails(item), formatBytes(item.totalBytes)).joinToString(" · ")
+        DownloadStatus.COMPLETED -> {
+            val details = rememberMediaDetails(item)
+            // Audio details name the codec, so "FLAC" would show twice.
+            val label = extLabel.takeUnless { it in details.orEmpty().split(" · ") }
+            listOfNotNull(label, details, formatBytes(item.totalBytes)).joinToString(" · ")
+        }
         DownloadStatus.FAILED -> "$extLabel · ${stringResource(R.string.status_failed)}"
     }
 
@@ -813,7 +817,7 @@ private fun TransferDetailView(
                     val meta = if (periodTab == 0) {
                         if (isActive) "${formatSpeedMb(item.speedBytesPerSec)} MB/s · ${item.etaLabel}" else if (isFailed) item.etaLabel else statusLabel
                     } else {
-                        "$queuedCount waiting"
+                        stringResource(R.string.downloads_waiting, queuedCount)
                     }
                     Text(
                         text = meta,

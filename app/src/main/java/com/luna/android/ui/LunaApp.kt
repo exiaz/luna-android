@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.luna.android.AppContainer
 import com.luna.android.engine.EngineStatus
+import com.luna.android.extractor.ExtractResult
 import com.luna.android.extractor.ExtractedMedia
 import com.luna.android.engine.DownloadSource
 import com.luna.android.extractor.SocialPlatform
@@ -73,6 +74,7 @@ import com.luna.android.ui.components.canPreview
 import androidx.compose.ui.res.stringResource
 import com.luna.android.extractor.UrlExtractor
 import com.luna.android.extractor.findDuplicate
+import com.luna.android.extractor.messageRes
 import com.luna.android.storage.FolderSettings
 import android.net.Uri
 import androidx.compose.ui.graphics.asImageBitmap
@@ -81,6 +83,7 @@ import com.luna.android.advanced.AdvancedQuality
 import com.luna.android.advanced.shouldUseAdvanced
 import com.luna.android.appearance.AppIcon
 import com.luna.android.appearance.AppIconSwitcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.luna.android.appearance.CustomLogo
@@ -599,9 +602,13 @@ fun LunaApp(
                 shouldUseAdvanced(url)
             if (shouldTrySocialPickerFirst(url)) {
                 scope.launch {
-                    val extracted = withFetchingNote {
-                        runCatching { appContainer.socialExtractor.extract(url) }.getOrDefault(emptyList())
+                    val result = withFetchingNote {
+                        runCatching { appContainer.socialExtractor.extractResult(url) }.getOrElse {
+                            if (it is CancellationException) throw it
+                            ExtractResult(emptyList())
+                        }
                     }
+                    val extracted = result.media
                     when {
                         extracted.size == 1 && forSticker -> {
                             val media = extracted.first()
@@ -616,7 +623,7 @@ fun LunaApp(
                         }
                         else -> {
                             if (forSticker) pendingStickerImport = false
-                            showInfo(context.getString(R.string.info_fetch_failed))
+                            showInfo(context.getString(result.failure.messageRes()))
                         }
                     }
                 }
@@ -625,9 +632,13 @@ fun LunaApp(
                 if (!forSticker) selectedTab = LunaTab.DOWNLOADS
             } else if (UrlExtractor.classifyPlatform(url) != SocialPlatform.DIRECT) {
                 scope.launch {
-                    val extracted = withFetchingNote {
-                        runCatching { appContainer.socialExtractor.extract(url) }.getOrDefault(emptyList())
+                    val result = withFetchingNote {
+                        runCatching { appContainer.socialExtractor.extractResult(url) }.getOrElse {
+                            if (it is CancellationException) throw it
+                            ExtractResult(emptyList())
+                        }
                     }
+                    val extracted = result.media
                     when {
                         extracted.size == 1 && forSticker -> {
                             val media = extracted.first()
@@ -638,7 +649,7 @@ fun LunaApp(
                         }
                         else -> {
                             if (forSticker) pendingStickerImport = false
-                            showInfo(context.getString(R.string.info_fetch_failed))
+                            showInfo(context.getString(result.failure.messageRes()))
                         }
                     }
                 }
@@ -861,6 +872,7 @@ fun LunaApp(
 
                                     LunaTab.SETTINGS -> SettingsScreen(
                                         uiState = uiState,
+                                        updateClient = appContainer?.okHttpClient,
                                         hasNotificationPermission = hasNotificationPermission,
                                         onRequestNotificationPermission = ::requestNotificationPermission,
                                         onSelectPhotoFormat = { format ->

@@ -1,6 +1,7 @@
 package com.luna.android.extractor
 
 import com.luna.android.engine.DownloadSource
+import java.io.IOException
 import java.math.BigInteger
 import java.net.URI
 import java.net.URLEncoder
@@ -9,6 +10,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -60,7 +62,23 @@ class Tier1SocialExtractor(
     /** When true, photo candidates are compared by real file size (network); off in unit tests. */
     private val probeSizes: Boolean = false,
 ) {
-    private val http: OkHttpClient = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
+    // Per-thread so concurrent calls don't mix; extraction never suspends, so one call stays on one thread.
+    private val outcomes = ThreadLocal<MutableList<Int?>>()
+
+    /** Records each request's HTTP status, or null when it got no response at all. */
+    private val outcomeRecorder = Interceptor { chain ->
+        try {
+            chain.proceed(chain.request()).also { outcomes.get()?.add(it.code) }
+        } catch (e: IOException) {
+            outcomes.get()?.add(null)
+            throw e
+        }
+    }
+
+    private val http: OkHttpClient = client.newBuilder()
+        .callTimeout(30, TimeUnit.SECONDS)
+        .apply { interceptors().add(0, outcomeRecorder) }
+        .build()
     private val sizeProbeHttp: OkHttpClient = client.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
 
     /** Total byte size of a remote file via a 1-byte ranged GET, or -1 when it cannot be determined. */
@@ -79,16 +97,30 @@ class Tier1SocialExtractor(
         }
     }.getOrDefault(-1L)
 
-    suspend fun extract(inputUrl: String): List<ExtractedMedia> = withContext(Dispatchers.IO) {
+    suspend fun extract(inputUrl: String): List<ExtractedMedia> = extractResult(inputUrl).media
+
+    /** Like [extract], but also says why nothing was found when the reason is certain. */
+    suspend fun extractResult(inputUrl: String): ExtractResult = withContext(Dispatchers.IO) {
+        val log = mutableListOf<Int?>()
+        outcomes.set(log)
+        try {
+            val media = extractBlocking(inputUrl)
+            ExtractResult(media, if (media.isEmpty()) classifyFailure(log) else null)
+        } finally {
+            outcomes.remove()
+        }
+    }
+
+    private fun extractBlocking(inputUrl: String): List<ExtractedMedia> {
         var url = inputUrl
         if (hostOf(url) == "t.co") {
             // t.co is only a shortener: resolve first, then classify the real destination.
             url = resolveRedirectUrl(url)
-            if (hostOf(url) == "t.co") return@withContext emptyList()
+            if (hostOf(url) == "t.co") return emptyList()
         }
         val platform = UrlExtractor.classifyPlatform(url)
         if (platform == SocialPlatform.DIRECT) {
-            return@withContext listOf(ExtractedMedia(url, guessFileName(url, isVideo = false), isVideo = false))
+            return listOf(ExtractedMedia(url, guessFileName(url, isVideo = false), isVideo = false))
         }
 
         val extracted = when (platform) {
@@ -99,7 +131,7 @@ class Tier1SocialExtractor(
             else -> extractGenericSocialPublic(url, platform)
         }
 
-        extracted.filterNot { isStaticJunkAsset(it.url) }
+        return extracted.filterNot { isStaticJunkAsset(it.url) }
     }
 
     private fun extractInstagramPublic(url: String): List<ExtractedMedia> {

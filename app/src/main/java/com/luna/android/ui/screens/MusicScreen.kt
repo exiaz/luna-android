@@ -678,7 +678,7 @@ private fun MornyeDownloadOptionsSheet(
         Triple("HI_RES_LOSSLESS", "Hi-Res FLAC Max", "24-bit / 192kHz"),
         Triple("HI_RES", "Hi-Res FLAC", "24-bit / 96kHz"),
         Triple("LOSSLESS", "FLAC Lossless", "16-bit / 44.1kHz"),
-        Triple("HIGH", "High", "320 kbps"),
+        Triple("HIGH", stringResource(R.string.quality_high), "320 kbps"),
     )
 
     ModalBottomSheet(
@@ -1066,7 +1066,7 @@ fun ExtensionsScreen(
                                             }
                                         }
                                         SmallExtAction(
-                                            if (isBackupAllowed) "Fallback ✓" else "Fallback",
+                                            stringResource(if (isBackupAllowed) R.string.ext_fallback_on else R.string.ext_fallback),
                                             accent = isBackupAllowed,
                                         ) {
                                             val nextDisabled = if (isBackupAllowed) {
