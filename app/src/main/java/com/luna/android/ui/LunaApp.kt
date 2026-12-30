@@ -276,10 +276,10 @@ fun LunaApp(
         val enabled by appContainer.dynamicIslandEnabled.collectAsStateWithLifecycle()
         enabled
     }
-    var islandExpanded by rememberSaveable { mutableStateOf(false) }
+    val islandItem = uiState.primaryActiveItem
+    var islandExpanded by remember(islandItem?.id, selectedTab) { mutableStateOf(false) }
     LaunchedEffect(selectedTab) {
         if (selectedTab == LunaTab.BROWSER) browserMounted = true
-        if (selectedTab == LunaTab.DOWNLOADS) islandExpanded = false
     }
     BackHandler(enabled = selectedTab != LunaTab.DOWNLOADS) { selectedTab = LunaTab.DOWNLOADS }
     var showAddUrlDialog by rememberSaveable { mutableStateOf(false) }
@@ -573,11 +573,15 @@ fun LunaApp(
         return true
     }
 
-    fun showMediaPicker(media: List<ExtractedMedia>, postUrl: String, allowDuplicate: Boolean) {
-        val known = if (allowDuplicate) emptyList() else appContainer?.controller?.state?.value?.items.orEmpty()
-        pickerKnownIndices = media.indices.filter { index ->
+    fun findKnownMedia(media: List<ExtractedMedia>, postUrl: String): Set<Int> {
+        val known = appContainer?.controller?.state?.value?.items.orEmpty()
+        return media.indices.filter { index ->
             known.findDuplicate(media[index].url, postUrl.takeIf { media.size == 1 }) != null
         }.toSet()
+    }
+
+    fun showMediaPicker(media: List<ExtractedMedia>, postUrl: String, allowDuplicate: Boolean) {
+        pickerKnownIndices = if (allowDuplicate) emptySet() else findKnownMedia(media, postUrl)
         pendingPickerMedia = media
     }
 
@@ -737,7 +741,7 @@ fun LunaApp(
                         .statusBarsPadding(),
                 ) {
                     DynamicIslandBar(
-                        item = uiState.primaryActiveItem,
+                        item = islandItem,
                         visible = dynamicIslandEnabled && selectedTab != LunaTab.DOWNLOADS,
                         expanded = islandExpanded,
                         onToggleExpand = { islandExpanded = !islandExpanded },
@@ -769,6 +773,7 @@ fun LunaApp(
                                 },
                                 onBackOrClose = { selectedTab = LunaTab.DOWNLOADS },
                                 onDownloadDetected = ::enqueueFromSniffer,
+                                findKnownMedia = ::findKnownMedia,
                                 onOpenQueue = { selectedTab = LunaTab.DOWNLOADS },
                                 isActiveTab = selectedTab == LunaTab.BROWSER,
                                 modifier = Modifier

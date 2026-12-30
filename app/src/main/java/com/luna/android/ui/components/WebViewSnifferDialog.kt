@@ -100,6 +100,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
@@ -172,11 +173,13 @@ fun InAppBrowserScreen(
     onDownloadDetected: (url: String, fileName: String, source: DownloadSource?) -> Unit,
     onOpenQueue: () -> Unit = {},
     showCloseButton: Boolean = false,
+    findKnownMedia: (media: List<ExtractedMedia>, postUrl: String) -> Set<Int> = { _, _ -> emptySet() },
     isActiveTab: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colors = LunaTheme.colors
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
     var currentUrl by remember { mutableStateOf(initialUrl) }
     var urlInput by remember { mutableStateOf(initialUrl) }
@@ -198,7 +201,7 @@ fun InAppBrowserScreen(
     var isInspectingPost by remember { mutableStateOf(false) }
     var inspectStatusMessage by remember { mutableStateOf<String?>(null) }
     var inspectedPostMedia by remember { mutableStateOf<List<ExtractedMedia>>(emptyList()) }
-    val selectedPostIndices = remember { mutableStateMapOf<Int, Boolean>() }
+    var knownPostIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var showMediaSheet by remember { mutableStateOf(false) }
     val trustedHost = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
     var selectedFilter by remember { mutableStateOf(SnifferMediaFilter.ALL) }
@@ -245,9 +248,8 @@ fun InAppBrowserScreen(
                     inspectStatusMessage = context.getString(R.string.sniffer_hd_failed)
                 }
                 else -> {
-                    val deduped = mediaList.distinctBy { canonicalMediaKey(it.url) }
-                    selectedPostIndices.clear()
-                    deduped.indices.forEach { selectedPostIndices[it] = true }
+                    val deduped = mediaList.distinctBy { it.isVideo to canonicalMediaKey(it.url) }
+                    knownPostIndices = findKnownMedia(deduped, targetUrl)
                     inspectedPostMedia = deduped
                 }
             }
@@ -257,6 +259,7 @@ fun InAppBrowserScreen(
     fun navigateTo(raw: String) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
+        focusManager.clearFocus()
         val looksLikeUrl = trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true) ||
             (!trimmed.contains(' ') && trimmed.contains('.') && trimmed.length > 3)
@@ -1303,7 +1306,8 @@ fun InAppBrowserScreen(
                 ) {
                     PostMediaPickerSheet(
                         items = inspectedPostMedia,
-                        selectedIndices = selectedPostIndices,
+                        selectedIndices = knownPostIndices.associateWith { false },
+                        knownIndices = knownPostIndices,
                         onDismiss = {
                             inspectedPostMedia = emptyList()
                             lastAutoGrabbedClipboard = null

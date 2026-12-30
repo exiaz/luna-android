@@ -322,7 +322,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = when (mornyeState) {
+                        text = stringResource(R.string.mornye_engine_version, com.luna.android.BuildConfig.MORNYE_VERSION) + " · " + when (mornyeState) {
                             MornyeEngineState.ACTIVE -> stringResource(R.string.mornye_running)
                             MornyeEngineState.IDLE -> "${stringResource(R.string.engine_idle)} · LGPL-3.0"
                             MornyeEngineState.UNAVAILABLE -> stringResource(R.string.state_unavailable)

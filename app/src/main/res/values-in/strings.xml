@@ -521,4 +521,9 @@
     <string name="preview_failed">File ini tidak bisa ditampilkan di sini. Coba buka di app lain.</string>
     <string name="preview_seek">Posisi putar</string>
     <string name="action_play">Putar</string>
+    <string name="island_expand">Buka Dynamic Island</string>
+    <string name="mornye_engine_version">Engine %1$s</string>
+    <string name="error_advanced_media_unavailable">Media tidak dapat diambil. Periksa tautan atau coba tab Browser.</string>
+    <string name="error_advanced_sign_in">Penyedia meminta Anda masuk. Buka tautan di tab Browser untuk masuk.</string>
+    <string name="error_advanced_access_denied">Penyedia menolak akses ke media ini. Periksa tautan di tab Browser.</string>
 </resources>

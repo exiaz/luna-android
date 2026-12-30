@@ -28,6 +28,7 @@ import androidx.core.content.ContextCompat
 import com.luna.android.LunaApplication
 import com.luna.android.MainActivity
 import com.luna.android.R
+import com.luna.android.advanced.AdvancedAccessException
 import com.luna.android.advanced.AdvancedOptions
 import com.luna.android.advanced.shouldUseAdvanced
 import com.luna.android.capture.ClipboardCaptureActivity
@@ -291,7 +292,11 @@ class DownloadForegroundService : Service() {
                 } catch (error: Exception) {
                     currentCoroutineContext().ensureActive()
                     Log.w(TAG, "yt-dlp failed for $rawUrl", error)
-                    advancedError = error.message?.lineSequence()?.lastOrNull { it.isNotBlank() }?.trim()?.take(160)
+                    advancedError = if (error is AdvancedAccessException) {
+                        getString(error.messageResId)
+                    } else {
+                        error.message?.lineSequence()?.lastOrNull { it.isNotBlank() }?.trim()?.take(160)?.let { "yt-dlp: $it" }
+                    }
                     null
                 }
                 if (result != null && result.file.isFile) {
@@ -307,7 +312,16 @@ class DownloadForegroundService : Service() {
                     withContext(Dispatchers.Main.immediate) {
                         if (!controller.isExternal(id)) return@withContext
                         controller.removeExternal(id)
-                        enqueueStandard(rawUrl, explicitFileName, destination, advancedError)
+                        if (UrlExtractor.classifyPlatform(rawUrl) == SocialPlatform.DIRECT) {
+                            // Without a social extractor, the standard path would save the provider's page.
+                            postAlertNotification(
+                                id = rawUrl.hashCode(),
+                                title = getString(R.string.notif_download_failed),
+                                message = advancedError ?: getString(R.string.error_advanced_media_unavailable),
+                            )
+                        } else {
+                            enqueueStandard(rawUrl, explicitFileName, destination, advancedError)
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -351,7 +365,7 @@ class DownloadForegroundService : Service() {
                                 else -> getString(R.string.notif_open_post_title)
                             },
                             message = if (advancedError != null) {
-                                "yt-dlp: $advancedError"
+                                advancedError
                             } else if (result.failure != null) {
                                 getString(result.failure.messageRes())
                             } else if (isGrabbable) {

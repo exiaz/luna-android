@@ -524,4 +524,9 @@
     <string name="preview_failed">This file can\'t be shown here. Try opening it in another app.</string>
     <string name="preview_seek">Playback position</string>
     <string name="action_play">Play</string>
+    <string name="island_expand">Expand Dynamic Island</string>
+    <string name="mornye_engine_version">Engine %1$s</string>
+    <string name="error_advanced_media_unavailable">Couldn’t extract media. Check the link or try the Browser tab.</string>
+    <string name="error_advanced_sign_in">The provider requires sign-in. Open the link in Browser to sign in.</string>
+    <string name="error_advanced_access_denied">The provider denied access to this media. Check the link in Browser.</string>
 </resources>

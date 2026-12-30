@@ -18,6 +18,9 @@ fun signingProperty(name: String): String? =
         ?: System.getenv(name)?.takeIf { it.isNotBlank() }
 
 val keystoreFile = signingProperty("LUNA_KEYSTORE_PATH")?.let { rootProject.file(it) }
+val mornyeVersion = providers.fileContents(rootProject.layout.projectDirectory.file("engine/mornye-version.txt"))
+    .asText.get().trim()
+require(Regex("""\d+\.\d+\.\d+""").matches(mornyeVersion)) { "Invalid bundled Mornye version" }
 
 android {
     namespace = "com.luna.android"
@@ -30,6 +33,7 @@ android {
         targetSdk = 35
         versionCode = 31
         versionName = "1.5.1"
+        buildConfigField("String", "MORNYE_VERSION", "\"$mornyeVersion\"")
 
         resourceConfigurations += listOf("en", "in", "id")
         resValue("string", "app_name", "Luna")

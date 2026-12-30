@@ -139,6 +139,12 @@ fun MusicScreen(
     var pendingDownloadTracks by remember { mutableStateOf<List<MornyeTrack>>(emptyList()) }
     var pendingDownloadTitle by remember { mutableStateOf("") }
 
+    fun showDownloadOptions(title: String, selection: List<MornyeTrack>) {
+        focusManager.clearFocus()
+        pendingDownloadTitle = title
+        pendingDownloadTracks = selection
+    }
+
     fun refreshExtensions() {
         if (!engine.isSupported || extensionsBusy) return
         extensionsBusy = true
@@ -475,8 +481,7 @@ fun MusicScreen(
                             Spacer(Modifier.width(8.dp))
                             Button(
                                 onClick = {
-                                    pendingDownloadTitle = resultTitle.ifBlank { context.getString(R.string.track_count, tracks.size) }
-                                    pendingDownloadTracks = tracks
+                                    showDownloadOptions(resultTitle.ifBlank { context.getString(R.string.track_count, tracks.size) }, tracks)
                                 },
                                 shape = LunaShapes.Chip,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -505,10 +510,7 @@ fun MusicScreen(
                     TrackResultCard(
                         track = track,
                         isQueued = isQueued,
-                        onDownload = {
-                            pendingDownloadTitle = track.name
-                            pendingDownloadTracks = listOf(track)
-                        },
+                        onDownload = { showDownloadOptions(track.name, listOf(track)) },
                     )
                 }
             }

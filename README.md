@@ -5,7 +5,7 @@ Fast, modern Android download manager built with Kotlin, Jetpack Compose, and Ro
 ## Features
 
 - **Segmented Download Engine**: Multi-connection HTTP range transfers (`4–16` adaptive segments per file), `1–5` configurable parallel downloads, Wi-Fi-only auto-pause/resume via WorkManager, and a token-bucket speed limiter (`2–20 MB/s`).
-- **Advanced Engine (`yt-dlp` + FFmpeg)**: quality presets (`Best`, `1080p`, `720p`), audio-only extraction (`M4A`, `MP3`), optional playlist support, and HTTPS cookie forwarding from `SessionVault`.
+- **Advanced Engine (`yt-dlp` + FFmpeg)**: quality presets (`Best`, `1080p`, `720p`), audio-only extraction (`M4A`, `MP3`), optional playlist support, and HTTPS cookie forwarding from `SessionVault`. Bundles the [yt-dlp 2026.12.06 zipapp](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06) (SHA-256 `72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d`); use **Settings → Download engine → Update** for later fixes.
 - **Mornye Engine**: lossless music downloads through the bundled `luna-mornye` sidecar.
 - **In-App Browser & Media Sniffer**: Chromium-style browser with Quick Dial, custom bookmarks, Forward/Back navigation, Desktop Mode toggle, and top-frame/scheme-hardened media detection.
 - **Library Management**: Grid & List views, sorting (`Newest`, `Largest`, `A–Z`), category filters, batch share/delete, and missing-file detection with one-tap re-download.
@@ -16,6 +16,11 @@ Fast, modern Android download manager built with Kotlin, Jetpack Compose, and Ro
 Pre-built signed APKs are published on [GitHub Releases](https://github.com/exiaz/luna-android/releases):
 
 - **`luna-release-<version>.apk`** — The single full-feature build (`arm64-v8a`, package `com.luna.android.sideload`).
+
+### Updating the Mornye Engine
+
+1. Check out a stable [Mornye release](https://github.com/mornyeapp/Mornye/releases/latest) in the sibling `../Luna-deps/Mornye` folder, and update `MORNYE_REV` in the sidecar and `engine/mornye-version.txt` to match.
+2. Run `pwsh -File engine/build-android.ps1`, then check that the rebuilt sidecar starts, loads an extension, and produces a playable lossless download.
 
 ## Build & Test
 
