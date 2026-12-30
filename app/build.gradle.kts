@@ -31,8 +31,8 @@ android {
         applicationId = "com.luna.android.sideload"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
-        versionName = "1.5.1"
+        versionCode = 32
+        versionName = "1.5.2"
         buildConfigField("String", "MORNYE_VERSION", "\"$mornyeVersion\"")
 
         resourceConfigurations += listOf("en", "in", "id")
